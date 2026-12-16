@@ -37,7 +37,7 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 |---|---|
 | **astra** | Thelio Astra. Linux on its own NVMe (build host, recovery); macOS on a dedicated second NVMe. |
 | **astra-bmc** | The Astra's BMC: power control and host serial console. |
-| **astra-jump** | Raspberry Pi 5 running Claude Code and the harness. |
+| **astra-jump** | Raspberry Pi 5 running Claude Code and the harness. Wired to the same network as astra and astra-bmc. |
 
 ## Setup
 
@@ -47,7 +47,7 @@ Clone with the submodule:
 git clone --recurse-submodules git@github.com:geerlingguy/macos-on-ampere.git
 ```
 
-On **astra-jump** (Pi OS Trixie 64-bit):
+On **astra-jump** (Pi OS Trixie 64-bit; needs a GitHub SSH key to push branches):
 
 ```bash
 sudo apt update && sudo apt install -y git tmux ipmitool rsync shellcheck && \
