@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-console-log NAME [DONE_REGEX] [TIMEOUT_S]
 # Logs the host console to logs/NAME-DATE.log until DONE_REGEX (exit 0),
-# a panic (exit 1) or the timeout (exit 124).
+# a panic (exit 1), a lost console (exit 3) or the timeout (exit 124).
 source "$(dirname "$0")/lib.sh"
 name="${1:?usage: $0 NAME [DONE_REGEX] [TIMEOUT_S]}"
 done_re="${2:-^root#|login:}"
@@ -18,10 +18,19 @@ echo "logging to $log"
 # shellcheck disable=SC2016  # Expands in the child shell.
 setsid bash -c '
   source "$1/lib.sh"
-  bmc_console </dev/null | stdbuf -oL tr -d "\r" |
-    while IFS= read -r line; do printf "%(%T)T %s\n" -1 "$line"; done >>"$2"
+  # The BMC closes the console on stdin EOF, so hold stdin open.
+  bmc_console < <(exec sleep infinity) | stdbuf -o0 tr -d "\r" |
+    while :; do
+      rc=0
+      IFS= read -r -t 1 line || rc=$?
+      # Prompts have no newline: log a partial line after 1 s of silence.
+      if ((rc == 0)) || [[ -n "$line" ]]; then printf "%(%T)T %s\n" -1 "$line"; fi
+      ((rc == 0 || rc > 128)) || break
+    done >>"$2"
 ' _ "$HARNESS_DIR" "$log" &
 pgid=$!
+trap 'kill -- -"$pgid" 2>/dev/null || true' EXIT
+trap 'exit 130' INT TERM
 
 rc=124
 end=$((SECONDS + timeout_s))
@@ -29,8 +38,11 @@ while ((SECONDS < end)); do
   # Match without the timestamp prefix.
   if grep -qE "$panic_re" < <(cut -d" " -f2- "$log"); then rc=1; break; fi
   if grep -qE "$done_re" < <(cut -d" " -f2- "$log"); then rc=0; break; fi
+  if ! kill -0 "$pgid" 2>/dev/null; then
+    echo "console connection lost (sshpass exit 5: password, 6: unknown host key)" >&2
+    rc=3; break
+  fi
   sleep 2
 done
-kill -- -"$pgid" 2>/dev/null || true
 echo "result: $rc ($log)"
 exit "$rc"

@@ -14,3 +14,5 @@ source "$HARNESS_DIR/altra.env"
 ASTRA="$ASTRA_USER@$ASTRA_HOST"
 # The BMC console takes a password, not a key; sshpass -e reads it from SSHPASS.
 bmc_console() { SSHPASS="$IPMI_PASSWORD" sshpass -e ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" "$@"; }
+# Prints the running Linux boot ID, or nothing if Linux is unreachable.
+astra_boot_id() { ssh -o ConnectTimeout=5 -o BatchMode=yes "$ASTRA" cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }

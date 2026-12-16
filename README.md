@@ -63,12 +63,24 @@ git clone --recurse-submodules https://github.com/geerlingguy/macos-on-ampere.gi
 cp ~/macos-on-ampere/harness/altra.env.example ~/macos-on-ampere/harness/altra.env
 ```
 
-Set up BMC and Astra accounts on astra-jump (kept out of this repo), fill in `harness/altra.env`, then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
+Set up BMC and Astra accounts on astra-jump (kept out of this repo); the BMC account must be created as Administrator for console access. Fill in `harness/altra.env`, then connect to the BMC console once and accept its host key (`sshpass` fails on an unknown key):
+
+```bash
+source ~/macos-on-ampere/harness/altra.env && ssh -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST"
+```
+
+Then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
 
 On **astra** (Linux), the loader builds natively:
 
 ```bash
 sudo apt install -y build-essential gnu-efi efibootmgr
+```
+
+To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
+
+```bash
+GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyAMA0,115200"
 ```
 
 ## Test loop
