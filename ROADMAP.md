@@ -12,8 +12,8 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 ## M1 — EFI inventory
 
-- [ ] `MalumAmpere.efi` (gnu-efi) boots via `efibootmgr --bootnext` and prints to SOL: MADT (MPIDRs, GICD/GICR/ITS), SPCR (UART), MCFG (ECAM segments), GOP mode + framebuffer, UEFI memory map, `CNTFRQ_EL0`, `ID_AA64MMFR0_EL1`, `MIDR_EL1`, current EL.
-- [ ] Output saved as `docs/inventory/astra.txt`.
+- [x] `MalumAmpere.efi` (gnu-efi) boots via `efibootmgr --bootnext` and prints to SOL: MADT (MPIDRs, GICD/GICR/ITS), SPCR (UART), MCFG (ECAM segments), GOP mode + framebuffer, UEFI memory map, `CNTFRQ_EL0`, `ID_AA64MMFR0_EL1`, `MIDR_EL1`, current EL.
+- [x] Output saved as `docs/inventory/astra.txt`.
 
 **Done when:** inventory captured and HARDWARE.md open questions answered.
 

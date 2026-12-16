@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** scaffolding. Nothing boots yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** the loader boots and prints the board inventory (M1). macOS does not boot yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
@@ -83,11 +83,18 @@ To get the Linux kernel log on the serial console, set this in `/etc/default/gru
 GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyAMA0,115200"
 ```
 
+Create the loader's UEFI entry once, outside the boot order so normal boots still go to Linux. Replace `DISK` with the Linux NVMe (check its serial with `lsblk -o NAME,SERIAL`), then put the new entry's number in `BOOTNEXT_ID` in `harness/altra.env`:
+
+```bash
+sudo efibootmgr --create-only --disk /dev/DISK --part 1 --label Malum --loader '\EFI\malum\MalumAmpere.efi'
+```
+
 If boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional: true` to each unused interface in `/etc/netplan/*.yaml`, run `sudo netplan generate` and reboot.
 
 ## Test loop
 
 ```bash
+harness/astra-build                     # build the loader on the Astra → build/efi/
 harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
 ```
 
