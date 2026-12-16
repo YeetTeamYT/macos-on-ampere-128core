@@ -12,4 +12,5 @@ fi
 # shellcheck source=altra.env.example
 source "$HARNESS_DIR/altra.env"
 ASTRA="$ASTRA_USER@$ASTRA_HOST"
-bmc_console() { ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" "$@"; }
+# The BMC console takes a password, not a key; sshpass -e reads it from SSHPASS.
+bmc_console() { SSHPASS="$IPMI_PASSWORD" sshpass -e ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" "$@"; }
