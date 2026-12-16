@@ -14,6 +14,7 @@ log="$LOG_DIR/$name-$(date +%Y%m%d-%H%M%S).log"
 echo "logging to $log"
 
 # setsid: one process group, so the whole pipeline is killed together.
+# shellcheck disable=SC2016  # Expands in the child shell.
 setsid bash -c '
   source "$1/lib.sh"
   bmc_console </dev/null | stdbuf -oL tr -d "\r" |

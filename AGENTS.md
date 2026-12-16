@@ -28,12 +28,12 @@ Applies to humans and agents. Malum's own [AGENTS.md](third_party/ProjectMalum/A
 - C for the loader and anything running before XNU; Bash for the harness; Python only where Malum already uses it.
 - Prefer the simplest thing that works. Comments: one line, one fact, why not what.
 - US English.
-- `shellcheck harness/*` must pass (CI runs it).
+- `shellcheck -x harness/lib.sh harness/astra-*` must pass (CI runs it).
 
 ## Test loop
 
 ```bash
-harness/astra-cycle NAME
+harness/astra-cycle NAME ARTIFACT_DIR
 ```
 
 See [README.md](README.md#test-loop). Read the log with `grep`/`tail`; don't paste whole logs into PRs.
