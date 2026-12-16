@@ -26,6 +26,7 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 |---|---|
 | `loader/` | UEFI loader (`MalumAmpere.efi`) |
 | `harness/` | Jump-host scripts: power, console logging, boot, recovery |
+| `.claude/settings.json` | Claude Code command allow/deny rules |
 | `third_party/ProjectMalum/` | Malum (submodule, pinned to the fork) |
 | `docs/` | Audit, boot flow, hardware notes, bring-up log |
 | `logs/` | Local serial logs (git-ignored) |
@@ -55,7 +56,7 @@ git clone --recurse-submodules git@github.com:geerlingguy/macos-on-ampere.git ~/
 cp ~/macos-on-ampere/harness/altra.env.example ~/macos-on-ampere/harness/altra.env
 ```
 
-Fill in `harness/altra.env`, then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
+Set up SSH keys and BMC/Astra accounts on astra-jump (kept out of this repo), fill in `harness/altra.env`, then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
 
 On **astra** (Linux), the loader builds natively:
 
