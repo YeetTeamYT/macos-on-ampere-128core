@@ -31,23 +31,35 @@ NVMe device names (`nvme0n1`, `nvme1n1`) are not stable identifiers; use serials
 - [x] Console baud: 115200 (ACPI SPCR, from the Linux kernel log).
 - [ ] BMC SSH key login supported?
 - [x] Power control: IPMI over LAN works at OPERATOR privilege. Redfish untested.
-- [ ] UEFI boot entry ID to use for `BootNext`: assigned when `MalumAmpere.efi` gets an entry (M1). `Boot0003` is the EFI Shell.
+- [x] UEFI boot entry ID to use for `BootNext`: `0001` (`Malum`), not in `BootOrder`. `Boot0003` is the EFI Shell.
 - [x] Second NVMe for macOS: Toshiba, serial `51IF300SFQH1`.
 
 ## M1 inventory
 
+Source: [inventory/astra.txt](inventory/astra.txt), printed by `MalumAmpere.efi`. The MADT, SPCR and MCFG addresses match Linux's copies of the tables.
+
 | Item | Value |
 |---|---|
-| Firmware entry EL | |
-| `MIDR_EL1` | |
-| `ID_AA64MMFR0_EL1` (TGran16) | |
-| `CNTFRQ_EL0` | |
-| MPIDR layout | |
-| GICD / GICR / ITS bases | |
-| SPCR UART base, type | `0x100002600000`, PL011, mmio32 (Linux kernel log) |
-| ECAM segments (MCFG) | |
-| GOP mode, framebuffer base, stride | |
-| Largest contiguous DRAM range | |
+| Firmware entry EL | EL2 |
+| `MIDR_EL1` | `0x413fd0c1` (Neoverse N1 r3p1) |
+| `ID_AA64MMFR0_EL1` | `0x101125`: 16K, 4K and 64K granules supported, 48-bit physical addresses |
+| `CNTFRQ_EL0` | 25 MHz |
+| MPIDR layout | 128 CPUs, all enabled: Aff2 0-63, Aff1 0-1, Aff0 0. The boot CPU is `0x120000`, not `0x0`, and MADT order is not MPIDR order |
+| GICD | `0x100100000000`, GICv3 |
+| GICR | One range at `0x100100140000`, length `0x1000000` (128 × 128 KiB). MADT GICC entries carry no GICR base |
+| ITS | 8, at `0x100100040000` + n × `0x20000` |
+| SPCR UART | `0x100002600000`, interface type 3, 32-bit access, GSIV 98, 115200 |
+| ECAM segments (MCFG) | 8: segments 0-5, 12, 13, buses 0-255 each (bases in the inventory) |
+| GOP | 1920×1080, stride 1920 pixels, format 1 (BGRx), framebuffer `0x10000000`, size `0x7e9000` |
+| Largest contiguous DRAM range | `0x80100000000`-`0x88000000000` (508 GiB) after `ExitBootServices()`; 252 GiB of it is free before |
+| DRAM below 4 GiB | Largest free block `0x92780000`-`0xe70c0000` (1353 MiB) |
+| Timer GSIVs | EL1 physical 30, EL1 virtual 27, EL2 physical 26 |
+| PSCI | Present, called with SMC (FADT ARM boot arch `0x1`) |
+
+For M2:
+
+- The boot CPU's redistributor is not the first: Linux finds it at `0x1001005c0000`, index 36 (Aff2 × 2 + Aff1). Only that one is checked, so find each by matching `GICR_TYPER` affinity.
+- Nearly all DRAM, and every GIC, UART and ECAM address, needs 44-46 physical address bits.
 
 ## Open questions
 
@@ -55,4 +67,6 @@ NVMe device names (`nvme0n1`, `nvme1n1`) are not stable identifiers; use serials
 2. Can `AppleVirtualPlatformPCIEMSIController` work without a GICv2m MSI frame (Altra has ITS)?
 3. XNU arm64 CPU-count ceiling in 26B131.
 4. Is the GIC-400 WFI relay in Malum's EL2 stub needed on GICv3?
-5. Does an unsigned EFI app boot? Secure Boot is disabled, so it should; untested.
+5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? If not, the 1353 MiB block below 4 GiB is the only large low DRAM, and the devices need remapping.
+
+Answered: unsigned EFI apps boot (`m1-inventory1-20261216-174226`).

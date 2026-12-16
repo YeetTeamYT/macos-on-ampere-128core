@@ -19,12 +19,12 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 | Malum's EFI loader patch (ravynOS/EDK2) | BSD-2-Clause-Patent | Possible reference for the loader | OK with GPLv3 |
 | Mesa (Gallium, llvmpipe, NIR) | MIT | M8 CPU rendering | OK |
 | LLVM | Apache-2.0 WITH LLVM-exception | Malum toolchains, llvmpipe | OK with GPLv3 |
-| gnu-efi | Mostly BSD-3-Clause; a few files BSD-4-Clause, one LGPL-2.1+ | Planned for the loader | ⚠️ Check before M1 (below) |
+| gnu-efi | Mostly BSD-3-Clause; a few files BSD-4-Clause, one LGPL-2.1+ | Loader: two objects and headers | OK (below) |
 | macOS (IPSW, kernelcache, DeviceTree, TrustCaches) | Apple proprietary | Supplied by the user at build time | Never commit, never distribute built images |
 
 ## Flags
 
-- **gnu-efi:** BSD-4-Clause (advertising clause) is GPL-incompatible. The M1 PR must list every gnu-efi file linked into `MalumAmpere.efi` with its license from gnu-efi's `debian/copyright`. If any is BSD-4-Clause, avoid that file or use EDK2 headers (BSD-2-Clause-Patent) instead.
+- **gnu-efi:** BSD-4-Clause (advertising clause) is GPL-incompatible. `MalumAmpere.efi` links only `crt0-efi-aarch64.o` (BSD-2-Clause or GPL-2.0+) and `reloc_aarch64.o` (BSD-3-Clause), with the BSD-3-Clause linker script. Don't link `libefi` or include `protocol/efidbg.h` (BSD-4-Clause) without rechecking gnu-efi's `debian/copyright`.
 - **Linux kernel:** GPL-2.0-only, incompatible with GPLv3 and MIT. Linux drivers (ACPI, GICv3/ITS, PCIe, NVMe, amdgpu) may be read for **register facts only**; write our own code. Malum already notes this in `pcie_bcm2712.*`.
 - **XNU / ravynOS / Apple open source:** APSL-2.0. Read for understanding; don't copy code into this repo.
 - **ACPICA:** dual BSD-3-Clause / GPL-2.0. If used, take it under BSD-3-Clause. A small parser of our own is simpler.

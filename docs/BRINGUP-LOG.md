@@ -4,6 +4,8 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m1-inventory1-20261216-174226` | M1 PR / e7290ca | M1 | Pass: `MalumAmpere.efi` ran at EL2 via `BootNext`, full inventory captured, unattended recovery to Linux | M2 |
+| 2026-12-16 | `netplan-usb-nic-20261216-173400` | d2acc41 / e7290ca | M0 | Clean reboot after adding the USB Ethernet adapter to netplan: same IP, `login:` in 2 min 43 s, no failed units | M1 |
 | 2026-12-16 | `netplan-optional-20261216-172520` | 68a29d9 / e7290ca | M0 | Clean reboot after marking unused ports optional: `login:` 2 min 43 s after the reboot command, no failed units | M1 |
 | 2026-12-16 | `m0-run3-20261216-171900` | 68a29d9 / e7290ca | M0 | Pass: power cycle, firmware to `login:` captured, Linux back over SSH | Remove the 2 min network wait |
 | 2026-12-16 | `m0-run2-20261216-171352` | 68a29d9 / e7290ca | M0 | Pass: same as run 3 | Run 3 |
