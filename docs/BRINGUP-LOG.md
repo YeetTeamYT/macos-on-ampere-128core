@@ -4,3 +4,8 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `netplan-optional-20261216-172520` | 68a29d9 / e7290ca | M0 | Clean reboot after marking unused ports optional: `login:` 2 min 43 s after the reboot command, no failed units | M1 |
+| 2026-12-16 | `m0-run3-20261216-171900` | 68a29d9 / e7290ca | M0 | Pass: power cycle, firmware to `login:` captured, Linux back over SSH | Remove the 2 min network wait |
+| 2026-12-16 | `m0-run2-20261216-171352` | 68a29d9 / e7290ca | M0 | Pass: same as run 3 | Run 3 |
+| 2026-12-16 | `m0-run1-20261216-170843` | 68a29d9 / e7290ca | M0 | Pass: same as run 3 | Run 2 |
+| 2026-12-16 | `user-reboot-20261216-165635` | pre-68a29d9 working tree / e7290ca | M0 | Manual reboot after apt upgrade: first full capture; kernel 7.0.0-48, `console=ttyAMA0,115200` active | M0 runs |

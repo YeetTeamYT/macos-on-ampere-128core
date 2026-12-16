@@ -3,4 +3,4 @@
 # Usage: astra-console-send 'COMMAND'
 # Types one line into the host console; read the output from the running log.
 source "$(dirname "$0")/lib.sh"
-printf '%s\r' "${1:?usage: $0 'COMMAND'}" | SSHPASS="$IPMI_PASSWORD" timeout 3 sshpass -e ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" >/dev/null || true
+printf '%s\r' "${1?usage: $0 'COMMAND'}" | SSHPASS="$IPMI_PASSWORD" timeout 3 sshpass -e ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" >/dev/null || true

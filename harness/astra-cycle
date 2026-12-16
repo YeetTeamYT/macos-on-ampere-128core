@@ -13,7 +13,8 @@ sleep 3
 
 rc=0
 wait "$log_pid" || rc=$?
+old_boot="$(astra_boot_id)"
 "$HARNESS_DIR/astra-power" cycle
-"$HARNESS_DIR/astra-wait-linux"
+"$HARNESS_DIR/astra-wait-linux" 600 "$old_boot"
 echo "cycle $name: console result $rc"
 exit "$rc"
