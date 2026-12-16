@@ -83,6 +83,8 @@ To get the Linux kernel log on the serial console, set this in `/etc/default/gru
 GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyAMA0,115200"
 ```
 
+If boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional: true` to each unused interface in `/etc/netplan/*.yaml`, run `sudo netplan generate` and reboot.
+
 ## Test loop
 
 ```bash

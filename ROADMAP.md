@@ -4,9 +4,9 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 ## M0 — Harness
 
-- [ ] Answer the Phase 0 questions in [docs/HARDWARE.md](docs/HARDWARE.md) (console port, baud, UEFI on SOL).
-- [ ] `astra-console-log` captures a full UEFI + Linux boot.
-- [ ] `astra-power cycle` + `astra-wait-linux` recovers to Linux unattended.
+- [x] Answer the Phase 0 questions in [docs/HARDWARE.md](docs/HARDWARE.md) (console port, baud, UEFI on SOL).
+- [x] `astra-console-log` captures a full UEFI + Linux boot.
+- [x] `astra-power cycle` + `astra-wait-linux` recovers to Linux unattended.
 
 **Done when:** three consecutive unattended capture → cycle → recover runs succeed.
 
