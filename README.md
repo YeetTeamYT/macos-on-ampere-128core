@@ -74,4 +74,4 @@ Each run writes `logs/NAME-YYYYMMDD-HHMMSS.log`. Pieces: `astra-power`, `astra-c
 
 ## License
 
-MIT. Malum is MIT (© cam396). macOS itself is not included; you supply your own IPSW.
+GPL-3.0-or-later, except code linked into Apple's kernel or processes, which is MIT. See [LICENSING.md](LICENSING.md) for dependencies and clean-room rules. Malum is MIT (© cam396). macOS itself is not included; you supply your own IPSW.

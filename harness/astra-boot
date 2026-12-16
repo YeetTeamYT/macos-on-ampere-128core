@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-boot ARTIFACT_DIR
 # Installs ARTIFACT_DIR into EFI/malum/ on the Astra and reboots into it once.
 source "$(dirname "$0")/lib.sh"
