@@ -50,7 +50,7 @@ git clone --recurse-submodules https://github.com/geerlingguy/macos-on-ampere.gi
 On **astra-jump** (Pi OS Trixie 64-bit):
 
 ```bash
-sudo apt update && sudo apt install -y git tmux ipmitool rsync shellcheck gh && \
+sudo apt update && sudo apt install -y git tmux ipmitool sshpass rsync shellcheck gh && \
 curl -fsSL https://claude.ai/install.sh | bash && \
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
