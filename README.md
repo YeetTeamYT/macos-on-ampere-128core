@@ -44,19 +44,26 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 Clone with the submodule:
 
 ```bash
-git clone --recurse-submodules git@github.com:geerlingguy/macos-on-ampere.git
+git clone --recurse-submodules https://github.com/geerlingguy/macos-on-ampere.git
 ```
 
-On **astra-jump** (Pi OS Trixie 64-bit; needs a GitHub SSH key to push branches):
+On **astra-jump** (Pi OS Trixie 64-bit):
 
 ```bash
-sudo apt update && sudo apt install -y git tmux ipmitool rsync shellcheck && \
+sudo apt update && sudo apt install -y git tmux ipmitool rsync shellcheck gh && \
 curl -fsSL https://claude.ai/install.sh | bash && \
-git clone --recurse-submodules git@github.com:geerlingguy/macos-on-ampere.git ~/macos-on-ampere && \
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+Log in to GitHub with `gh auth login` (HTTPS), then:
+
+```bash
+gh auth setup-git && \
+git clone --recurse-submodules https://github.com/geerlingguy/macos-on-ampere.git ~/macos-on-ampere && \
 cp ~/macos-on-ampere/harness/altra.env.example ~/macos-on-ampere/harness/altra.env
 ```
 
-Set up SSH keys and BMC/Astra accounts on astra-jump (kept out of this repo), fill in `harness/altra.env`, then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
+Set up BMC and Astra accounts on astra-jump (kept out of this repo), fill in `harness/altra.env`, then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
 
 On **astra** (Linux), the loader builds natively:
 
