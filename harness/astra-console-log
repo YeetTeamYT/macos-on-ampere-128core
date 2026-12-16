@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-console-log NAME [DONE_REGEX] [TIMEOUT_S]
 # Logs the host console to logs/NAME-DATE.log until DONE_REGEX (exit 0),
 # a panic (exit 1) or the timeout (exit 124).

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-wait-linux [TIMEOUT_S]
 source "$(dirname "$0")/lib.sh"
 end=$((SECONDS + ${1:-600}))

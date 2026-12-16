@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-cycle NAME ARTIFACT_DIR [DONE_REGEX] [TIMEOUT_S]
 # Boots ARTIFACT_DIR once, logs the console, then power-cycles back to Linux.
 source "$(dirname "$0")/lib.sh"

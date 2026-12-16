@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-console-send 'COMMAND'
 # Types one line into the host console; read the output from the running log.
 source "$(dirname "$0")/lib.sh"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-power status|on|off|cycle
 source "$(dirname "$0")/lib.sh"
 case "${1:-}" in

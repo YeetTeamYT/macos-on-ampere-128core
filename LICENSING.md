@@ -1,0 +1,40 @@
+# Licensing
+
+This repo is **GPL-3.0-or-later** ([LICENSE](LICENSE)), with one exception: code that gets linked into Apple's kernel or Apple processes is **MIT**.
+
+| Where the code runs | License | Why |
+|---|---|---|
+| Loader (`loader/`), harness, docs, tools | GPL-3.0-or-later | Standalone programs |
+| Kexts, EL1 shim, xlate patches, Metal/GPU plug-ins (anything linked into the kernelcache or an Apple process) | MIT | Matches Malum upstream so it can be contributed there, and avoids GPL code linked into Apple's proprietary binaries |
+
+Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.0-or-later` or `SPDX-License-Identifier: MIT`.
+
+## Dependencies
+
+| Component | License | Use | Status |
+|---|---|---|---|
+| [Project Malum](third_party/ProjectMalum) | MIT (© cam396) | Submodule, separate work | OK |
+| Malum's `patches/` (ravynOS/XNU, hfsprogs) | APSL-2.0 | Not used here | ⚠️ APSL-2.0 is GPL-incompatible: never copy into GPL files |
+| Malum's `patches/` (QEMU) | GPL-2.0(-or-later) | Not used here | Don't copy GPL-2.0-only code |
+| Malum's EFI loader patch (ravynOS/EDK2) | BSD-2-Clause-Patent | Possible reference for the loader | OK with GPLv3 |
+| Mesa (Gallium, llvmpipe, NIR) | MIT | M8 CPU rendering | OK |
+| LLVM | Apache-2.0 WITH LLVM-exception | Malum toolchains, llvmpipe | OK with GPLv3 |
+| gnu-efi | Mostly BSD-3-Clause; a few files BSD-4-Clause, one LGPL-2.1+ | Planned for the loader | ⚠️ Check before M1 (below) |
+| macOS (IPSW, kernelcache, DeviceTree, TrustCaches) | Apple proprietary | Supplied by the user at build time | Never commit, never distribute built images |
+
+## Flags
+
+- **gnu-efi:** BSD-4-Clause (advertising clause) is GPL-incompatible. The M1 PR must list every gnu-efi file linked into `MalumAmpere.efi` with its license from gnu-efi's `debian/copyright`. If any is BSD-4-Clause, avoid that file or use EDK2 headers (BSD-2-Clause-Patent) instead.
+- **Linux kernel:** GPL-2.0-only, incompatible with GPLv3 and MIT. Linux drivers (ACPI, GICv3/ITS, PCIe, NVMe, amdgpu) may be read for **register facts only**; write our own code. Malum already notes this in `pcie_bcm2712.*`.
+- **XNU / ravynOS / Apple open source:** APSL-2.0. Read for understanding; don't copy code into this repo.
+- **ACPICA:** dual BSD-3-Clause / GPL-2.0. If used, take it under BSD-3-Clause. A small parser of our own is simpler.
+- **Pectin (Cosmo/pectin):** no license file, so all rights reserved. Read for ideas only; no code.
+- **Ampere documentation:** use only public documents. No NDA material in code, comments or docs.
+- **Apple binaries:** patch scripts may carry the short "expected original bytes" needed to verify a patch site, as Malum's do. No larger Apple code or data in git. Logs stay git-ignored; quote only a few lines in PRs.
+
+## Clean-room rules
+
+1. Facts (register addresses, bit layouts, ABIs, offsets in the user's kernelcache) come from public specs, our own measurements, or reading other code for facts. Each one gets a comment citing its source.
+2. Code is written fresh. Never paste or line-by-line translate code from a project whose license we can't use.
+3. When an idea comes from a specific project, credit it in the commit message or a comment.
+4. Unsure? Open an issue tagged `licensing` before merging.

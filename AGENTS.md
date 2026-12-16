@@ -29,6 +29,12 @@ Applies to humans and agents. Malum's own [AGENTS.md](third_party/ProjectMalum/A
 - Don't scan or probe the LAN. Reach only the hosts in `harness/altra.env` (astra, astra-bmc); ask before touching anything else.
 - Accounts and keys live on astra-jump, never in this repo.
 
+## Licensing
+
+- Follow [LICENSING.md](LICENSING.md): GPL-3.0-or-later by default, MIT for code linked into Apple's kernel or processes. SPDX line at the top of every new file.
+- Clean room: facts from specs, measurements or reading other code; code written fresh. Never copy Linux (GPL-2.0-only), APSL-2.0 or unlicensed code.
+- Flag any new dependency or borrowed idea in the PR, with its license.
+
 ## Code
 
 - C for the loader and anything running before XNU; Bash for the harness; Python only where Malum already uses it.

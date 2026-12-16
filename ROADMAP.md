@@ -64,4 +64,6 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 - [ ] CPU Metal path for WindowServer: Malum's Metal-over-Gallium daemon on Gallium **llvmpipe** (multithreaded software rasterizer) instead of V3D.
 - [ ] USB keyboard and mouse.
 
-**Done when:** Finder and Dock on the BMC KVM, screenshot in the bring-up log.
+- [ ] Screenshots and HID via a GL.iNet Comet Pro (PiKVM API) on the Astra's VGA, through a VGA-to-HDMI converter.
+
+**Done when:** Finder and Dock visible on the Comet Pro, screenshot in the bring-up log.
