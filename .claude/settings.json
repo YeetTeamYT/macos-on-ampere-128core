@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(harness/astra-*)",
+      "Bash(git *)",
+      "Bash(gh pr *)",
+      "Bash(shellcheck *)"
+    ],
+    "deny": [
+      "Bash(ipmitool * raw *)",
+      "Bash(ipmitool * user *)",
+      "Bash(ipmitool * lan set *)",
+      "Bash(* fwupdmgr *)",
+      "Bash(* flashrom *)",
+      "Bash(* dd *)",
+      "Bash(git push * master*)",
+      "Bash(git push --force*)"
+    ]
+  }
+}

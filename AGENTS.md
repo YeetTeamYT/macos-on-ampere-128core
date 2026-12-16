@@ -23,6 +23,12 @@ Applies to humans and agents. Malum's own [AGENTS.md](third_party/ProjectMalum/A
 - After a hung boot: `harness/astra-power cycle`, at most 3 in a row, then stop and report.
 - Never overwrite a log; every run gets a new file.
 
+## Network
+
+- Internet access is fine.
+- Don't scan or probe the LAN. Reach only the hosts in `harness/altra.env` (astra, astra-bmc); ask before touching anything else.
+- Accounts and keys live on astra-jump, never in this repo.
+
 ## Code
 
 - C for the loader and anything running before XNU; Bash for the harness; Python only where Malum already uses it.
