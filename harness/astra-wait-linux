@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Usage: astra-wait-linux [TIMEOUT_S]
+source "$(dirname "$0")/lib.sh"
+end=$((SECONDS + ${1:-600}))
+while ((SECONDS < end)); do
+  if ssh -o ConnectTimeout=5 -o BatchMode=yes "$ASTRA" true 2>/dev/null; then
+    echo "linux up"; exit 0
+  fi
+  sleep 10
+done
+echo "linux not up after ${1:-600}s" >&2
+exit 124

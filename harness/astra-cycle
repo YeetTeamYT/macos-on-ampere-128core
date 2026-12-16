@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Usage: astra-cycle NAME ARTIFACT_DIR [DONE_REGEX] [TIMEOUT_S]
+# Boots ARTIFACT_DIR once, logs the console, then power-cycles back to Linux.
+source "$(dirname "$0")/lib.sh"
+name="${1:?usage: $0 NAME ARTIFACT_DIR [DONE_REGEX] [TIMEOUT_S]}"
+dir="${2:?usage: $0 NAME ARTIFACT_DIR [DONE_REGEX] [TIMEOUT_S]}"
+
+"$HARNESS_DIR/astra-console-log" "$name" "${3:-^root#}" "${4:-900}" &
+log_pid=$!
+sleep 3
+"$HARNESS_DIR/astra-boot" "$dir"
+
+rc=0
+wait "$log_pid" || rc=$?
+"$HARNESS_DIR/astra-power" cycle
+"$HARNESS_DIR/astra-wait-linux"
+echo "cycle $name: console result $rc"
+exit "$rc"

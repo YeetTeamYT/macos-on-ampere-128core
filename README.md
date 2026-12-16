@@ -1,0 +1,76 @@
+# macOS on Ampere
+
+Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
+
+**Status:** scaffolding. Nothing boots yet. See [ROADMAP.md](ROADMAP.md).
+
+## Goals
+
+1. **Serial single-user mode** — `root#` on the BMC serial console. First major milestone.
+2. **Multi-user boot** — full launchd, sshd, networking, APFS root on NVMe.
+3. **macOS desktop** — WindowServer on the BMC's VGA framebuffer, rendered by the CPU across all 128 cores.
+
+## How it works
+
+Malum translates Apple's `vma2` (Apple VM platform) kernelcache from arm64e to ARMv8.2 and boots it at EL1 with a tiny EL2 stub. Neoverse N1 is the same CPU class as the Pi 5's Cortex-A76, so the translation carries over. This repo adds what the Altra needs:
+
+- a UEFI loader that reads the ACPI tables and hands Malum's EL2 stub the board's addresses ([docs/BOOT-FLOW.md](docs/BOOT-FLOW.md));
+- an Altra board target for Malum's EL2 stub and packer (PRs to [geerlingguy/ProjectMalum](https://github.com/geerlingguy/ProjectMalum), then upstream);
+- a test harness that boots, logs and recovers the Astra unattended over its BMC.
+
+Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [docs/HARDWARE.md](docs/HARDWARE.md).
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `loader/` | UEFI loader (`MalumAmpere.efi`) |
+| `harness/` | Jump-host scripts: power, console logging, boot, recovery |
+| `third_party/ProjectMalum/` | Malum (submodule, pinned to the fork) |
+| `docs/` | Audit, boot flow, hardware notes, bring-up log |
+| `logs/` | Local serial logs (git-ignored) |
+
+## Machines
+
+| Name | Role |
+|---|---|
+| **astra** | Thelio Astra. Linux on its own NVMe (build host, recovery); macOS on a dedicated second NVMe. |
+| **astra-bmc** | The Astra's BMC: power control and host serial console. |
+| **astra-jump** | Raspberry Pi 5 running Claude Code and the harness. |
+
+## Setup
+
+Clone with the submodule:
+
+```bash
+git clone --recurse-submodules git@github.com:geerlingguy/macos-on-ampere.git
+```
+
+On **astra-jump** (Pi OS Trixie 64-bit):
+
+```bash
+sudo apt update && sudo apt install -y git tmux ipmitool rsync shellcheck && \
+curl -fsSL https://claude.ai/install.sh | bash && \
+git clone --recurse-submodules git@github.com:geerlingguy/macos-on-ampere.git ~/macos-on-ampere && \
+cp ~/macos-on-ampere/harness/altra.env.example ~/macos-on-ampere/harness/altra.env
+```
+
+Fill in `harness/altra.env`, then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
+
+On **astra** (Linux), the loader builds natively:
+
+```bash
+sudo apt install -y build-essential gnu-efi efibootmgr
+```
+
+## Test loop
+
+```bash
+harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
+```
+
+Each run writes `logs/NAME-YYYYMMDD-HHMMSS.log`. Pieces: `astra-power`, `astra-console-log`, `astra-console-send`, `astra-boot`, `astra-wait-linux`. Results go in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
+
+## License
+
+MIT. Malum is MIT (© cam396). macOS itself is not included; you supply your own IPSW.

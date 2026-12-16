@@ -1,0 +1,39 @@
+# Agent instructions
+
+Applies to humans and agents. Malum's own [AGENTS.md](third_party/ProjectMalum/AGENTS.md) governs code that goes into Malum.
+
+## Workflow
+
+- `master` is protected by convention: work on a branch, one topic per PR, merge only after the PR's acceptance check passes on hardware.
+- A PR states what it changes, how it was tested (host checks vs. Astra boot), and links the serial log run name.
+- Malum changes (EL2 stub, packer, xlate, kexts) go to [geerlingguy/ProjectMalum](https://github.com/geerlingguy/ProjectMalum) as additive board-target PRs that keep the Pi 5 path byte-identical; then bump the submodule here.
+- Update README setup steps in the same PR as any setup change.
+- Record every hardware boot attempt in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md): date, run name, commit, result, next step.
+
+## Evidence
+
+- Never claim a boot result without a log in `logs/`. Quote the relevant lines in the PR.
+- Never guess register addresses, MPIDRs or memory ranges: read them from ACPI (M1 inventory) or cite a source.
+- Unknowns go in [docs/HARDWARE.md](docs/HARDWARE.md) as open questions until measured.
+
+## Hardware limits
+
+- Never flash BMC, UEFI or any other firmware.
+- Write only to `EFI/malum/` on the ESP and to the dedicated macOS NVMe, identified by serial number. Never write to the Linux NVMe.
+- After a hung boot: `harness/astra-power cycle`, at most 3 in a row, then stop and report.
+- Never overwrite a log; every run gets a new file.
+
+## Code
+
+- C for the loader and anything running before XNU; Bash for the harness; Python only where Malum already uses it.
+- Prefer the simplest thing that works. Comments: one line, one fact, why not what.
+- US English.
+- `shellcheck harness/*` must pass (CI runs it).
+
+## Test loop
+
+```bash
+harness/astra-cycle NAME
+```
+
+See [README.md](README.md#test-loop). Read the log with `grep`/`tail`; don't paste whole logs into PRs.

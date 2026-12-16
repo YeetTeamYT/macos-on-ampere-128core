@@ -1,0 +1,7 @@
+harness/altra.env
+logs/*
+!logs/.gitkeep
+build/
+*.efi
+*.so
+*.o

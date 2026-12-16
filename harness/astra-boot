@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Usage: astra-boot ARTIFACT_DIR
+# Installs ARTIFACT_DIR into EFI/malum/ on the Astra and reboots into it once.
+source "$(dirname "$0")/lib.sh"
+dir="${1:?usage: $0 ARTIFACT_DIR}"
+: "${BOOTNEXT_ID:?set BOOTNEXT_ID in altra.env}"
+rsync -a --delete "$dir"/ "$ASTRA:/tmp/malum-efi/"
+# shellcheck disable=SC2029  # BOOTNEXT_ID expands locally on purpose.
+ssh "$ASTRA" "sudo install -D -m 0644 -t /boot/efi/EFI/malum /tmp/malum-efi/* && sudo efibootmgr --bootnext $BOOTNEXT_ID"
+# The connection drops as the host reboots.
+ssh "$ASTRA" 'sudo systemctl reboot' || true

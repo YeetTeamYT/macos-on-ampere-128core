@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Usage: astra-power status|on|off|cycle
+source "$(dirname "$0")/lib.sh"
+case "${1:-}" in
+  status|on|off|cycle) ;;
+  *) echo "usage: $0 status|on|off|cycle" >&2; exit 2 ;;
+esac
+ipmitool -I lanplus -H "$BMC_HOST" -U "$BMC_USER" -E chassis power "$1"

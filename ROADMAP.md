@@ -1,0 +1,67 @@
+# Roadmap
+
+Each milestone lands as one or more PRs. A milestone is done when its acceptance criterion is met on the Astra and the serial log is linked from [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
+
+## M0 — Harness
+
+- [ ] Answer the Phase 0 questions in [docs/HARDWARE.md](docs/HARDWARE.md) (console port, baud, UEFI on SOL).
+- [ ] `astra-console-log` captures a full UEFI + Linux boot.
+- [ ] `astra-power cycle` + `astra-wait-linux` recovers to Linux unattended.
+
+**Done when:** three consecutive unattended capture → cycle → recover runs succeed.
+
+## M1 — EFI inventory
+
+- [ ] `MalumAmpere.efi` (gnu-efi) boots via `efibootmgr --bootnext` and prints to SOL: MADT (MPIDRs, GICD/GICR/ITS), SPCR (UART), MCFG (ECAM segments), GOP mode + framebuffer, UEFI memory map, `CNTFRQ_EL0`, `ID_AA64MMFR0_EL1`, `MIDR_EL1`, current EL.
+- [ ] Output saved as `docs/inventory/astra.txt`.
+
+**Done when:** inventory captured and HARDWARE.md open questions answered.
+
+## M2 — EL2 handoff
+
+- [ ] Malum `--board altra` target: EL2 stub takes UART/GIC/entry/boot_args addresses from the loader instead of Pi constants; Pi output unchanged.
+- [ ] Loader allocates kernel/TrustCache/DT/boot_args from the memory map, `ExitBootServices()`, enters the stub at EL2.
+
+**Done when:** EL2 stub banner and register dump on SOL.
+
+## M3 — XNU early boot
+
+- [ ] Apple DT built from ACPI: GICv3, PL011, timer frequency, one contiguous DRAM range, 4 CPUs.
+- [ ] XNU prints its early log on SOL with `cpus=1`, then `cpus=4`.
+
+**Done when:** XNU reaches "waiting for root device".
+
+## M4 — Single-user shell ⭐
+
+- [ ] Restore ramdisk boots (`-s`, `--with-ramdisk`).
+
+**Done when:** interactive `root#` on SOL; `uname -a` and `sysctl hw.ncpu` captured in the log.
+
+## M5 — NVMe root
+
+- [ ] `pcie,vmapple1` pointed at a real ECAM segment; NVMe enumerates (Apple driver if present in vma2, else own).
+- [ ] MSI: INTx/polled first; ITS later.
+- [ ] APFS image on the dedicated NVMe (check by serial before writing).
+
+**Done when:** single-user boot from NVMe APFS root.
+
+## M6 — Scale CPUs and RAM
+
+- [ ] `cpus` 4 → 8 → 32 → 64 → 128; find and document XNU's limit.
+- [ ] More DRAM ranges.
+
+**Done when:** highest stable CPU count documented with logs.
+
+## M7 — Multi-user
+
+- [ ] launchd to login; `AppleUSBXHCIPCI` on real xHCI; USB Ethernet; sshd.
+
+**Done when:** `ssh root@astra-macos` works after an unattended boot.
+
+## M8 — Desktop
+
+- [ ] Boot framebuffer from GOP (ASPEED VGA) in `boot_args`.
+- [ ] CPU Metal path for WindowServer: Malum's Metal-over-Gallium daemon on Gallium **llvmpipe** (multithreaded software rasterizer) instead of V3D.
+- [ ] USB keyboard and mouse.
+
+**Done when:** Finder and Dock on the BMC KVM, screenshot in the bring-up log.

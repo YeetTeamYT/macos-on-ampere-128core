@@ -1,0 +1,3 @@
+[submodule "third_party/ProjectMalum"]
+	path = third_party/ProjectMalum
+	url = https://github.com/geerlingguy/ProjectMalum.git
