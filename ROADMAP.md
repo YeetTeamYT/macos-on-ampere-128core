@@ -98,10 +98,11 @@ Apps get no Metal device today. macOS 27's CoreImage has no other way to draw, s
 
 **Done when:** no machine-specific address or serial is compiled in, and the Astra still passes its earlier acceptance checks.
 
-## M11 — Upstream to Project Malum
+## M11 — Upstream to Project Malum and pectin
 
 - [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
 - [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
+- [ ] Offer [pectin](https://github.com/Cosmo/pectin) what it lacks, tested on a Pi 5 running pectin.
 - [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
 - [ ] Candidates so far, none tested on a Pi 5:
   - ProjectMalum: `-ffixed-x18` for kernel code; the GPU daemon cuts manifest lines at 48 words; it skips pipelines without a label; compute kernels, mip levels and image block sizes.
@@ -109,9 +110,11 @@ Apps get no Metal device today. macOS 27's CoreImage has no other way to draw, s
   - DarwinTV: image block sizes and 16-bit images in the AIR front end.
   - Mesa: llvmpipe changes the shader that variants share, so the disk cache misses; it waits before a fragment shader samples an earlier pass.
 
-**Done when:** each useful general change is merged upstream, or the reason it isn't is recorded.
+**Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
 
 ## M12 — GPU acceleration (after the software-rendered desktop works)
+
+The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](https://github.com/Cosmo/pectin/issues/13)): PCIe, video BIOS and ATOM tables so far. Start from that work instead of repeating it.
 
 - [ ] Pick a PCIe GPU with an open Linux driver, and confirm it initializes on the Astra under Linux first. Likely candidate: an older AMD card, because Mesa can compile its shaders from NIR, which Malum's Metal shader path already produces. Available AMD cards (owner): RX 460 4GB, RX 550 2GB, RX 580, RX 6700 XT, RX 7600, RX 7900 XT, Pro W7700, RX 9070 XT, AI Pro R9700, and the much older HD 5450, HD 7470 and R5 230. Start with the RX 460 (owner's choice).
 - [ ] Check licenses before reading or porting code: Mesa and much of `amdgpu` are MIT, but Linux code under GPL-2.0-only is off limits ([LICENSING.md](LICENSING.md)). GPU firmware is downloaded, never committed.
