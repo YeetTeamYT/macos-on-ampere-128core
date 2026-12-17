@@ -17,7 +17,7 @@ UEFI firmware
 
 The payload header and handoff struct are defined in `malum/malum-xlate/malum_handoff.h`, which the loader and stub both include.
 
-Only the boot CPU runs for now: XNU identifies CPUs and GIC redistributors by `MPIDR_EL1[15:0]`, which repeats across Altra cores ([KERNEL.md](KERNEL.md)).
+XNU starts the other CPUs with PSCI calls to the stub. The stub gives each CPU an ID that XNU can tell apart, starts it through the firmware at EL2, sets up its virtual GIC interface and enters XNU's reset code at EL1 ([KERNEL.md](KERNEL.md)).
 
 ## Differences from the Pi 5 path
 

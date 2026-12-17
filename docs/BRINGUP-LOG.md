@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m6-smp32-plain-20261216-235630` | 37568eb | M6 | **Pass, 32 CPUs without `--watch`**: one loop 2.77 s, 32 at once 3.46 s; same file checksum. Learned: the debug build is not what keeps it running. 10 of 25 | 250 GiB of RAM |
 | 2026-12-16 | `m6-smp32-20261216-234854` | 74b028a, `--watch` (spare CPU) | M6 | **Pass, 32 CPUs** (`hw.activecpu: 32`), the most this kernel's tables hold: one loop 2.72 s, 32 at once 3.35 s, about 26 times one CPU's throughput; same file checksum. 9 of 25 | Repeat without `--watch`; more RAM |
 | 2026-12-16 | `m6-smp16-20261216-234114` | 74b028a, `--watch` (spare CPU) | M6 | **Pass, 16 CPUs** (`hw.activecpu: 16`): one loop 2.77 s, 16 at once 3.36 s; same file checksum. Learned: more than 8 CPUs, and interrupts to IDs above 47, work. 8 of 25 | 32 CPUs |
 | 2026-12-16 | `m6-smp8-lock2-20261216-233319` | 9496fda, `--watch` (spare CPU) | M6 | **Pass, 8 CPUs**, same build as the run below: one loop 2.74 s, eight at once 3.30 s; same file checksum. 7 of 25 | 16, then 32 CPUs |
