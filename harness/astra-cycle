@@ -6,7 +6,7 @@ source "$(dirname "$0")/lib.sh"
 name="${1:?usage: $0 NAME ARTIFACT_DIR [DONE_REGEX] [TIMEOUT_S]}"
 dir="${2:?usage: $0 NAME ARTIFACT_DIR [DONE_REGEX] [TIMEOUT_S]}"
 
-"$HARNESS_DIR/astra-console-log" "$name" "${3:-root# *$}" "${4:-900}" &
+"$HARNESS_DIR/astra-console-log" "$name" "${3:-(root|sh-[0-9.]+)# *$}" "${4:-900}" &
 log_pid=$!
 sleep 3
 "$HARNESS_DIR/astra-boot" "$dir"
