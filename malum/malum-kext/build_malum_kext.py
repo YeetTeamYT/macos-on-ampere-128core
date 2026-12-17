@@ -76,9 +76,10 @@ def main() -> None:
     ap.add_argument("--apple-usb", action="store_true",
                     help="Hand the RP1 xHCI controllers to Apple's USB stack (docs/APPLE-USB-STACK.md); "
                          "the boot image also needs apple_usb_dt.py")
-    ap.add_argument("--altra", action="store_true", help="Ampere Altra: only the NVMe driver and Apple's USB stack")
+    ap.add_argument("--altra", action="store_true", help="Ampere Altra: the NVMe driver, Apple's USB stack and the display")
     args = ap.parse_args()
-    sources = ["nvme_bcm2712.cpp", "usb_altra.cpp", "malum_pi5_entry.cpp"] if args.altra else SOURCES
+    sources = ["nvme_bcm2712.cpp", "usb_altra.cpp", "iomfb_pi5.cpp", "graphics_altra.cpp",
+               "malum_pi5_entry.cpp"] if args.altra else SOURCES
 
     if args.synthetic_kpi and not args.compile_only:
         raise SystemExit(

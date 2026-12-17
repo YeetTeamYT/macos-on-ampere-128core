@@ -22,7 +22,7 @@ import struct
 import subprocess
 from pathlib import Path
 
-from appledt import DeviceTree
+from appledt import DeviceTree, Property
 from extract_ipsw import unwrap_im4p
 from malum_xlate import VMA2_VIRT_BASE
 from nvram import NVRAMBootSpec, empty_bank
@@ -164,6 +164,15 @@ def cdhash(macho: bytes) -> bytes:
     raise ValueError("Mach-O is not signed")
 
 
+def slices(macho: bytes) -> list[bytes]:
+    """The thin Mach-Os in a universal binary, or the binary itself."""
+    magic, count = struct.unpack_from(">2I", macho)
+    if magic != 0xCAFEBABE:
+        return [macho]
+    entries = (struct.unpack_from(">5I", macho, 8 + 20 * i) for i in range(count))
+    return [macho[offset:offset + size] for _, _, offset, size, _ in entries]
+
+
 def external_trustcache(raws: list[bytes], cdhashes: list[bytes] | None = None) -> bytes:
     """Merge raw or IM4P TrustCaches (v1 or v2) and extra hashes into the single external module XNU reads."""
     cdhashes = cdhashes or []
@@ -233,7 +242,7 @@ def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int) -> None:
 
 
 def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "", cpus: int = 1,
-                     mem_size: int = MEM_SIZE, msi_frame_pa: int = 0) -> bytes:
+                     mem_size: int = MEM_SIZE, msi_frame_pa: int = 0, desktop: bool = False) -> bytes:
     dt = DeviceTree(stock)
     dt.resolve_placeholders()
     managed = mem_size - FB_SIZE
@@ -292,6 +301,12 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
         del dt.nodes[f"{arm_io}/pcie"]
     dt.children["/device-tree"].remove("/device-tree/port-virtual-1")
     del dt.nodes["/device-tree/port-virtual-1"]
+    if desktop:
+        # IOMobileFramebuffer.framework looks for as many displays as arm-io has nodes of this type.
+        disp = arm_io + "/disp0"
+        dt.nodes[disp] = {n: Property(n, v) for n, v in (("name", b"disp0\0"), ("device_type", b"display-subsystem\0"))}
+        dt.children[arm_io].append(disp)
+        dt.children[disp] = []
     return dt.serialize()
 
 
@@ -354,7 +369,7 @@ def main() -> None:
     ap.add_argument("--devicetree", type=Path, default=DOWNLOADS / "DeviceTree.vma2macosap.bin")
     ap.add_argument("--trustcache", type=Path, action="append", required=True,
                     help="raw or IM4P TrustCache; repeat to merge several")
-    ap.add_argument("--trust-binary", type=Path, action="append", default=[], help="also trust this signed Mach-O")
+    ap.add_argument("--trust-binary", type=Path, action="append", default=[], help="also trust this signed Mach-O, all its architectures")
     root = ap.add_mutually_exclusive_group()
     root.add_argument("--nvme-root", action="store_true",
                       help="boot single-user from the Base System on the NVMe (harness/astra-install)")
@@ -370,6 +385,7 @@ def main() -> None:
     ap.add_argument("--no-usb", action="store_true", help="leave the USB controller alone")
     ap.add_argument("--usb-layout", type=Path, default=Path("build/malum-kext/apple_usb.json"),
                     help="written by build_malum_kext.py --altra")
+    ap.add_argument("--desktop", action="store_true", help="a display for WindowServer on the UEFI screen")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
@@ -379,7 +395,7 @@ def main() -> None:
     mem_size = ram_size(args.ram)
 
     tc = external_trustcache([p.read_bytes() for p in args.trustcache],
-                             [cdhash(p.read_bytes()) for p in args.trust_binary])
+                             [cdhash(s) for p in args.trust_binary for s in slices(p.read_bytes())])
     if len(tc) > KC_PA - PHYS_BASE:
         raise SystemExit(f"TrustCache is {len(tc):,} B; only {KC_PA - PHYS_BASE:,} B fit below the kernel")
     rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
@@ -387,7 +403,8 @@ def main() -> None:
                  else MACOS_VOLUME_UUID if args.macos else "")
     frame_va = int(json.loads(args.usb_layout.read_text())["msi_frame_va"], 0)
     dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size,
-                          0 if args.no_usb else KC_PA + frame_va - VMA2_VIRT_BASE)
+                          0 if args.no_usb else KC_PA + frame_va - VMA2_VIRT_BASE, args.desktop)
+    extra_args = args.extra_args + (" altra_desktop=1" if args.desktop else "")
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
@@ -395,7 +412,7 @@ def main() -> None:
         (PHYS_BASE, tc),
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
-        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid, args.cpus,
+        (BA_PA, build_boot_args(len(dt), extra_args, len(rd), root_uuid, args.cpus,
                                 mem_size, args.screen, args.single_user or not args.macos)),
     ]
     payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd), mem_size)

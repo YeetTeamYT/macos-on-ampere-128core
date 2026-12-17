@@ -5,8 +5,17 @@
  * objects come from that driver's code and are listed in one place (namespace off). */
 
 #include "iomfb_pi5.hpp"
+#ifndef TARGET_ALTRA
 #include "vc_mailbox.hpp"
+#endif
 #include "vma2_kpi.hpp"
+
+#ifdef TARGET_ALTRA
+namespace ravyn::mbox { /* no such firmware: frames are paced by the clock */
+static inline bool wait_vsync() noexcept { return false; }
+static inline bool blank_screen(bool) noexcept { return true; }
+} // namespace ravyn::mbox
+#endif
 
 namespace ravyn::display::iomfb {
 
