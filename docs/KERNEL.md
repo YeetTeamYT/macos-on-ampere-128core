@@ -56,6 +56,10 @@ Two more things each CPU needs:
 
 Booted with 4, 8, 16 and 32 CPUs (`m6-smp32-plain-20261216-235630`).
 
+## Reading a program that has run shows translated code
+
+Malum rewrites PAC instructions in user code pages as they run, in the page cache. `md5` of such a file then differs from the disk, and copying it writes the translated code, which no longer matches its signature. Seen with `find`, `sort`, `dyld` and others (`m7-setup1-20261217-023612`). Copy programs from volumes nothing has run from.
+
 ## Screen: text mode, device memory
 
 The loader copies UEFI's graphics mode (GOP) into `boot_args.Video`; on the Astra that is the BMC chip's VGA, 1920x1080. XNU's console choice (`0xfffffe000a7f8ed0`) starts in text mode only if `display` is 0. `serial=3` still sends the console to the UART; `astra-pack --screen` uses `serial=2`, which draws it on the screen and keeps typing on the UART.

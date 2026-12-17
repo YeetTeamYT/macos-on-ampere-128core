@@ -48,7 +48,11 @@ say "creating the iSC container"
 before=$(echo /dev/disk*)
 newfs_apfs -v iSCPreboot -R b /dev/disk0s3
 isc=""
-for d in /dev/disk*; do case " $before " in *" $d "*) ;; *s[0-9]*) ;; *) isc=$d ;; esac; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do # the new container's device appears a moment later
+  for d in /dev/disk*; do case " $before " in *" $d "*) ;; *s[0-9]*) ;; *) isc=$d ;; esac; done
+  [ -z "$isc" ] || break
+  sleep 1
+done
 [ -n "$isc" ] || { say "no new container for iSC"; exit 1; }
 newfs_apfs -A -v xART "$isc"
 newfs_apfs -A -v Hardware -R h "$isc"
@@ -80,6 +84,13 @@ chown -R 0:0 $v/data/private/var/root/.ssh
 chmod 700 $v/data/private/var/root/.ssh
 chmod 600 $v/data/private/var/root/.ssh/authorized_keys
 echo 'UsePAM no' > $v/data/private/etc/ssh/sshd_config.d/000-malum.conf
+
+# launchd panics if this self-test fails, and it does: it hashes code pages that Malum translates. This breaks the
+# System volume's seal, which the translated kernel doesn't check.
+mount -uw $v/system
+fips=$v/system/usr/libexec/cc_fips_test
+cp -p "$fips" "$fips.orig"
+cat $v/system/usr/bin/true > "$fips"
 
 df -h | grep $v
 for d in system data preboot os app; do umount $v/$d; done
