@@ -103,11 +103,11 @@ If boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional:
 
 ```bash
 harness/astra-build                     # build the loader on the Astra → build/efi/
-harness/astra-pack [XNU_BOOT_ARGS]      # translate the kernel and pack payload.bin → build/efi/
+harness/astra-pack [OPTIONS]            # translate the kernel and pack payload.bin → build/efi/
 harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is every 5 s (XNU then gets no interrupts). Without a `payload.bin`, the loader prints the board inventory.
 
 Each run writes `logs/NAME-YYYYMMDD-HHMMSS.log`. Pieces: `astra-power`, `astra-console-log`, `astra-console-send`, `astra-boot`, `astra-wait-linux`. Results go in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
 

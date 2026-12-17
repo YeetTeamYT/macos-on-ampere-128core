@@ -96,6 +96,13 @@ class TestStub(unittest.TestCase):
             subprocess.run(["aarch64-linux-gnu-gcc", "-ffreestanding", "-I", str(XLATE), "-c", str(src),
                             "-o", str(obj)], check=True)
 
+    def test_watch_build(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            normal, watch = pa.build_stub(Path(td)), pa.build_stub(Path(td), watch=True)
+        self.assertNotIn(b"watch: sample", normal)
+        self.assertIn(b"watch: sample", watch)
+        self.assertLess(len(watch), pa.PHYS_BASE - pa.EL2_PA)
+
     def test_stub_is_position_independent(self) -> None:
         """The stub is linked at the Pi's address but runs wherever the loader reserved memory."""
         ld = (XLATE / "malum_el2.ld").read_text()

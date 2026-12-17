@@ -276,7 +276,15 @@ static inline uint64_t psci_smc4(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t
 
 void el2_handle_unhandled(TrapFrame *tf);
 
+#ifdef MALUM_WATCH_GICR_PA
+static void el2_watch_irq(TrapFrame *tf);
+#endif
+
 void el2_handle_irq(TrapFrame *tf) {
+#ifdef MALUM_WATCH_GICR_PA
+    el2_watch_irq(tf);
+    return;
+#endif
     uint64_t cpu = el2_current_cpu();
     if (g_relay_active[cpu]) {
         /* Physical IRQ arrived during the brief IMO|VI handoff window:
@@ -503,6 +511,97 @@ static void el2_banner(void) {
     el2_print_reg("SCTLR_EL2", sctlr);
 }
 
+#ifdef MALUM_WATCH_GICR_PA
+/* Debug build only: samples EL1 from the EL2 physical timer. It routes every physical IRQ to EL2, so XNU
+ * gets none. Register layout: Arm GICv3 specification (IHI 0069). */
+#define WATCH_INTID 26u /* EL2 physical timer, from the GTDT */
+#define WATCH_SECONDS 5u
+#define WATCH_SAMPLES 30u
+#define WATCH_FRAMES 16
+
+static uint32_t g_watch_count;
+
+static inline volatile uint32_t *mmio32(uint64_t pa) {
+    return (volatile uint32_t *)(uintptr_t)pa;
+}
+
+static void el2_watch_arm(void) {
+    uint64_t freq = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    __asm__ volatile("msr cnthp_tval_el2, %0" ::"r"(freq * WATCH_SECONDS));
+    __asm__ volatile("msr cnthp_ctl_el2, %0\nisb" ::"r"(g_watch_count < WATCH_SAMPLES ? 1ULL : 0ULL));
+}
+
+static void el2_watch_start(void) {
+    const uint64_t sgi = MALUM_WATCH_GICR_PA + 0x10000;
+    uint64_t hcr = 0;
+
+    *mmio32(MALUM_WATCH_GICD_PA) |= (1u << 4) | (1u << 1); /* GICD_CTLR: ARE_NS, EnableGrp1A */
+    *mmio32(MALUM_WATCH_GICR_PA + 0x14) &= ~(1u << 1);     /* GICR_WAKER.ProcessorSleep */
+    while (*mmio32(MALUM_WATCH_GICR_PA + 0x14) & (1u << 2)) {
+    }
+    *mmio32(sgi + 0x180) = 0xffffffffu; /* GICR_ICENABLER0 */
+    *mmio32(sgi + 0x080) |= 1u << WATCH_INTID;
+    *mmio32(sgi + 0x400 + (WATCH_INTID & ~3u)) = 0u;
+    *mmio32(sgi + 0x100) = 1u << WATCH_INTID;                /* GICR_ISENABLER0 */
+    __asm__ volatile("msr S3_0_C4_C6_0, %0" ::"r"(0xffULL)); /* ICC_PMR_EL1 */
+    __asm__ volatile("msr S3_0_C12_C12_7, %0" ::"r"(1ULL));  /* ICC_IGRPEN1_EL1 */
+    __asm__ volatile("mrs %0, hcr_el2" : "=r"(hcr));
+    __asm__ volatile("msr hcr_el2, %0\ndsb sy\nisb" ::"r"(hcr | HCR_IMO));
+    el2_watch_arm();
+}
+
+/* Reads a kernel virtual address through EL1's page tables. EL2 runs uncached, so clean the line first. */
+static int el2_read_el1(uint64_t va, uint64_t *out) {
+    uint64_t par = 0, pa = 0;
+    if (va & 7u) return 0;
+    __asm__ volatile("at s1e1r, %1\nisb\nmrs %0, par_el1" : "=r"(par) : "r"(va));
+    if (par & 1u) return 0;
+    pa = (par & 0xfffffffff000ULL) | (va & 0xfffULL);
+    __asm__ volatile("dc civac, %0\ndsb sy" ::"r"(pa));
+    *out = *(volatile uint64_t *)(uintptr_t)pa;
+    return 1;
+}
+
+static void el2_watch_irq(TrapFrame *tf) {
+    uint64_t intid = 0, v = 0, par = 0, fp = tf->x[29];
+    __asm__ volatile("mrs %0, S3_0_C12_C12_0" : "=r"(intid)); /* ICC_IAR1_EL1 */
+    if (intid >= 1020u) return;
+    if (intid != WATCH_INTID) {
+        /* Never reaches XNU; mask PPIs so a level interrupt can't storm. */
+        if (intid < 32u) *mmio32(MALUM_WATCH_GICR_PA + 0x10180) = 1u << intid;
+        el2_print_reg("watch: masked INTID", intid);
+        __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
+        return;
+    }
+    __asm__ volatile("mrs %0, par_el1" : "=r"(par));
+    el2_print_reg("watch: sample", g_watch_count++);
+    el2_print_reg("  PC", tf->elr);
+    el2_print_reg("  SPSR", tf->spsr);
+    el2_print_reg("  LR", tf->x[30]);
+    __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
+    el2_print_reg("  ESR_EL1", v);
+    __asm__ volatile("mrs %0, elr_el1" : "=r"(v));
+    el2_print_reg("  ELR_EL1", v);
+    __asm__ volatile("mrs %0, far_el1" : "=r"(v));
+    el2_print_reg("  FAR_EL1", v);
+    __asm__ volatile("mrs %0, tcr_el1" : "=r"(v));
+    el2_print_reg("  TCR_EL1", v);
+    el2_print_reg("  x0", tf->x[0]);
+    el2_print_reg("  x1", tf->x[1]);
+    for (int i = 0; i < WATCH_FRAMES; ++i) {
+        uint64_t next = 0;
+        if (!el2_read_el1(fp, &next) || !el2_read_el1(fp + 8, &v)) break;
+        el2_print_reg("  frame LR", v);
+        if (next <= fp) break;
+        fp = next;
+    }
+    __asm__ volatile("msr par_el1, %0" ::"r"(par));
+    el2_watch_arm();
+    __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
+}
+#endif
+
 void el2_main(const struct malum_handoff *handoff) {
     /* Without a valid handoff there is no UART address to report through. */
     if (handoff->magic != MALUM_HANDOFF_MAGIC || handoff->version != MALUM_FORMAT_VERSION) {
@@ -552,6 +651,10 @@ void el2_main(void) {
 #ifdef TARGET_ALTRA
     el2_print_reg("kernel entry", KERNEL_ENTRY_PA);
     el2_print_reg("boot_args", BOOT_ARGS_PA);
+#ifdef MALUM_WATCH_GICR_PA
+    uart_puts("[ALTRA-EL2] debug build: sampling EL1, XNU gets no interrupts\n");
+    el2_watch_start();
+#endif
     uart_puts("[ALTRA-EL2] entering XNU at EL1\n");
 #else
     uart_puts("[PI5-M27-EL2] Entering macOS 27.2.1 (26B131) EL1 @ ");

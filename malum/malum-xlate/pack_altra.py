@@ -90,11 +90,12 @@ def patch_pa48(kc: bytes) -> bytes:
     return bytes(out)
 
 
-def build_stub(work: Path) -> bytes:
+def build_stub(work: Path, watch: bool = False) -> bytes:
     elf, binf = work / "malum_el2_altra.elf", work / "malum_el2_altra.bin"
+    defs = [f"-DMALUM_WATCH_GICR_PA={GICR_PA:#x}ULL", f"-DMALUM_WATCH_GICD_PA={GICD_PA:#x}ULL"] if watch else []
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
-         "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", "-Wl,--build-id=none",
+         "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", *defs, "-Wl,--build-id=none",
          "-Wl,-T," + str(SRC / "malum_el2.ld"), str(SRC / "malum_el2.S"), str(SRC / "malum_el2.c"), "-o", str(elf)],
         check=True)
     subprocess.run(["aarch64-linux-gnu-objcopy", "-O", "binary", str(elf), str(binf)], check=True)
@@ -205,6 +206,8 @@ def main() -> None:
     ap.add_argument("--devicetree", type=Path, default=DOWNLOADS / "DeviceTree.vma2macosap.bin")
     ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
+    ap.add_argument("--watch", action="store_true",
+                    help="debug: the stub prints XNU's PC, fault registers and backtrace every 5 s; XNU gets no interrupts")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
 
@@ -213,7 +216,7 @@ def main() -> None:
     payload = pack_payload([
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
-        (EL2_PA, build_stub(args.out.parent)),
+        (EL2_PA, build_stub(args.out.parent, args.watch)),
         (PHYS_BASE, tc),
         (KC_PA, patch_pa48(args.kernelcache.read_bytes())),
         (DT_PA, dt),
