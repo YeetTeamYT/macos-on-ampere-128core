@@ -62,7 +62,7 @@ static volatile uint64_t g_relay_pulses[MAX_CPUS];
 static inline void uart_putc(char c) {
     volatile uint32_t *dr = (volatile uint32_t *)(UART_BASE + 0x00);
     volatile uint32_t *fr = (volatile uint32_t *)(UART_BASE + 0x18);
-#ifdef MALUM_WATCH_GICR_PA
+#ifdef MALUM_EL2_WATCH
     /* XNU shares this UART; if it stops draining, give up so the sampler and its final reset still run. */
     static uint32_t dead;
     for (uint32_t i = 0; !dead && (*fr & (1u << 5)); ++i)
@@ -284,13 +284,16 @@ static inline uint64_t psci_smc4(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t
 
 void el2_handle_unhandled(TrapFrame *tf);
 
-#ifdef MALUM_WATCH_GICR_PA
-static void el2_watch_irq(TrapFrame *tf);
+#ifdef TARGET_ALTRA
+static void el2_vgic_irq(TrapFrame *tf);
+static void el2_vgic_sgi(uint64_t val);
+/* ESR_EL2.ISS for "msr icc_sgi1r_el1, xN", without the register number */
+#define ISS_MSR_ICC_SGI1R ((3u << 20) | (5u << 17) | (12u << 10) | (11u << 1))
 #endif
 
 void el2_handle_irq(TrapFrame *tf) {
-#ifdef MALUM_WATCH_GICR_PA
-    el2_watch_irq(tf);
+#ifdef TARGET_ALTRA
+    el2_vgic_irq(tf);
     return;
 #endif
     uint64_t cpu = el2_current_cpu();
@@ -320,6 +323,13 @@ void el2_handle_sync(TrapFrame *tf) {
     if (ec == 0x18u) {
         uint32_t is_read = iss & 1u;
         uint32_t rt      = (iss >> 5) & 31u;
+#ifdef TARGET_ALTRA
+        if ((iss & ~(31u << 5)) == ISS_MSR_ICC_SGI1R) {
+            el2_vgic_sgi(rt < 31 ? tf->x[rt] : 0ULL);
+            tf->elr += 4;
+            return;
+        }
+#endif
         if (g_sysreg_logs < 24) {
             g_sysreg_logs++;
             uart_puts("[EL2 SYSREG] ");
@@ -519,10 +529,127 @@ static void el2_banner(void) {
     el2_print_reg("SCTLR_EL2", sctlr);
 }
 
-#ifdef MALUM_WATCH_GICR_PA
-/* Debug build only: samples EL1 from the EL2 physical timer. It routes every physical IRQ to EL2, so XNU
- * gets none. Register layout: Arm GICv3 specification (IHI 0069). */
-#define WATCH_INTID 26u /* EL2 physical timer, from the GTDT */
+#define HCR_FMO (1ULL << 3)
+
+static inline volatile uint32_t *mmio32(uint64_t pa) {
+    return (volatile uint32_t *)(uintptr_t)pa;
+}
+
+/* XNU uses GIC Group 0 registers and takes its timer as a Group 0 FIQ, as Apple's hypervisor presents it. On
+ * Altra, Group 0 belongs to EL3. HCR_EL2.{IMO,FMO} redirect XNU's ICC_* accesses to the CPU's virtual interface,
+ * and each physical (Group 1) interrupt is passed on through a list register. Registers: Arm IHI 0069. */
+#define GIC_PRIORITY 0x80u
+#define LR_PENDING (1ULL << 62)
+#define LR_HW (1ULL << 61)
+#define LR_GROUP1 (1ULL << 60)
+
+static uint64_t ich_lr_read(uint32_t n) {
+    uint64_t v = 0;
+    switch (n) {
+    case 0:
+        __asm__ volatile("mrs %0, S3_4_C12_C12_0" : "=r"(v));
+        break;
+    case 1:
+        __asm__ volatile("mrs %0, S3_4_C12_C12_1" : "=r"(v));
+        break;
+    case 2:
+        __asm__ volatile("mrs %0, S3_4_C12_C12_2" : "=r"(v));
+        break;
+    default:
+        __asm__ volatile("mrs %0, S3_4_C12_C12_3" : "=r"(v));
+        break;
+    }
+    return v;
+}
+
+static void ich_lr_write(uint32_t n, uint64_t v) {
+    switch (n) {
+    case 0:
+        __asm__ volatile("msr S3_4_C12_C12_0, %0" ::"r"(v));
+        break;
+    case 1:
+        __asm__ volatile("msr S3_4_C12_C12_1, %0" ::"r"(v));
+        break;
+    case 2:
+        __asm__ volatile("msr S3_4_C12_C12_2, %0" ::"r"(v));
+        break;
+    default:
+        __asm__ volatile("msr S3_4_C12_C12_3, %0" ::"r"(v));
+        break;
+    }
+}
+
+static inline void gic_deactivate(uint64_t intid) {
+    __asm__ volatile("msr S3_0_C12_C11_1, %0\nisb" ::"r"(intid)); /* ICC_DIR_EL1 */
+}
+
+static void el2_vgic_start(void) {
+    const uint64_t sgi = g_handoff.gicr_pa + 0x10000;
+    uint64_t v = 0;
+
+    *mmio32(g_handoff.gicd_pa) |= (1u << 4) | (1u << 1); /* GICD_CTLR: ARE_NS, EnableGrp1A */
+    *mmio32(g_handoff.gicr_pa + 0x14) &= ~(1u << 1);     /* GICR_WAKER.ProcessorSleep */
+    while (*mmio32(g_handoff.gicr_pa + 0x14) & (1u << 2)) {
+    }
+    *mmio32(sgi + 0x180) = 0xffffffffu; /* GICR_ICENABLER0: XNU enables what it wants */
+    for (uint32_t i = 0; i < 8u; ++i)
+        *mmio32(sgi + 0x400 + 4u * i) = GIC_PRIORITY * 0x01010101u;
+
+    __asm__ volatile("msr S3_0_C4_C6_0, %0" ::"r"(0xffULL));  /* ICC_PMR_EL1 */
+    __asm__ volatile("mrs %0, S3_0_C12_C12_4" : "=r"(v));     /* ICC_CTLR_EL1 */
+    __asm__ volatile("msr S3_0_C12_C12_4, %0" ::"r"(v | 2u)); /* EOImode: EOIR only drops priority */
+    __asm__ volatile("msr S3_0_C12_C12_7, %0" ::"r"(1ULL));   /* ICC_IGRPEN1_EL1 */
+    __asm__ volatile("msr S3_4_C12_C11_7, xzr");              /* ICH_VMCR_EL2 */
+    for (uint32_t i = 0; i < 4u; ++i)
+        ich_lr_write(i, 0ULL);
+    __asm__ volatile("msr S3_4_C12_C11_0, %0" ::"r"(1ULL)); /* ICH_HCR_EL2.En */
+    __asm__ volatile("mrs %0, hcr_el2" : "=r"(v));
+    __asm__ volatile("msr hcr_el2, %0\ndsb sy\nisb" ::"r"(v | HCR_IMO | HCR_FMO));
+}
+
+static void el2_vgic_inject(uint64_t intid) {
+    /* XNU sets GICR_IGROUPR0 to 0x81ffffff: INTIDs 25-30 are Group 0, the rest Group 1. */
+    uint64_t lr = LR_PENDING | ((uint64_t)GIC_PRIORITY << 48) | intid;
+    uint64_t vtr = 0;
+    uint32_t free = 4u;
+
+    if (intid < 25u || intid > 30u) lr |= LR_GROUP1;
+    if (intid >= 16u)
+        lr |= LR_HW | (intid << 32); /* XNU's EOI then also deactivates the physical interrupt */
+
+    __asm__ volatile("mrs %0, S3_4_C12_C11_1" : "=r"(vtr)); /* ICH_VTR_EL2 */
+    for (uint32_t i = 0; i < 4u && i <= (vtr & 31u); ++i) {
+        uint64_t cur = ich_lr_read(i);
+        if ((cur >> 62) == 0u) {
+            if (free == 4u) free = i;
+        } else if ((uint32_t)cur == (uint32_t)intid) { /* only SGIs can repeat before XNU's EOI */
+            ich_lr_write(i, cur | LR_PENDING);
+            gic_deactivate(intid);
+            return;
+        }
+    }
+    if (free == 4u) {
+        el2_print_reg("vgic: list registers full, dropped INTID", intid);
+        gic_deactivate(intid);
+        return;
+    }
+    ich_lr_write(free, lr);
+    if (intid < 16u) gic_deactivate(intid);
+}
+
+/* XNU's SGIs trap while IMO is set. Only the boot CPU runs, so only an SGI to itself matters. */
+static void el2_vgic_sgi(uint64_t val) {
+    uint64_t mpidr = 0;
+    if ((val & (1ULL << 40)) || !(val & 1u)) return; /* IRM: everyone else; or not in the target list */
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
+    val = (val & (0xfULL << 24)) | 1u | ((mpidr >> 8 & 0xffu) << 16) | ((mpidr >> 16 & 0xffu) << 32) |
+          ((mpidr >> 32 & 0xffu) << 48);
+    __asm__ volatile("msr S3_0_C12_C11_5, %0\nisb" ::"r"(val)); /* ICC_SGI1R_EL1 */
+}
+
+#ifdef MALUM_EL2_WATCH
+/* Debug build only: samples EL1 from the EL2 physical timer. */
+#define WATCH_INTID 26u /* from the GTDT */
 #define WATCH_SECONDS 5u
 #define WATCH_SAMPLES 6u
 /* One-line samples first, close together, to catch the last code before a stall. */
@@ -532,10 +659,6 @@ static void el2_banner(void) {
 #define WATCH_FRAMES 16
 
 static uint32_t g_watch_count;
-
-static inline volatile uint32_t *mmio32(uint64_t pa) {
-    return (volatile uint32_t *)(uintptr_t)pa;
-}
 
 static void el2_watch_arm(void) {
     uint64_t ticks = 0;
@@ -548,21 +671,9 @@ static void el2_watch_arm(void) {
 }
 
 static void el2_watch_start(void) {
-    const uint64_t sgi = MALUM_WATCH_GICR_PA + 0x10000;
-    uint64_t hcr = 0;
+    const uint64_t sgi = g_handoff.gicr_pa + 0x10000;
 
-    *mmio32(MALUM_WATCH_GICD_PA) |= (1u << 4) | (1u << 1); /* GICD_CTLR: ARE_NS, EnableGrp1A */
-    *mmio32(MALUM_WATCH_GICR_PA + 0x14) &= ~(1u << 1);     /* GICR_WAKER.ProcessorSleep */
-    while (*mmio32(MALUM_WATCH_GICR_PA + 0x14) & (1u << 2)) {
-    }
-    *mmio32(sgi + 0x180) = 0xffffffffu; /* GICR_ICENABLER0 */
-    *mmio32(sgi + 0x080) |= 1u << WATCH_INTID;
-    *mmio32(sgi + 0x400 + (WATCH_INTID & ~3u)) = 0u;
-    *mmio32(sgi + 0x100) = 1u << WATCH_INTID;                /* GICR_ISENABLER0 */
-    __asm__ volatile("msr S3_0_C4_C6_0, %0" ::"r"(0xffULL)); /* ICC_PMR_EL1 */
-    __asm__ volatile("msr S3_0_C12_C12_7, %0" ::"r"(1ULL));  /* ICC_IGRPEN1_EL1 */
-    __asm__ volatile("mrs %0, hcr_el2" : "=r"(hcr));
-    __asm__ volatile("msr hcr_el2, %0\ndsb sy\nisb" ::"r"(hcr | HCR_IMO));
+    *mmio32(sgi + 0x100) = 1u << WATCH_INTID; /* GICR_ISENABLER0 */
 
     /* Prove the timer interrupt arrives before relying on it: no samples then means a stalled CPU. */
     uint64_t freq = 0, now = 0, end = 0, v = 0;
@@ -579,8 +690,8 @@ static void el2_watch_start(void) {
     el2_print_reg("  ICC_HPPIR1_EL1", v);
     __asm__ volatile("mrs %0, cnthp_ctl_el2" : "=r"(v));
     el2_print_reg("  CNTHP_CTL_EL2", v);
-    el2_print_reg("  GICD_CTLR", *mmio32(MALUM_WATCH_GICD_PA));
-    el2_print_reg("  GICR_WAKER", *mmio32(MALUM_WATCH_GICR_PA + 0x14));
+    el2_print_reg("  GICD_CTLR", *mmio32(g_handoff.gicd_pa));
+    el2_print_reg("  GICR_WAKER", *mmio32(g_handoff.gicr_pa + 0x14));
     el2_print_reg("  GICR_IGROUPR0", *mmio32(sgi + 0x080));
     el2_print_reg("  GICR_ISENABLER0", *mmio32(sgi + 0x100));
     el2_print_reg("  GICR_ISPENDR0", *mmio32(sgi + 0x200));
@@ -601,17 +712,8 @@ static int el2_read_el1(uint64_t va, uint64_t *out) {
     return 1;
 }
 
-static void el2_watch_irq(TrapFrame *tf) {
-    uint64_t intid = 0, v = 0, par = 0, fp = tf->x[29];
-    __asm__ volatile("mrs %0, S3_0_C12_C12_0" : "=r"(intid)); /* ICC_IAR1_EL1 */
-    if (intid >= 1020u) return;
-    if (intid != WATCH_INTID) {
-        /* Never reaches XNU; mask PPIs so a level interrupt can't storm. */
-        if (intid < 32u) *mmio32(MALUM_WATCH_GICR_PA + 0x10180) = 1u << intid;
-        el2_print_reg("watch: masked INTID", intid);
-        __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
-        return;
-    }
+static void el2_watch_sample(TrapFrame *tf) {
+    uint64_t v = 0, par = 0, fp = tf->x[29];
     if (g_watch_count < WATCH_FAST_SAMPLES) {
         g_watch_count++;
         __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
@@ -623,7 +725,6 @@ static void el2_watch_irq(TrapFrame *tf) {
         uart_hex(v);
         uart_puts("\n");
         el2_watch_arm();
-        __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
         return;
     }
     __asm__ volatile("mrs %0, par_el1" : "=r"(par));
@@ -655,9 +756,25 @@ static void el2_watch_irq(TrapFrame *tf) {
         psci_smc4(0x84000009ULL, 0ULL, 0ULL, 0ULL);
     }
     el2_watch_arm();
-    __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
 }
 #endif
+
+static void el2_vgic_irq(TrapFrame *tf) {
+    uint64_t intid = 0;
+    __asm__ volatile("mrs %0, S3_0_C12_C12_0" : "=r"(intid)); /* ICC_IAR1_EL1 */
+    if (intid >= 1020u) return;
+    __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
+#ifdef MALUM_EL2_WATCH
+    if (intid == WATCH_INTID) {
+        el2_watch_sample(tf);
+        gic_deactivate(intid);
+        return;
+    }
+#else
+    (void)tf;
+#endif
+    el2_vgic_inject(intid);
+}
 
 void el2_main(const struct malum_handoff *handoff) {
     /* Without a valid handoff there is no UART address to report through. */
@@ -708,8 +825,9 @@ void el2_main(void) {
 #ifdef TARGET_ALTRA
     el2_print_reg("kernel entry", KERNEL_ENTRY_PA);
     el2_print_reg("boot_args", BOOT_ARGS_PA);
-#ifdef MALUM_WATCH_GICR_PA
-    uart_puts("[ALTRA-EL2] debug build: sampling EL1, XNU gets no interrupts\n");
+    el2_vgic_start();
+#ifdef MALUM_EL2_WATCH
+    uart_puts("[ALTRA-EL2] debug build: sampling EL1\n");
     el2_watch_start();
 #endif
     uart_puts("[ALTRA-EL2] entering XNU at EL1\n");

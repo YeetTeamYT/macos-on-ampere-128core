@@ -107,7 +107,7 @@ harness/astra-pack [OPTIONS]            # translate the kernel and pack payload.
 harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is, first many times a millisecond and then every 5 s, then reset the machine (XNU gets no interrupts). Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is, first many times a millisecond and then every 5 s, then reset the machine. Without a `payload.bin`, the loader prints the board inventory.
 
 Each run writes `logs/NAME-YYYYMMDD-HHMMSS.log`. Pieces: `astra-power`, `astra-console-log`, `astra-console-send`, `astra-boot`, `astra-wait-linux`. Results go in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
 

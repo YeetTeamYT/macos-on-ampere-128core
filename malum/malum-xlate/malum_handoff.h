@@ -9,7 +9,7 @@
 
 #define MALUM_PAYLOAD_MAGIC 0x444c59504d4c414dULL /* "MALMPYLD" */
 #define MALUM_HANDOFF_MAGIC 0x46444e484d4c414dULL /* "MALMHNDF" */
-#define MALUM_FORMAT_VERSION 1u
+#define MALUM_FORMAT_VERSION 2u
 #define MALUM_MAX_SEGMENTS 8u
 
 struct malum_segment {
@@ -44,9 +44,11 @@ struct malum_handoff {
     uint64_t uart_pa; /* PL011, already configured by firmware */
     uint64_t kernel_entry_pa;
     uint64_t boot_args_pa;
+    uint64_t gicd_pa;
+    uint64_t gicr_pa; /* the boot CPU's own redistributor frame */
 };
 
 _Static_assert(sizeof(struct malum_payload) == 288, "payload header layout");
-_Static_assert(sizeof(struct malum_handoff) == 40, "handoff layout");
+_Static_assert(sizeof(struct malum_handoff) == 56, "handoff layout");
 
 #endif

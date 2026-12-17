@@ -87,7 +87,7 @@ class TestStub(unittest.TestCase):
             src, obj = Path(td) / "t.c", Path(td) / "t.o"
             checks = [("struct malum_payload", "segments", pa.HEADER.size),
                       ("struct malum_payload", "board_cntfrq_hz", pa.HEADER.size - 8),
-                      ("struct malum_handoff", "boot_args_pa", len(pa.build_handoff()) - 8)]
+                      ("struct malum_handoff", "gicr_pa", len(pa.build_handoff()) - 8)]
             src.write_text('#include "malum_handoff.h"\n' + "".join(
                 f"_Static_assert(__builtin_offsetof({t}, {m}) == {o}, \"{m}\");\n" for t, m, o in checks)
                 + f"_Static_assert(sizeof(struct malum_payload) == {pa.HEADER_SIZE}, \"size\");\n"

@@ -60,7 +60,7 @@ RTC_SIZE = 0x4000
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 MAX_SEGMENTS = 8
 HEADER = struct.Struct("<QII10Q")
 SEGMENT = struct.Struct("<3Q")
@@ -99,7 +99,7 @@ def patch_kernel(kc: bytes) -> bytes:
 
 def build_stub(work: Path, watch: bool = False) -> bytes:
     elf, binf = work / "malum_el2_altra.elf", work / "malum_el2_altra.bin"
-    defs = [f"-DMALUM_WATCH_GICR_PA={GICR_PA:#x}ULL", f"-DMALUM_WATCH_GICD_PA={GICD_PA:#x}ULL"] if watch else []
+    defs = ["-DMALUM_EL2_WATCH"] if watch else []
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
          "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", *defs, "-Wl,--build-id=none",
@@ -203,7 +203,7 @@ def pack_payload(segments: list[tuple[int, bytes]]) -> bytes:
 
 def build_handoff() -> bytes:
     entry_pa = KC_PA + (KERNEL_ENTRY_VA - VMA2_VIRT_BASE)
-    return struct.pack("<QIIQQQ", HANDOFF_MAGIC, FORMAT_VERSION, 0, UART_PA, entry_pa, BA_PA)
+    return struct.pack("<QII5Q", HANDOFF_MAGIC, FORMAT_VERSION, 0, UART_PA, entry_pa, BA_PA, GICD_PA, GICR_PA)
 
 
 def main() -> None:
@@ -214,7 +214,7 @@ def main() -> None:
     ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
-                    help="debug: the stub prints XNU's PC, fault registers and backtrace; XNU gets no interrupts")
+                    help="debug: the stub prints XNU's PC, fault registers and backtrace")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
 
