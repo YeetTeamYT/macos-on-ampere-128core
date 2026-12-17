@@ -2018,6 +2018,9 @@ RAVYN_RESOLVE_FALLBACK
 @end
 
 static void malum_gpu_tex_release(RavynV3DMTLTexture *tex);
+#if TARGET_ALTRA
+static void malum_gpu_fetch(RavynV3DMTLTexture *t);
+#endif
 
 @implementation RavynV3DMTLTexture
 RAVYN_RESOLVE_FALLBACK
@@ -2180,6 +2183,9 @@ RAVYN_RESOLVE_FALLBACK
 - (void)getBytes:(void *)dst bytesPerRow:(NSUInteger)bpr fromRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level {
     (void)level;
     if (!_contents || !dst || !_pitch || !_bytesLen) return;
+#if TARGET_ALTRA
+    if (gRavynIsWS) malum_gpu_fetch(self);
+#endif
     if (_boHandle && _conn) { uint64_t sh = _boHandle; IOConnectCallScalarMethod(_conn, 7, &sh, 1, NULL, NULL); }
     NSUInteger bpp = ravyn_bpp(_pixelFormat);
     NSUInteger xOff = region.origin.x * bpp;
@@ -3142,6 +3148,9 @@ RAVYN_RESOLVE_FALLBACK
     (void)ss; (void)sl; (void)dbpi;
     if (!ravyn_is_cls(src, "RavynV3DMTLTexture") || !ravyn_is_cls(dst, "RavynV3DMTLBuffer")) return;
     if (!src->_contents || !dst->_contents || !src->_pitch || dstOff >= dst->_length) return;
+#if TARGET_ALTRA
+    if (gRavynIsWS) malum_gpu_fetch(src);
+#endif
     NSUInteger bpp = ravyn_bpp(src->_pixelFormat);
     NSUInteger rowBytes = sz.width * bpp;
     NSUInteger dstPitch = dbpr ? dbpr : rowBytes;
@@ -4881,6 +4890,34 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
 #endif
 
 #if TARGET_ALTRA
+/* the CPU wants a texture the daemon drew: its pixels, to _contents */
+static void malum_gpu_fetch(RavynV3DMTLTexture *t) {
+    size_t row = t->_width * ravyn_bpp(t->_pixelFormat);
+    if (!t->_contents || !t->_gpuRT || row > MG_FB_STRIDE || row > t->_pitch || t->_height > MG_FB_ROWS ||
+        t->_pitch * t->_height > t->_bytesLen)
+        return;
+    malum_gpu_lock();
+    if (gGpuFd >= 0 && t->_gpuRT == gGpuEpoch) {
+        struct mg_present p;
+        memset(&p, 0, sizeof p);
+        p.id = malum_gpu_id(t);
+        p.w = p.dw = (uint32_t)t->_width;
+        p.h = p.dh = (uint32_t)t->_height;
+        struct mg_reply r;
+        int ok = malum_gpu_msg(MG_PRESENT, &p, sizeof p, NULL, 0) == 0 && malum_gpu_reply(&r) == 0 && !r.status;
+        for (size_t y = 0; ok && y < t->_height; y++)
+            memcpy((uint8_t *)t->_contents + y * t->_pitch, gGpuFb + y * MG_FB_STRIDE, row);
+        static uint32_t count;
+        if (count++ < 20) {
+            char b[120];
+            snprintf(b, sizeof b, "gpu fetch %lux%lu/%lu: %s", (unsigned long)t->_width, (unsigned long)t->_height,
+                     (unsigned long)t->_pixelFormat, ok ? "ok" : "failed");
+            ravyn_public_log(b);
+        }
+    }
+    malum_gpu_unlock();
+}
+
 /* whose pixels are the daemon's to make: nothing on the CPU wrote them */
 static int malum_gpu_made(RavynV3DMTLTexture *t) {
     return t->_level || (!t->_iosurface && !t->_parentBuf && !(t->_srcKind & 3));

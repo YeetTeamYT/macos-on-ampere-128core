@@ -434,6 +434,16 @@ static unsigned fmt_bpp(unsigned fmt) {
         return 1;
     case 30:
         return 2;
+#if TARGET_ALTRA
+    case 20:
+    case 25:
+        return 2;
+    case 105:
+    case 110:
+        return 8;
+    case 125:
+        return 16;
+#endif
     case 115:
         return 8;
     default:
@@ -1249,7 +1259,10 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         w = e->dx1 - e->dx0;
         h = e->dy1 - e->dy0;
     }
-    e->dx0 = e->dy0 = e->dx1 = e->dy1 = 0;
+#if TARGET_ALTRA
+    if (!m->dw) /* a copy for the CPU leaves the screen's damage alone */
+#endif
+        e->dx0 = e->dy0 = e->dx1 = e->dy1 = 0;
     if (x >= e->w || y >= e->h) {
         rep->status = 3;
         return;
