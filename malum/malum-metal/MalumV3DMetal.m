@@ -4549,6 +4549,9 @@ static unsigned malum_gpu_maxindex(RavynV3DMTLBuffer *ib, NSUInteger ibo, NSUInt
 }
 
 /* one draw; 1 when the daemon has it (the CPU compositor must then skip it) */
+#if TARGET_ALTRA
+#define malum_gpu_draw malum_gpu_draw_try
+#endif
 static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, NSUInteger start,
                           NSUInteger count, int indexed, NSUInteger itype, RavynV3DMTLBuffer *ib,
                           NSUInteger ibo, NSUInteger inst, long bv) {
@@ -4707,6 +4710,26 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
     malum_gpu_unlock();
     return rc == 0;
 }
+#if TARGET_ALTRA
+#undef malum_gpu_draw
+/* WindowServer never repeats a lost draw, so say when one does not reach the daemon */
+static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, NSUInteger start,
+                          NSUInteger count, int indexed, NSUInteger itype, RavynV3DMTLBuffer *ib,
+                          NSUInteger ibo, NSUInteger inst, long bv) {
+    if (malum_gpu_draw_try(e, prim, start, count, indexed, itype, ib, ibo, inst, bv)) return 1;
+    static uint32_t lost;
+    uint32_t n = __sync_add_and_fetch(&lost, 1);
+    if (gRavynIsWS && (n <= 40 || n % 1000 == 0)) {
+        char b[200];
+        const char *l = e && e->_pso && e->_pso->_label ? [e->_pso->_label UTF8String] : NULL;
+        snprintf(b, sizeof b, "gpu draw lost #%u: %s target %lux%lu epoch %u/%u", n, l ? l : "(no label)",
+                 e && e->_colorTex ? (unsigned long)e->_colorTex->_width : 0UL,
+                 e && e->_colorTex ? (unsigned long)e->_colorTex->_height : 0UL, e ? e->_gpuEpoch : 0, gGpuEpoch);
+        ravyn_public_log(b);
+    }
+    return 0;
+}
+#endif
 
 /* the frame is done: the daemon finishes, and the pixels that changed are copied to the scanout framebuffer; 1 when that happened */
 static int malum_gpu_present(RavynV3DMTLTexture *tex, uint32_t epoch) {
@@ -5063,8 +5086,19 @@ static int malum_gpu_present(RavynV3DMTLTexture *tex, uint32_t epoch) {
 }
 - (void)setLabel:(NSString *)lbl { (void)lbl; }
 - (NSString *)label { return nil; }
-- (void)setScissorRects:(const MTLScissorRect *)r count:(NSUInteger)c { if (r && c) { _scissor = r[0]; _hasScissor = YES; } }
-- (void)setViewports:(const MTLViewport *)v count:(NSUInteger)c { if (v && c) { _vp = v[0]; _hasVp = YES; } }
+#if TARGET_ALTRA
+static void malum_multi_log(const char *what, NSUInteger c) {
+    static uint32_t n;
+    char b[80];
+    if (c < 2 || __sync_add_and_fetch(&n, 1) > 20) return;
+    snprintf(b, sizeof b, "%s count %lu: only the first is used", what, (unsigned long)c);
+    ravyn_public_log(b);
+}
+#else
+#define malum_multi_log(what, c) ((void)0)
+#endif
+- (void)setScissorRects:(const MTLScissorRect *)r count:(NSUInteger)c { malum_multi_log("scissors", c); if (r && c) { _scissor = r[0]; _hasScissor = YES; } }
+- (void)setViewports:(const MTLViewport *)v count:(NSUInteger)c { malum_multi_log("viewports", c); if (v && c) { _vp = v[0]; _hasVp = YES; } }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a { (void)r; (void)g; (void)b; (void)a; }
 - (void)setDepthBias:(float)db slopeScale:(float)ss clamp:(float)cl { (void)db; (void)ss; (void)cl; }
 - (void)setTriangleFillMode:(NSUInteger)m { (void)m; }
@@ -5816,6 +5850,14 @@ static RavynV3DMTLLibrary *malum_tag_library(RavynV3DMTLLibrary *lib, uint32_t i
 #if TARGET_ALTRA
             char st[3000];
             malum_dump_pso(desc, ln ? ln : "unlabeled", pso->_vstride, pso->_vstep, st, sizeof st);
+            char made[160];
+            if (!ln && vn && fn) { /* SkyLight's pipelines have no label; the daemon finds pipelines by it */
+                snprintf(made, sizeof made, "%.60s+%.60s.%016llx", vn, fn,
+                         (unsigned long long)malum_gpu_hash(st, strlen(st) & ~7ul));
+                pso->_label = [[NSString stringWithUTF8String:made] retain];
+                ln = made;
+                malum_dump_pso(desc, ln, pso->_vstride, pso->_vstep, st, sizeof st);
+            }
             const char *vs = vl ? ((RavynV3DMTLFunction *)vf)->_gpuSpec : NULL;
             const char *fs = fl ? ((RavynV3DMTLFunction *)ff)->_gpuSpec : NULL;
             if (ln && vn && fn) {

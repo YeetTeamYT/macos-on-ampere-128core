@@ -104,7 +104,8 @@ static struct spec *find_spec(const char *name) {
 }
 
 #if TARGET_ALTRA
-static struct air_metallib library;
+static struct air_metallib library[4];
+static unsigned nlibrary;
 static int pipe_log = -1; /* every MG_PIPE payload seen, so the next start can build them ahead */
 
 /* "name: fc_x; type: MTLDataTypeUChar4; value: (1, 2)" or "index: 3; ...", one per constant */
@@ -145,11 +146,13 @@ static struct spec *describe_stage(const char *p, const char *end) {
     if (nspecs == MAX_PIPES) return NULL;
     memset(s, 0, sizeof *s);
     if (sscanf(p, "stage %*c %95s %63s", s->name, s->base) != 2) return NULL;
-    for (unsigned i = 0; i < library.num_functions; i++)
-        if (library.functions[i].name && !strcmp(library.functions[i].name, s->base)) {
-            s->bcsize = library.functions[i].bitcode_size;
+    for (unsigned k = 0; k < nlibrary; k++)
+        for (unsigned i = 0; i < library[k].num_functions; i++) {
+            const struct air_metallib_function *f = &library[k].functions[i];
+            if (!f->name || strcmp(f->name, s->base)) continue;
+            s->bcsize = f->bitcode_size;
             s->bc = malloc(s->bcsize); /* constants are registered by address, so each needs its own copy */
-            memcpy(s->bc, library.functions[i].bitcode, s->bcsize);
+            memcpy(s->bc, f->bitcode, s->bcsize);
             describe_constants(s, p, end);
             rwa_constants_register(s->bc, s->bcsize, s->c, s->nc);
             nspecs++;
@@ -247,7 +250,8 @@ static int load_manifest(const char *libpath, const char *manifest) {
         return -1;
     }
 #if TARGET_ALTRA
-    library = lib;
+    if (nlibrary < sizeof library / sizeof *library) library[nlibrary++] = lib;
+    if (!manifest) return 0;
     const char *dot = strrchr(manifest, '.');
     if (!dot || strcmp(dot, ".txt")) return load_pipe_log(manifest);
 #endif
@@ -520,6 +524,9 @@ static void pool_reset(void) {
 
 /* ---- draw accounting --------------------------------------------------------------------------------------------- */
 static unsigned n_draws, n_ok, n_refused;
+#if TARGET_ALTRA
+static unsigned long long all_refused; /* a refused draw stays missing on screen */
+#endif
 static int logged_drawn;
 static char sentences[32][220];
 static unsigned sentence_n[32], nsent;
@@ -1068,6 +1075,9 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     rep->draws = n_draws;
     rep->drawn = n_ok;
     rep->refused = n_refused;
+#if TARGET_ALTRA
+    all_refused += n_refused;
+#endif
     n_draws = n_ok = n_refused = 0;
     struct tex *e = tex_find(m->id);
     frame_no++;
@@ -1125,8 +1135,15 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     rep->w = w;
     rep->h = h;
     if ((rep->drawn && !logged_drawn) || (frame_no % 30) == 1)
-        printf("present #%llu: %ux%u rect %u,%u %ux%u; draws %u ok %u refused %u; %u textures %lluMB, %llu "
+        printf(
+#if TARGET_ALTRA
+               "all refused %llu; "
+#endif
+               "present #%llu: %ux%u rect %u,%u %ux%u; draws %u ok %u refused %u; %u textures %lluMB, %llu "
                "released\n",
+#if TARGET_ALTRA
+               all_refused,
+#endif
                (unsigned long long)frame_no, e->w, e->h, x, y, w, h, rep->draws, rep->drawn, rep->refused,
                ntex, (unsigned long long)(tex_bytes() >> 20), (unsigned long long)textures_released);
     if (rep->drawn) logged_drawn = 1;
@@ -1158,6 +1175,12 @@ static int read_full(int fd, void *buf, size_t n) {
     }
     return 0;
 }
+
+#if TARGET_ALTRA
+/* MALUM_GPU_RECORD=FILE keeps the requests, for replay on Linux; stops at 8 GB */
+static FILE *rec_file;
+static long long rec_left = 8ll << 30;
+#endif
 
 static int write_full(int fd, const void *buf, size_t n) {
     const uint8_t *p = buf;
@@ -1263,6 +1286,18 @@ static int serve(int rfd, int fd, int keeper) {
             if (!buf) return 1;
         }
         if (h.len && read_full(rfd, buf, h.len)) return 0;
+#if TARGET_ALTRA
+        if (rec_file) {
+            fwrite(&h, sizeof h, 1, rec_file);
+            fwrite(buf, 1, h.len, rec_file);
+            rec_left -= (long long)(sizeof h + h.len);
+            if (rec_left < 0 || ferror(rec_file)) {
+                fclose(rec_file);
+                rec_file = NULL;
+                printf("recording ended\n");
+            }
+        }
+#endif
         struct mg_reply rep;
         int reply;
         if (h.type == MG_HELLO) {
@@ -1341,6 +1376,13 @@ int main(int argc, char **argv) {
         return 1;
     }
     printf("device: %s\n", rwa_device_name(dev));
+#if TARGET_ALTRA
+    if (getenv("MALUM_GPU_RECORD")) rec_file = fopen(getenv("MALUM_GPU_RECORD"), "wb");
+#endif
+#if TARGET_ALTRA
+    for (int i = 3; i < argc; i++) /* more libraries, e.g. SkyLight's: WindowServer draws with those shaders too */
+        if (load_manifest(argv[i], NULL)) return 1;
+#endif
     if (load_manifest(argv[1], argv[2])) return 1;
 
     int ffd = open(MG_FB, O_RDWR | O_CREAT, 0666);
