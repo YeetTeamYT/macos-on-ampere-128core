@@ -74,3 +74,19 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [ ] Screenshots and HID via a GL.iNet Comet Pro (PiKVM API) on the Astra's VGA, through a VGA-to-HDMI converter.
 
 **Done when:** Finder and Dock visible on the Comet Pro, screenshot in the bring-up log.
+
+## M9 — Generalize
+
+- [ ] Remove what is specific to this machine where possible: the macOS drive's model and serial, PCIe addresses, the memory map, and GIC, UART and SMMU addresses. Read them from ACPI and UEFI at boot, or from one per-machine config file.
+- [ ] Keep the drive safety checks: the macOS drive is still chosen explicitly, never guessed.
+- [ ] List what another Ampere system needs, and what stays Altra-specific.
+
+**Done when:** no machine-specific address or serial is compiled in, and the Astra still passes its earlier acceptance checks.
+
+## M10 — Upstream to Project Malum
+
+- [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
+- [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
+- [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
+
+**Done when:** each useful general change is merged upstream, or the reason it isn't is recorded.
