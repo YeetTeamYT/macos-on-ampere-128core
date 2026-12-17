@@ -3,7 +3,8 @@
 # Usage: astra-build
 # Builds loader/ on the Astra and copies the result to build/efi/.
 source "$(dirname "$0")/lib.sh"
-rsync -a --delete --exclude build "$REPO_DIR/loader/" "$ASTRA:malum-loader/"
+rsync -a --delete --exclude build "$REPO_DIR/loader/" \
+	"$REPO_DIR/third_party/ProjectMalum/malum-xlate/malum_handoff.h" "$ASTRA:malum-loader/"
 ssh "$ASTRA" 'make -C malum-loader'
 mkdir -p "$REPO_DIR/build/efi"
 rsync -a "$ASTRA:malum-loader/build/MalumAmpere.efi" "$REPO_DIR/build/efi/"

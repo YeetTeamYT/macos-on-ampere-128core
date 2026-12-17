@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-pack [XNU_BOOT_ARGS]
+# Translates the extracted vma2 kernelcache on the Astra and copies the Altra payload to build/efi/.
+source "$(dirname "$0")/lib.sh"
+tc=build/macos27-rootfs/141-12228-174.dmg.aea.trustcache # macOS 27.2.1 (26B131) system volume
+rsync -a --exclude .git --exclude build "$REPO_DIR/third_party/ProjectMalum/" "$ASTRA:ProjectMalum/"
+printf -v args '%q' "${1:-}"
+# shellcheck disable=SC2029  # tc and args expand locally on purpose.
+ssh "$ASTRA" "cd ProjectMalum && python3 malum-xlate/malum_xlate.py && python3 malum-xlate/inject_el1_shim.py &&
+	python3 malum-xlate/pack_altra.py --trustcache $tc --extra-args=$args"
+mkdir -p "$REPO_DIR/build/efi"
+rsync -a "$ASTRA:ProjectMalum/build/work/payload.bin" "$REPO_DIR/build/efi/"
+sha256sum "$REPO_DIR/build/efi/payload.bin"
