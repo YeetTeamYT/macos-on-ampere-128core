@@ -62,7 +62,15 @@ static volatile uint64_t g_relay_pulses[MAX_CPUS];
 static inline void uart_putc(char c) {
     volatile uint32_t *dr = (volatile uint32_t *)(UART_BASE + 0x00);
     volatile uint32_t *fr = (volatile uint32_t *)(UART_BASE + 0x18);
+#ifdef MALUM_WATCH_GICR_PA
+    /* XNU shares this UART; if it stops draining, give up so the sampler and its final reset still run. */
+    static uint32_t dead;
+    for (uint32_t i = 0; !dead && (*fr & (1u << 5)); ++i)
+        dead = i > 10000000u;
+    if (dead) return;
+#else
     while (*fr & (1u << 5)) {}
+#endif
     *dr = (uint32_t)(unsigned char)c;
 }
 
@@ -516,10 +524,11 @@ static void el2_banner(void) {
  * gets none. Register layout: Arm GICv3 specification (IHI 0069). */
 #define WATCH_INTID 26u /* EL2 physical timer, from the GTDT */
 #define WATCH_SECONDS 5u
-#define WATCH_SAMPLES 30u
+#define WATCH_SAMPLES 6u
 /* One-line samples first, close together, to catch the last code before a stall. */
-#define WATCH_FAST_SAMPLES 4000u
+#define WATCH_FAST_SAMPLES 10000u
 #define WATCH_FAST_HZ 10000u
+#define WATCH_DENSE_HZ 500000u /* after XNU's first unknown HVC */
 #define WATCH_FRAMES 16
 
 static uint32_t g_watch_count;
@@ -529,12 +538,13 @@ static inline volatile uint32_t *mmio32(uint64_t pa) {
 }
 
 static void el2_watch_arm(void) {
-    uint64_t freq = 0;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-    __asm__ volatile("msr cnthp_tval_el2, %0" ::"r"(
-        g_watch_count < WATCH_FAST_SAMPLES ? freq / WATCH_FAST_HZ : freq * WATCH_SECONDS));
-    __asm__ volatile(
-        "msr cnthp_ctl_el2, %0\nisb" ::"r"(g_watch_count < WATCH_FAST_SAMPLES + WATCH_SAMPLES ? 1ULL : 0ULL));
+    uint64_t ticks = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(ticks));
+    if (g_watch_count >= WATCH_FAST_SAMPLES)
+        ticks *= WATCH_SECONDS;
+    else
+        ticks /= g_hvc_logs ? WATCH_DENSE_HZ : WATCH_FAST_HZ;
+    __asm__ volatile("msr cnthp_tval_el2, %0\nmsr cnthp_ctl_el2, %1\nisb" ::"r"(ticks), "r"(1ULL));
 }
 
 static void el2_watch_start(void) {
@@ -639,6 +649,11 @@ static void el2_watch_irq(TrapFrame *tf) {
         fp = next;
     }
     __asm__ volatile("msr par_el1, %0" ::"r"(par));
+    if (g_watch_count == WATCH_FAST_SAMPLES + WATCH_SAMPLES) {
+        /* Also visible without the UART: firmware output means EL2 was still running. */
+        uart_puts("[ALTRA-EL2] watch: done, resetting\n");
+        psci_smc4(0x84000009ULL, 0ULL, 0ULL, 0ULL);
+    }
     el2_watch_arm();
     __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
 }

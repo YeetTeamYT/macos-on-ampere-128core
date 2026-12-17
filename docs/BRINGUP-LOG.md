@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m3-sbsa-uart1-20261216-200458` | 1b3a3a5 | M3 | Hung, still silent after the same `hvc`. Learned: XNU's PL011 setup is not the only problem. Power cycle, Linux back | Sample every 2 µs, and reset from EL2 to tell a dead UART from a stalled CPU |
 | 2026-12-16 | `m3-watch3-20261216-195134` | 0aa675a | M3 | Hung (3rd in a row): 100 µs samples follow XNU through early startup, then all output stops during a DeviceTree lookup, shortly before `serial_init`. Power cycle, Linux back | Skip XNU's PL011 setup; needs the owner's OK to boot again |
 | 2026-12-16 | `m3-watch2-20261216-194402` | 8f717d6 | M3 | Hung (2nd in a row): EL2 timer test passed, still no 5 s samples. Power cycle, Linux back | Sample every 100 µs |
 | 2026-12-16 | `m3-watch1-20261216-193302` | 8df1361 | M3 | Hung: same last line as `m2-stub1`, no 5 s samples from the EL2 sampler. Power cycle, Linux back | Test the sampler's timer |
