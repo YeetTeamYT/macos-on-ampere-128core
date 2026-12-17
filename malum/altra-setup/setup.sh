@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Runs inside macOS: the Base System's single-user shell, started as sh -c "$(head -c 65536 /dev/disk0s6)".
 # Turns the partitions astra-install-macos wrote into a bootable system. The steps follow Malum's
-# build_nvme_image.py, which needs a Mac. astra-install-macos puts GROW_SIZE and SSH_KEY above this line.
+# build_nvme_image.py, which needs a Mac. astra-install-macos puts GROW_SIZE, ETHERNET_SIZE and SSH_KEY above this line.
 # Needs no temporary files until /Volumes is a tmpfs: the Base System's root is read-only.
 set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
@@ -76,9 +76,10 @@ say "configuring"
 disabled=$v/data/private/var/db/com.apple.xpc.launchd/disabled.plist
 mkdir -p "${disabled%/*}"
 [ -f "$disabled" ] || plutil -create xml1 "$disabled"
-# These crash in a loop without a GPU. A plutil key path needs its dots escaped.
+# These crash in a loop here: no GPU, no Apple hardware to activate. A plutil key path needs its dots escaped.
 plutil -replace 'com\.apple\.WindowServer' -bool true "$disabled"
 plutil -replace 'com\.apple\.DumpPanic' -bool true "$disabled"
+plutil -replace 'com\.apple\.mobileactivationd' -bool true "$disabled"
 plutil -replace 'com\.openssh\.sshd' -bool false "$disabled"
 chown 0:0 "$disabled"
 mkdir -p $v/data/private/var/root/.ssh $v/data/private/etc/ssh/sshd_config.d
@@ -97,6 +98,19 @@ for k in StandardInPath StandardOutPath StandardErrorPath; do plutil -insert $k 
 plutil -insert KeepAlive -bool true "$shell"
 chown 0:0 "$shell"
 chmod 644 "$shell"
+
+# macOS has no driver for the Astra's USB network adapter; ours runs as a service.
+mkdir -p $v/data/usr/local/libexec
+tail -c +$((65537 + GROW_SIZE)) /dev/disk0s6 | head -c "$ETHERNET_SIZE" > $v/data/usr/local/libexec/usb_ethernet
+chmod 755 $v/data/usr/local/libexec/usb_ethernet
+net=$v/data/Library/LaunchDaemons/local.malum.usb-ethernet.plist
+plutil -create xml1 "$net"
+plutil -insert Label -string local.malum.usb-ethernet "$net"
+plutil -insert ProgramArguments -json '["/usr/local/libexec/usb_ethernet"]' "$net"
+for k in StandardOutPath StandardErrorPath; do plutil -insert $k -string /var/log/usb_ethernet.log "$net"; done
+plutil -insert KeepAlive -bool true "$net"
+chown 0:0 "$net" $v/data/usr/local/libexec/usb_ethernet
+chmod 644 "$net"
 
 # launchd panics if this self-test fails, and it does: it hashes code pages that Malum translates. This breaks the
 # System volume's seal, which the translated kernel doesn't check.

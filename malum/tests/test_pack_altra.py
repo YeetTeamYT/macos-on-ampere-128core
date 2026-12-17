@@ -149,6 +149,30 @@ class TestStub(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pa.ram_size(gib)
 
+    def test_usb_bridge(self) -> None:
+        class Tree(dict):
+            def get(self, node, prop):
+                return self[node, prop]
+
+            def set(self, node, prop, value):
+                self[node, prop] = value
+
+            def set_u32(self, node, prop, value):
+                self[node, prop] = struct.pack("<I", value)
+
+        arm_io = "/device-tree/arm-io"
+        dt = Tree({(arm_io, "ranges"): b"", (arm_io + "/gic", "reg"): bytes(32), (arm_io + "/gic", "AAPL,phandle"): b"gic!"})
+        with self.assertRaises(ValueError):
+            pa.add_usb_bridge(dt, 0x1000)
+        pa.add_usb_bridge(dt, 4 * pa.MSI_SIZE)
+        ranges = struct.unpack("<6Q", dt.get(arm_io, "ranges"))
+        self.assertEqual(ranges[1], 4 * pa.MSI_SIZE)
+        self.assertEqual(ranges[4], pa.USB_BAR_PA)
+        self.assertEqual(len(dt.get(arm_io + "/gic", "reg")), 48)  # the third entry is the MSI frame
+        _, pci, cpu, size = struct.unpack("<I3Q", dt.get(arm_io + "/pcie", "ranges"))
+        self.assertEqual((pci, cpu, size), (pa.USB_BAR_PA, ranges[3], ranges[5]))
+        self.assertEqual(dt.get(arm_io + "/pcie", "device-interrupt-parent"), b"gic!")
+
     def test_watch_build(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             normal, watch = pa.build_stub(Path(td)), pa.build_stub(Path(td), watch=True)

@@ -107,7 +107,16 @@ When the log shows the `-sh-3.2#` prompt, start the setup from a second terminal
 harness/astra-console-send 'sh -c "$(head -c 65536 /dev/disk0s6)"'
 ```
 
-After `SETUP: DONE` and the return to Linux, run `harness/astra-install-macos finish`. From then on, plain `harness/astra-pack` boots the full system. **Its serial console is a root shell without a password**, and root can log in over SSH with the key in `~/.ssh/id_ed25519.pub` (or the file named by `MACOS_SSH_KEY`).
+After `SETUP: DONE` and the return to Linux, run `harness/astra-install-macos finish`. From then on, plain `harness/astra-pack` boots the full system. **Its serial console is a root shell without a password**, and root can log in over SSH (`ssh root@astra-macos`) with the key in `~/.ssh/id_ed25519.pub` (or the file named by `MACOS_SSH_KEY`).
+
+macOS uses the same network adapter and address as Linux on the Astra, but has its own SSH host key. Give it a name in `~/.ssh/config` on astra-jump, with the Astra's address. Connect the first time only once macOS is up, or SSH saves Linux's key under this name:
+
+```
+Host astra-macos
+  HostName ASTRA_ADDRESS
+  HostKeyAlias astra-macos
+  User root
+```
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 

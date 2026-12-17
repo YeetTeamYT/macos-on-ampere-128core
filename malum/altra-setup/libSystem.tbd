@@ -6,5 +6,8 @@ targets: [ arm64-macos ]
 install-name: '/usr/lib/libSystem.B.dylib'
 exports:
   - targets: [ arm64-macos ]
-    symbols: [ ___stack_chk_fail, ___stack_chk_guard, _dlerror, _dlopen, _dlsym, _mach_task_self_, _printf, _strcmp ]
+    symbols: [ __NSConcreteGlobalBlock, __NSConcreteStackBlock, __Block_object_assign, __Block_object_dispose, ___stack_chk_fail, ___stack_chk_guard, ___stdoutp, _bzero, _dispatch_semaphore_create,
+               _dispatch_semaphore_signal, _dispatch_semaphore_wait, _dlerror, _dlopen, _dlsym, _exit, _ioctl,
+               _mach_task_self_, _malloc, _memcpy, _memset, _open, _printf, _pthread_create, _read, _setvbuf,
+               _snprintf, _socket, _strcmp, _system, _usleep, _write ]
 ...
