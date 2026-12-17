@@ -495,7 +495,73 @@ SPDX-License-Identifier: MIT
   * kernel runs behind `thread_position_in_grid < threads`, and [[threads_per_grid]] is the
 --- a/air_to_nir.c
 +++ b/air_to_nir.c
-@@ -1313,6 +1313,28 @@
+@@ -556,6 +556,65 @@
+    return agg;
+ }
+ 
++/* What a callee's insertvalue chain put at a member's path, or NULL. */
++static const struct air_value *
++ret_inserted(const struct air_value *v, const uint32_t *idx, unsigned n)
++{
++   for (const struct air_inst *in; (in = air_value_as_inst(v)) && in->op == AIR_OP_INSERTVAL;) {
++      unsigned k = MIN2(in->num_indices, n);
++      if (memcmp(in->indices, idx, k * sizeof(*idx)) != 0) {
++         v = in->operands[0];
++         continue;
++      }
++      if (in->num_indices > n)
++         return NULL;
++      v = in->operands[1];
++      idx += k;
++      n -= k;
++      if (n == 0)
++         return v;
++   }
++   return NULL;
++}
++
++/* A returned struct's pointers cannot travel through out-parameters, but a callee that only
++ * gathers its own arguments into one (CoreImage's _ci_sampler_builder: a texture, a sampler
++ * and a pointer into a constant buffer) returns what the caller passed it. */
++static void
++ret_arg_pointers(const struct air_function *f, struct air_val **argv, const struct air_type *t,
++                 struct air_val **slot, const struct air_value *ret, uint32_t *path, unsigned depth)
++{
++   if (t->kind == AIR_TYPE_POINTER) {
++      const struct air_value *a = *slot ? NULL : ret_inserted(ret, path, depth);
++      if (a && a->kind == AIR_VALUE_ARGUMENT && a >= f->args && a < f->args + f->num_args)
++         *slot = argv[a - f->args];
++      return;
++   }
++   if (t->kind != AIR_TYPE_STRUCT || !*slot || (*slot)->kind != AIR_VAL_AGG || depth >= 8)
++      return;
++   for (unsigned i = 0; i < t->num_members && i < (*slot)->num_elems; i++) {
++      path[depth] = i;
++      ret_arg_pointers(f, argv, t->members[i], &(*slot)->elems[i], ret, path, depth + 1);
++   }
++}
++
++/* the value of the callee's only return, or NULL when it has none or several */
++static const struct air_value *
++only_return(const struct air_function *f)
++{
++   const struct air_value *v = NULL;
++   for (unsigned b = 0; b < f->num_blocks; b++)
++      for (unsigned i = 0; i < f->blocks[b].num_insts; i++) {
++         const struct air_inst *in = f->blocks[b].insts[i];
++         if (in->op != AIR_OP_RET)
++            continue;
++         if (v || in->num_operands != 1)
++            return NULL;
++         v = in->operands[0];
++      }
++   return v;
++}
++
+ struct air_val *
+ air_get(struct air_ctx *c, const struct air_value *v)
+ {
+@@ -1313,6 +1372,28 @@
     return num;
  }
  
@@ -524,6 +590,20 @@ SPDX-License-Identifier: MIT
  /* -- the interface ------------------------------------------------------ */
  
  /* AIR's names for what NIR calls system values */
+@@ -6339,7 +6420,12 @@
+ 
+    if (ret_struct) {
+       unsigned at = 0;
+-      air_set(c, &in->base, load_ret_leaves(c, rt, fields, &at));
++      struct air_val *agg = load_ret_leaves(c, rt, fields, &at);
++      const struct air_value *ret = only_return(f);
++      uint32_t path[8];
++      if (ret)
++         ret_arg_pointers(f, argv, rt, &agg, ret, path, 0);
++      air_set(c, &in->base, agg);
+    } else if (has_ret) {
+       air_set(c, &in->base, rt->kind == AIR_TYPE_POINTER
+                                ? ptr_decode(c, nir_load_var(&c->b, tmp), rt)
 --- a/nir_air.h
 +++ b/nir_air.h
 @@ -173,6 +173,8 @@

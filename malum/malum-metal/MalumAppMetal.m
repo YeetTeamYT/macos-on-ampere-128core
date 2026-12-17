@@ -1346,7 +1346,7 @@ APP_STAGE(Fragment, f)
 
 /* ---- pipelines ---- */
 /* a pipeline request: head, the stages' code, then the linked functions' */
-static uint8_t *app_code(const void *head, size_t headlen, size_t codeAt, id vs, id fs, id linked, size_t *len, char *err, size_t n) {
+static uint8_t *app_code(const void *head, size_t headlen, size_t codeAt, id vs, id fs, id linked, id linked2, size_t *len, char *err, size_t n) {
     id fn[2] = {vs, fs}, bc[2] = {nil, nil};
     static const char *const lists[] = {"functions", "privateFunctions"};
     struct ma_code c;
@@ -1368,8 +1368,9 @@ static uint8_t *app_code(const void *head, size_t headlen, size_t codeAt, id vs,
             memcpy(b + at, [bc[i] bytes], [bc[i] length]);
             at += [bc[i] length];
         }
-    for (int k = 0; k < 2; k++) {
-        id list = app_o(linked, lists[k]);
+    id sets[2] = {linked, linked2};   /* a render pipeline's: the vertex stage's and the fragment stage's */
+    for (int k = 0; k < 4; k++) {
+        id list = sets[k / 2] ? app_o(sets[k / 2], lists[k % 2]) : nil;
         for (NSUInteger i = 0; i < [list count]; i++) {
             id f = [list objectAtIndex:i], code = app_o(f, "bitcodeData");
             if (!code) continue;
@@ -1389,7 +1390,7 @@ static uint8_t *app_code(const void *head, size_t headlen, size_t codeAt, id vs,
     *len = at;
     return b;
 }
-static id app_pipeline(MalumAppDevice *dev, void *head, size_t headlen, size_t codeAt, uint32_t *idp, id vs, id fs, id linked,
+static id app_pipeline(MalumAppDevice *dev, void *head, size_t headlen, size_t codeAt, uint32_t *idp, id vs, id fs, id linked, id linked2,
                        id label, NSUInteger most, int render, NSError **error) {
     char err[700];
     size_t len = 0;
@@ -1400,7 +1401,7 @@ static id app_pipeline(MalumAppDevice *dev, void *head, size_t headlen, size_t c
     p->_most = most;
     p->_label = [label copy];
     *idp = p->_id = app_id();
-    uint8_t *b = app_code(head, headlen, codeAt, vs, fs, linked, &len, err, sizeof err);
+    uint8_t *b = app_code(head, headlen, codeAt, vs, fs, linked, linked2, &len, err, sizeof err);
     int rc = b ? app_run(b, (len + 7) & ~7ul, err, sizeof err, &p->_info, sizeof p->_info) : 1;
     free(b);
     if (!rc) return p;
@@ -1409,6 +1410,17 @@ static id app_pipeline(MalumAppDevice *dev, void *head, size_t headlen, size_t c
     [p release];
     return nil;
 }
+
+/* Nothing is kept: Metal's own archives assert that they know the GPU (RenderBox loads one when it starts) */
+@interface MalumAppArchive : MalumAppObject @end
+@implementation MalumAppArchive
+- (const char *)protocols { return "MTLBinaryArchive"; }
+- (BOOL)addComputePipelineFunctionsWithDescriptor:(id)d error:(NSError **)e { (void)d; if (e) *e = nil; return YES; }
+- (BOOL)addRenderPipelineFunctionsWithDescriptor:(id)d error:(NSError **)e { (void)d; if (e) *e = nil; return YES; }
+- (BOOL)addTileRenderPipelineFunctionsWithDescriptor:(id)d error:(NSError **)e { (void)d; if (e) *e = nil; return YES; }
+- (BOOL)addFunctionWithDescriptor:(id)d library:(id)l error:(NSError **)e { (void)d; (void)l; if (e) *e = nil; return YES; }
+- (BOOL)serializeToURL:(id)u error:(NSError **)e { (void)u; if (e) *e = nil; return YES; }
+@end
 
 /* what -[MTLFunction arguments] of a stitchable function asks the device's compiler */
 @interface MalumAppCompiler : NSObject { @public id _device; } @end
@@ -1643,6 +1655,13 @@ RAVYN_RESOLVE_FALLBACK
     return (MTLSizeAndAlign){(n + 255) & ~255ul, 256};
 }
 - (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)n options:(NSUInteger)o { (void)o; return (MTLSizeAndAlign){(n + 255) & ~255ul, 256}; }
+- (id)newBinaryArchiveWithDescriptor:(id)d error:(NSError **)e {
+    MalumAppArchive *a = [[MalumAppArchive alloc] init];
+    a->_device = self;
+    a->_label = [app_o(d, "label") copy];
+    if (e) *e = nil;
+    return a;
+}
 - (id)newFence { return app_plain(self, "MTLFence", nil); }
 - (id)newEvent {
     MalumAppEvent *e = [[MalumAppEvent alloc] init];
@@ -1685,7 +1704,7 @@ static struct ma_stencil app_stencil(id s) {
         if (err) *err = app_error("MTLLibraryErrorDomain", 3, "no function");
         return nil;
     }
-    return app_pipeline(self, &m, sizeof m, offsetof(struct ma_compute_pipe, code), &m.id, fn, nil, linked, label, most, 0, err);
+    return app_pipeline(self, &m, sizeof m, offsetof(struct ma_compute_pipe, code), &m.id, fn, nil, linked, nil, label, most, 0, err);
 }
 - (id)newComputePipelineStateWithFunction:(id)fn error:(NSError **)err { return [self kernel:fn linked:nil label:nil most:0 error:err]; }
 - (id)newComputePipelineStateWithFunction:(id)fn options:(NSUInteger)o reflection:(id *)r error:(NSError **)err {
@@ -1729,7 +1748,8 @@ static struct ma_stencil app_stencil(id s) {
         m.layout[i].rate = (uint32_t)app_u(l, "stepRate", 1);
     }
     return app_pipeline(self, &m, sizeof m, offsetof(struct ma_render_pipe, code), &m.id, app_o(d, "vertexFunction"),
-                        app_o(d, "fragmentFunction"), app_o(d, "fragmentLinkedFunctions"), app_o(d, "label"), 0, 1, err);
+                        app_o(d, "fragmentFunction"), app_o(d, "vertexLinkedFunctions"),
+                        app_o(d, "fragmentLinkedFunctions"), app_o(d, "label"), 0, 1, err);
 }
 - (id)newRenderPipelineStateWithDescriptor:(id)d options:(NSUInteger)o reflection:(id *)r error:(NSError **)err {
     (void)o;
@@ -1741,8 +1761,14 @@ static struct ma_stencil app_stencil(id s) {
     if (!_work) _work = dispatch_queue_create("org.malum.gpu.compile", nil);
     dispatch_async(_work, b);
 }
-#define APP_LATER2(decl, make) decl { [self later:^{ NSError *e = nil; id p = make; ((void (^)(id, NSError *))h)(p, e); [p release]; }]; }
-#define APP_LATER3(decl, make) decl { (void)o; [self later:^{ NSError *e = nil; id p = make; ((void (^)(id, id, NSError *))h)(p, nil, e); [p release]; }]; }
+/* Apple's blocks are arm64e: their invoke pointer carries a signature that a call from arm64 code does not strip */
+static void app_invoke3(id blk, id a1, id a2, id a3) {
+    struct ravyn_block_literal *b = (struct ravyn_block_literal *)blk;
+    uintptr_t fn = b ? (uintptr_t)b->invoke & 0x00007FFFFFFFFFFFULL : 0;
+    if (fn) ((void (*)(void *, id, id, id))fn)(b, a1, a2, a3);
+}
+#define APP_LATER2(decl, make) decl { [self later:^{ NSError *e = nil; id p = make; ravyn_invoke_block2(h, p, e); [p release]; }]; }
+#define APP_LATER3(decl, make) decl { (void)o; [self later:^{ NSError *e = nil; id p = make; app_invoke3(h, p, nil, e); [p release]; }]; }
 APP_LATER2(- (void)newComputePipelineStateWithFunction:(id)f completionHandler:(id)h, [self newComputePipelineStateWithFunction:f error:&e])
 APP_LATER2(- (void)newComputePipelineStateWithDescriptor:(id)d completionHandler:(id)h, [self newComputePipelineStateWithDescriptor:d error:&e])
 APP_LATER2(- (void)newRenderPipelineStateWithDescriptor:(id)d completionHandler:(id)h, [self newRenderPipelineStateWithDescriptor:d error:&e])

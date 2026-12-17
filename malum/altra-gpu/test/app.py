@@ -125,13 +125,21 @@ assert a.send(struct.pack("<II", 99, 8))[0] == 1
 assert a.send(struct.pack("<II", 1, 4000))[0] == 1
 print("clears, copies, mipmaps, linear textures and refusals: ok")
 good = bad = 0
-for path in sys.argv[2:]:
-    for name, kind, code in functions(path):
+def files(paths):
+    for p in paths:
+        if p.endswith(".air"):
+            yield os.path.basename(p), 2, open(p, "rb").read()
+        else:
+            yield from functions(p)
+
+
+for path in [None]:
+    for name, kind, code in files(sys.argv[2:]):
         if kind != 2 or good + bad >= 60:
             continue
-        body = struct.pack("<II4I", a.id(), 0, len(code), 0, 0, 0) + name.encode()[:127].ljust(128, b"\0") + bytes(128) + code
+        body = struct.pack("<II4I", a.id(), 0, len(code), 0, 0, 0) + (b"" if name.endswith(".air") else name.encode()[:127]).ljust(128, b"\0") + bytes(128) + code
         st, err, out = a.send(a.cmd("COMPUTE_PIPE", body))
         good, bad = good + (st == 0), bad + (st != 0)
         if st:
-            print(err[:150])
+            print(name, err[:150])
 print(f"kernels: {good} made, {bad} refused")

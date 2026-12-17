@@ -301,6 +301,8 @@ static int take_code(struct obj *o, const struct ma_code *c, const uint8_t *byte
     keep_code(o, c);
     return 0;
 }
+/* the function's name, or NULL for a module's only function: CoreImage's joined kernels have names longer than the request holds */
+static const char *entry(const char *name) { return name[0] && strlen(name) < 127 ? name : NULL; }
 static int declare(struct obj *o, int stage, const uint8_t *bc, size_t size, const char *entry) {
     struct rwa_texture_decl d[MA_TEXS];
     unsigned n = 0;
@@ -331,8 +333,8 @@ static int compute_pipe(const struct ma_compute_pipe *m, const uint8_t *end) {
     double t = now_ms();
     if (take_code(o, &c, (const uint8_t *)(m + 1), end)) return -1;
     snprintf(named, sizeof named, "kernel %s", o->name);
-    o->cs = rwa_compute_create(dev, o->code, c.vs_len, c.vs, &o->ci, why, sizeof why);
-    if (!o->cs || declare(o, 0, o->code, c.vs_len, c.vs)) return -1;
+    o->cs = rwa_compute_create(dev, o->code, c.vs_len, entry(c.vs), &o->ci, why, sizeof why);
+    if (!o->cs || declare(o, 0, o->code, c.vs_len, entry(c.vs))) return -1;
     printf("kernel %s: %.0f ms, %u buffers, %u textures\n", o->name, now_ms() - t, o->ci.buffers, o->decls[0]);
     struct ma_pipe_info r = {o->ci.max_threads_per_group, o->ci.thread_execution_width, o->ci.static_shared_bytes,
                              o->ci.argbuf_mask};
@@ -367,9 +369,9 @@ static int render_pipe(const struct ma_render_pipe *m, const uint8_t *end) {
         s->vertex_layout[i].step_rate = m->layout[i].rate;
     }
     const uint8_t *fs = c.fs_len ? o->code + c.vs_len : NULL;
-    o->rp = rwa_render_create(dev, o->code, c.vs_len, c.vs, fs, c.fs_len, fs ? c.fs : NULL, s, &o->ri, why, sizeof why);
-    if (!o->rp || declare(o, 0, o->code, c.vs_len, c.vs)) return -1;
-    if (fs && declare(o, 1, fs, c.fs_len, c.fs)) return -1;
+    o->rp = rwa_render_create(dev, o->code, c.vs_len, entry(c.vs), fs, c.fs_len, fs ? entry(c.fs) : NULL, s, &o->ri, why, sizeof why);
+    if (!o->rp || declare(o, 0, o->code, c.vs_len, entry(c.vs))) return -1;
+    if (fs && declare(o, 1, fs, c.fs_len, entry(c.fs))) return -1;
     printf("pipeline %s: %.0f ms\n", o->name, now_ms() - t);
     struct ma_pipe_info r = {0};
     return answer(&r, sizeof r);
@@ -592,7 +594,7 @@ static int stitch(const struct ma_stitch *m, const uint8_t *end) {
     snprintf(name, sizeof name, "%.127s", m->name);
     snprintf(named, sizeof named, "reflection of %s", name);
     if (m->code_len > (size_t)(end - (const uint8_t *)(m + 1))) return bad("cut-off code");
-    if (mf_air_stitching_reflection(m + 1, m->code_len, name, &rec, &n, why, sizeof why)) return -1;
+    if (mf_air_stitching_reflection(m + 1, m->code_len, entry(name), &rec, &n, why, sizeof why)) return -1;
     int rc = answer(rec, n);
     free(rec);
     return rc;
