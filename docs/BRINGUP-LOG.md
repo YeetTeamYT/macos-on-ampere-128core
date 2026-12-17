@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-17 | `m7-ssh3-20261217-054514` | f51e6e9 | M7 | **Pass: `ssh root@astra-macos` 57 s after XNU entry, unattended, with the committed code** on the freshly installed system. 14 of 25 | M8 |
 | 2026-12-17 | `m7-ssh2-20261217-052214` | m7-usb branch | M7 | First boot of that install. SSH worked, then the address disappeared: on its first boot macOS registers the BMC's USB adapter as a network service, and rewriting its network settings takes `feth0`'s address away. Our driver now asks for DHCP again; tested by changing a service and by `ifconfig feth0 down`, back in about 15 s each time. 13 of 25 | Boot the committed code |
 | 2026-12-17 | `m7-setup3-20261217-051508` | m7-usb branch | M7 | **The installer runs from start to finish**, 47 s in the Base System (`SETUP: DONE`). 12 of 25 | Boot it |
 | 2026-12-17 | `m7-setup2-20261217-050746` | m7-usb branch | M7 | Fail: `SETUP: no new container for iSC`, though the device (`disk5`) was there. Learned: the search loop tested the wrong variable. 11 of 25 | Fix and repeat |
