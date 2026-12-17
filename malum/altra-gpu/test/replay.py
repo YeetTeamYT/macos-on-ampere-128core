@@ -49,8 +49,8 @@ while True:
         i,W,H,fmt,pitch=struct.unpack_from("<Q4I",d); info[i]=(W,H,fmt)
         if W==1920 and H==1080: pend=i
     if ty==1:
-        reply(); hello=True; fb=np.memmap(D+".fb",np.uint8,"r"); time.sleep(float(os.environ.get("WARM","20")))
+        reply(); hello=True; fb=np.memmap(D+".fb",np.uint8,"r"); time.sleep(float(os.environ.get("WARM","20"))); t0=time.time()
     if ty==5: got(struct.unpack_from("<Q",d)[0],time.time())
 if pend: present(pend)
 for k,i in enumerate(frames): save(i,f"last{k}_{info[i][0]}x{info[i][1]}_{info[i][2]}")
-times.sort(); print("presents",n,"draws/ok/refused",tot,"present ms median %.1f p95 %.1f max %.1f"%tuple(1000*times[int(len(times)*q)] for q in (.5,.95,.9999)))
+el=time.time()-t0; times.sort(); print("%.1f s, %.1f frames/s;"%(el,n/el),"presents",n,"draws/ok/refused",tot,"present ms median %.1f p95 %.1f max %.1f"%tuple(1000*times[int(len(times)*q)] for q in (.5,.95,.9999)))

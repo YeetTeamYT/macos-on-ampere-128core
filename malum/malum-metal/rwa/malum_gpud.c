@@ -1584,6 +1584,9 @@ int main(int argc, char **argv) {
 
     close(ffd);
     rwa_set_pipe_lock(pipe_enter, pipe_leave);
+#if TARGET_ALTRA
+    rwa_draw_wait(getenv("MALUM_GPU_SYNC") != NULL); /* finish() waits, once for all draws */
+#endif
     if (start_pipeline_worker()) return 1;
     printf("listening on %s / %s\n", MG_REQ, MG_REP);
     for (;;) {

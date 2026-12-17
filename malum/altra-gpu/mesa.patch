@@ -119,7 +119,7 @@ index d0437bac32e..5f3f19498dc 100644
     NIR_PASS(_, nir, nir_lower_alu);
  
 diff --git a/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c b/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
-index 4b181479b14..5d9a7d7118b 100644
+index 4b181479b14..d9104ead253 100644
 --- a/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
 +++ b/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
 @@ -3306,6 +3306,7 @@ do_alu_action(struct lp_build_nir_soa_context *bld,
@@ -130,6 +130,21 @@ index 4b181479b14..5d9a7d7118b 100644
     case nir_op_f2f32:
     case nir_op_f2f64:
        /*
+@@ -6278,8 +6279,11 @@ void lp_build_nir_soa(struct gallivm_state *gallivm,
+                       const struct lp_build_tgsi_params *params,
+                       LLVMValueRef (*outputs)[4])
+ {
+-   lp_build_nir_soa_prepasses(shader);
+-   lp_build_nir_soa_func(gallivm, shader,
+-                         nir_shader_get_entrypoint(shader),
++   /* All variants share the shader, and the disk cache hashes it: changed here, the next variant would miss. */
++   nir_shader *clone = nir_shader_clone(NULL, shader);
++   lp_build_nir_soa_prepasses(clone);
++   lp_build_nir_soa_func(gallivm, clone,
++                         nir_shader_get_entrypoint(clone),
+                          params, outputs);
++   ralloc_free(clone);
+ }
 diff --git a/src/gallium/auxiliary/gallivm/lp_bld_passmgr.c b/src/gallium/auxiliary/gallivm/lp_bld_passmgr.c
 index 32248c44c8f..01880a7146d 100644
 --- a/src/gallium/auxiliary/gallivm/lp_bld_passmgr.c
