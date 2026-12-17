@@ -292,6 +292,7 @@ static int take_code(struct obj *o, const struct ma_code *c, const uint8_t *byte
         l[i] = (struct rwa_linked_function){m->name, m + 1, m->len, m->name};
         at += sizeof *m + m->len;
     }
+    for (uint32_t i = 0; i < c->linked; i++) printf("app %d: links %s (%zu bytes) into %.60s\n", ctl->pid, l[i].name, l[i].size, c->fs_len ? c->fs : c->vs);
     if (l) {
         rwa_linked_register(o->code, c->vs_len, l, c->linked);
         if (c->fs_len) rwa_linked_register(o->code + c->vs_len, c->fs_len, l, c->linked);
