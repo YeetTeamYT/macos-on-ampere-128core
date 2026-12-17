@@ -140,7 +140,8 @@ static int header_ok(const struct malum_payload *p)
 	       inside(p->video_pa, sizeof(struct malum_video), base, p->clean_size);
 }
 
-/* Gives XNU the first screen UEFI draws on. Its text console writes 32-bit xRGB, which is UEFI's BGRx. */
+/* Gives XNU the first screen UEFI draws on. Its text console writes 32-bit xRGB, which is UEFI's BGRx.
+ * display 0 is text mode; with 1, XNU waits for a progress screen and draws no text. */
 static void set_video(struct malum_video *v)
 {
 	static EFI_GUID guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
@@ -153,7 +154,7 @@ static void set_video(struct malum_video *v)
 		return;
 	}
 	m = g->Mode->Info;
-	*v = (struct malum_video){ g->Mode->FrameBufferBase, 1, m->PixelsPerScanLine * 4ULL,
+	*v = (struct malum_video){ g->Mode->FrameBufferBase, 0, m->PixelsPerScanLine * 4ULL,
 				   m->HorizontalResolution, m->VerticalResolution, 32 };
 	print("screen %ux%u at %x\n", v->width, v->height, v->base);
 }
