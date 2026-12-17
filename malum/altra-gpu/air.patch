@@ -418,7 +418,39 @@ SPDX-License-Identifier: MIT
                                  &cb);
     }
  
-@@ -7458,6 +7603,8 @@
+@@ -6121,9 +6266,15 @@
+    struct air_constant_value *constants;
+    unsigned num_constants =
+       module_constants(mem_ctx, bitcode, size, &constants);
++   /* and what is linked into it, without which a stage that calls a linked function
++    * (RenderBox's custom_fn) cannot be translated to be read */
++   struct air_linked_function *linked;
++   unsigned num_linked = module_linked(mem_ctx, bitcode, &linked);
+    const struct air_to_nir_options options = {
+       .constants = constants,
+       .num_constants = num_constants,
++      .linked = linked,
++      .num_linked = num_linked,
+    };
+    struct air_shader_info info = { 0 };
+    const char *error;
+@@ -6266,9 +6417,15 @@
+    struct air_constant_value *constants;
+    unsigned num_constants =
+       module_constants(mem_ctx, bitcode, size, &constants);
++   /* and what is linked into it, without which a stage that calls a linked function
++    * (RenderBox's custom_fn) cannot be translated to be read */
++   struct air_linked_function *linked;
++   unsigned num_linked = module_linked(mem_ctx, bitcode, &linked);
+    const struct air_to_nir_options options = {
+       .constants = constants,
+       .num_constants = num_constants,
++      .linked = linked,
++      .num_linked = num_linked,
+    };
+    struct air_shader_info info = { 0 };
+    const char *error;
+@@ -7458,6 +7615,8 @@
  
     /* (after the lookup: the stage as this library hands it over is the key, and finalising it --
      * a function of that and of the screen alone -- is part of what a hit saves) */
@@ -427,7 +459,7 @@ SPDX-License-Identifier: MIT
     finalize_for_gallium(clone, device->screen);
     /* softpipe runs TGSI, whose register numbers are 16 bits: nir_to_tgsi numbers every element
      * of a local array as a register of its own before it allocates them, and past 32767 the
-@@ -9523,6 +9670,7 @@
+@@ -9523,6 +9682,7 @@
        fb.cbufs[i].texture = draw->color[i]->res;
        fb.cbufs[i].format = TEXFMT(draw->color[i]);
        fb.cbufs[i].level = draw->color_level ? draw->color_level[i] : 0;
@@ -435,7 +467,7 @@ SPDX-License-Identifier: MIT
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = draw->color_layer ? draw->color_layer[i] : 0;
     }
     if (draw->depth) {
-@@ -9674,6 +9822,7 @@
+@@ -9674,6 +9834,7 @@
           continue;
        struct pipe_resource *src = draw->color[i]->res;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -443,7 +475,7 @@ SPDX-License-Identifier: MIT
        unsigned layer = draw->color_layer ? draw->color_layer[i] : 0;
        struct pipe_resource tmpl = {
           .target = PIPE_TEXTURE_2D, .format = src->format,
-@@ -9766,6 +9915,7 @@
+@@ -9766,6 +9927,7 @@
        if (!fetch_views[i] || !((draw->clear_colors ? draw->clear_mask : draw->clear_color ? ~0u : 0) & (1u << i)))
           continue;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -451,7 +483,7 @@ SPDX-License-Identifier: MIT
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
-@@ -9851,7 +10001,9 @@
+@@ -9851,7 +10013,9 @@
      * a context still holding a surface of a freed resource is the same trap as a bound
      * sampler state (rwa_sampler_destroy).
      */

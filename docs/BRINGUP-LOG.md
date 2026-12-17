@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-17 | `app9-20261217-174253` | 51b0fff | M9 | New renderer installed (hash checked). `custom_fn` reaches it and is registered (4.6 to 6 KB each) and the pipelines are still refused. Learned: the refusal comes from reading the stage's textures, a second translation that was given no linked functions. 9 of 25 | Give the module readers the linked functions |
 | 2026-12-17 | `app8-20261217-173415` | 51b0fff (renderer from 1898924) | M9 | The renderer installed was the previous build: my boot script hid the build step's output and the old binary was copied. RenderBox's `primitive_custom_vertex` pipelines also miss `custom_fn`. Learned: check the installed renderer's hash before testing. 8 of 25 | Boot the new renderer |
 | 2026-12-17 | `app7-20261217-172253` | 1898924 | M9 | `custom_fn` does carry AIR and is sent; the renderer still finds no linked function for the stage. No icon service crash. Learned: the fault is in the renderer's lookup, not the app side. 7 of 25 | Reproduce on Linux |
 | 2026-12-17 | `app6-20261217-171119` | 68f96e5 | M9 | No crash reports with Finder, Dock and the icon service on app devices; icons and filters as before. RenderBox's `custom_fn` sits in the fragment stage's `privateFunctions` and still reaches the renderer as no function. Learned: where it lives (pectin's notes pointed there). 6 of 25 | Say why it is dropped |
