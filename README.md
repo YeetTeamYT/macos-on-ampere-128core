@@ -18,7 +18,7 @@ Malum translates Apple's `vma2` (Apple VM platform) kernelcache from arm64e to A
 - an Altra board target for Malum's EL2 stub and packer (PRs to [geerlingguy/ProjectMalum](https://github.com/geerlingguy/ProjectMalum), then upstream);
 - a test harness that boots, logs and recovers the Astra unattended over its BMC.
 
-Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [docs/HARDWARE.md](docs/HARDWARE.md).
+Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [docs/HARDWARE.md](docs/HARDWARE.md). Kernel findings: [docs/KERNEL.md](docs/KERNEL.md).
 
 ## Layout
 

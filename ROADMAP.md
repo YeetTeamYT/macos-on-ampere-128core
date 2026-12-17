@@ -22,6 +22,8 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 - [ ] Malum `--board altra` target: EL2 stub takes UART/GIC/entry/boot_args addresses from the loader instead of Pi constants; Pi output unchanged.
 - [ ] Loader allocates kernel/TrustCache/DT/boot_args from the memory map, `ExitBootServices()`, enters the stub at EL2.
 
+- [ ] Kernel patch for the Altra target: raise XNU's physical address limit from 40 to 48 bits ([docs/KERNEL.md](docs/KERNEL.md)).
+
 **Done when:** EL2 stub banner and register dump on SOL.
 
 ## M3 — XNU early boot
@@ -39,7 +41,7 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 ## M5 — NVMe root
 
-- [ ] `pcie,vmapple1` pointed at a real ECAM segment; NVMe enumerates (Apple driver if present in vma2, else own).
+- [ ] `pcie,vmapple1` pointed at a real ECAM segment; NVMe enumerates with our own driver (vma2 has none), starting from Malum's.
 - [ ] MSI: INTx/polled first; ITS later.
 - [ ] APFS image on the dedicated NVMe (check by serial before writing).
 
@@ -47,7 +49,7 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 ## M6 — Scale CPUs and RAM
 
-- [ ] `cpus` 4 → 8 → 32 → 64 → 128; find and document XNU's limit.
+- [ ] `cpus` 4 → 8 → 16 → 32. The kernel's CPU table holds at most 32 ([docs/KERNEL.md](docs/KERNEL.md)); going further needs larger per-CPU arrays.
 - [ ] More DRAM ranges.
 
 **Done when:** highest stable CPU count documented with logs.
