@@ -20,6 +20,8 @@ Fill in from measurements (M0) and the EFI inventory (M1). Mark each value with 
 | Linux | Ubuntu 26.04 on the Kingston NVMe, LVM root | Owner, `lsblk` |
 | Linux NVMe (never write) | KINGSTON SKC3000S1024G, serial `50026B7686D50F6C` | `lsblk` |
 | macOS NVMe | KXG60ZNV1T02 TOSHIBA, serial `51IF300SFQH1`; free to erase. Holds the Base System (`harness/astra-install`). Link trains at x1 of x4 | Owner, `lsblk`, `lspci` |
+| USB | One controller, ASMedia ASM3042 (`1b21:3042`) at `0003:04:00.0`, BAR 0 `0x11300000`; its INTA is GIC INTID 148 | `lspci`, `/proc/interrupts` |
+| Network | In use: USB adapter, ASIX AX88179 (`0b95:1790`). No cable: Intel I210 and Broadcom BCM57414 ports. A virtual USB adapter (`26ce:00a0`) leads only to the BMC | `lsusb`, `ip link` |
 | UEFI boot entries | `Boot0000` Ubuntu, `Boot0003` built-in EFI Shell | `efibootmgr` |
 
 NVMe device names (`nvme0n1`, `nvme1n1`) are not stable identifiers; use serials.
@@ -68,11 +70,13 @@ For M2:
 ## Open questions
 
 1. ~~Does the vma2 kernelcache include a generic NVMe driver?~~ No ([KERNEL.md](KERNEL.md)).
-2. Can `AppleVirtualPlatformPCIEMSIController` work without a GICv2m MSI frame (Altra has ITS)?
+2. ~~Can `AppleVirtualPlatformPCIEMSIController` work without a GICv2m MSI frame (Altra has ITS)?~~ It starts with a page of memory posing as the frame, as long as no device uses MSI ([KERNEL.md](KERNEL.md)).
 3. ~~XNU arm64 CPU-count ceiling in 26B131.~~ 32, and all 32 work ([KERNEL.md](KERNEL.md)).
 4. Is the GIC-400 WFI relay in Malum's EL2 stub needed on GICv3? Not so far: XNU reached its root device wait without it, with interrupts passed through the virtual GIC interface ([KERNEL.md](KERNEL.md)).
 5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? Not as shipped: it sets a 40-bit limit. With a three-word patch to 48 bits it runs from DRAM there ([KERNEL.md](KERNEL.md)); its console and timer interrupts, through the UART and GIC at `0x100000000000` and up, work too.
 6. Is large memory fully usable? 500 GiB boots and 128 checked 1 GiB blocks were intact, but no run has held more than about 117 GiB of data at once. With 256 jobs on 32 CPUs, macOS was about 5 times slower than with 96 jobs on the same CPUs and memory (`m6-ram500-steps-20261217-010015`). Cause unknown; pipe buffers are the first suspect.
 7. Which CPUs share a quadrant of the chip, and how much does crossing one cost? Firmware reports one NUMA node (SRAT, `lscpu`), so neither Linux nor we know. XNU gets 32 consecutive redistributors starting at the boot CPU's. Measure core-to-core latency under Linux before choosing others.
+8. Why does no interrupt from the USB controller reach XNU? With its wired interrupt, `powermetrics` counted no device interrupts and events were handled about every 2 s (`m7-usb1-20261217-032505`, `m7-usb2-20261217-040243`). With MSI aimed at `GICD_SETSPI_NSR` (the GIC reports support), Apple's driver never saw its first command finish (`m7-usb3-20261217-040922`). Making the same INTID pending by hand works, so the path from the GIC to Apple's driver is fine. The NVMe may have the same problem. Next: check the root port, and try the ITS.
+9. Why did USB 3 stop working in `m7-ssh1`? The adapter and its hub stopped answering during a long transfer into macOS with 8 receive buffers queued. With 64 it has not happened again in 49 GB (`m7-net1`), but the cause is not known.
 
 Answered: unsigned EFI apps boot (`m1-inventory1-20261216-174226`).

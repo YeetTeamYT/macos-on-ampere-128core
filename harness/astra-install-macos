@@ -26,13 +26,14 @@ sudo sgdisk -i 1 "$dev" | grep "Partition name: 'macOS-Base'" >/dev/null || { ec
 altra-setup/build-tools.sh build/work
 setup=build/work/setup.img
 {
-  printf 'GROW_SIZE=%s\nSSH_KEY=%q\n' "$(stat -c %s build/work/apfs_grow)" "$2"
+  printf 'GROW_SIZE=%s\nETHERNET_SIZE=%s\nSSH_KEY=%q\n' "$(stat -c %s build/work/apfs_grow)" \
+    "$(stat -c %s build/work/usb_ethernet)" "$2"
   cat altra-setup/setup.sh
 } > "$setup"
 [[ $(stat -c %s "$setup") -le 65536 ]] || { echo "setup.sh is too large" >&2; exit 1; }
 # Newlines, because the shell in macOS reads the whole 64 KiB.
 head -c $((65536 - $(stat -c %s "$setup"))) /dev/zero | tr '\0' '\n' >> "$setup"
-cat build/work/apfs_grow >> "$setup"
+cat build/work/apfs_grow build/work/usb_ethernet >> "$setup"
 truncate -s %512 "$setup"
 
 echo "erasing partitions 2-6 of $dev (serial $serial)"

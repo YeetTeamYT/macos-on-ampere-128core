@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import struct
 import subprocess
@@ -66,6 +67,9 @@ KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
 
 RTC_IO_OFFSET = ARM_IO_SIZE  # child address of the RTC page, just past the device window
 RTC_SIZE = 0x4000
+# More child addresses: the page Apple's PCI bridge takes for an MSI frame, and the USB controller's BAR.
+MSI_IO_OFFSET, MSI_SIZE = ARM_IO_SIZE + 0x10000, 0x4000
+USB_IO_OFFSET, USB_BAR_PA, USB_BAR_SIZE = ARM_IO_SIZE + 0x100000, 0x11300000, 0x100000  # usb_altra.cpp
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
@@ -211,8 +215,25 @@ def cpu_ids(cpus: int) -> list[int]:
     return [(BOOT_FRAME + i) % BOARD_CPUS for i in range(cpus)]
 
 
+def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int) -> None:
+    """Make the stock PCI bridge node lead to the USB controller. The kext emulates its config space."""
+    arm_io = "/device-tree/arm-io"
+    pcie = arm_io + "/pcie"
+    if msi_frame_pa % MSI_SIZE:
+        raise ValueError(f"MSI frame at {msi_frame_pa:#x} is not page-aligned")
+    dt.set(arm_io, "ranges", dt.get(arm_io, "ranges") + struct.pack(
+        "<6Q", MSI_IO_OFFSET, msi_frame_pa, MSI_SIZE, USB_IO_OFFSET, USB_BAR_PA, USB_BAR_SIZE))
+    dt.set(arm_io + "/gic", "reg", dt.get(arm_io + "/gic", "reg") + struct.pack("<QQ", MSI_IO_OFFSET, 0x1000))
+    dt.set(pcie, "reg", struct.pack("<QQ", MSI_IO_OFFSET, 0x1000))  # config space; never read through this
+    dt.set(pcie, "ranges", struct.pack("<I3Q", 0x02000000, USB_BAR_PA, USB_IO_OFFSET, USB_BAR_SIZE))
+    dt.set(pcie, "bus-range", struct.pack("<II", 0, 8))
+    dt.set(pcie, "dev-range", struct.pack("<II", 0, 0xFF))
+    dt.set_u32(pcie, "msi-frame-index", 2)
+    dt.set(pcie, "device-interrupt-parent", dt.get(arm_io + "/gic", "AAPL,phandle"))
+
+
 def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "", cpus: int = 1,
-                     mem_size: int = MEM_SIZE) -> bytes:
+                     mem_size: int = MEM_SIZE, msi_frame_pa: int = 0) -> bytes:
     dt = DeviceTree(stock)
     dt.resolve_placeholders()
     managed = mem_size - FB_SIZE
@@ -260,10 +281,15 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
                                              GICR_PA - ARM_IO_BASE, GICR_SIZE))
     # bsd_init needs a pl031; Altra has none, so this is a zeroed RAM page outside XNU's memory. It reads as 1970.
     dt.set(arm_io + "/pl031-rtc", "reg", struct.pack("<QQ", RTC_IO_OFFSET, 0x1000))
-    for name in ("pcie", "aes", "avp-ctrr", "avp-rtc", "avp-sealed-registers", "gfx", "pl061-buttons", "pvpanic",
+    for name in ("aes", "avp-ctrr", "avp-rtc", "avp-sealed-registers", "gfx", "pl061-buttons", "pvpanic",
                  "iosurface-mapper"):
         dt.children[arm_io].remove(f"{arm_io}/{name}")
         del dt.nodes[f"{arm_io}/{name}"]
+    if msi_frame_pa:
+        add_usb_bridge(dt, msi_frame_pa)
+    else:
+        dt.children[arm_io].remove(f"{arm_io}/pcie")
+        del dt.nodes[f"{arm_io}/pcie"]
     dt.children["/device-tree"].remove("/device-tree/port-virtual-1")
     del dt.nodes["/device-tree/port-virtual-1"]
     return dt.serialize()
@@ -341,6 +367,9 @@ def main() -> None:
     ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")
     ap.add_argument("--screen", action="store_true",
                     help="console on the UEFI screen; typing still comes from serial")
+    ap.add_argument("--no-usb", action="store_true", help="leave the USB controller alone")
+    ap.add_argument("--usb-layout", type=Path, default=Path("build/malum-kext/apple_usb.json"),
+                    help="written by build_malum_kext.py --altra")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
@@ -356,7 +385,9 @@ def main() -> None:
     rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
     root_uuid = (RD_VOLUME_UUID if args.with_ramdisk else BASE_VOLUME_UUID if args.nvme_root
                  else MACOS_VOLUME_UUID if args.macos else "")
-    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size)
+    frame_va = int(json.loads(args.usb_layout.read_text())["msi_frame_va"], 0)
+    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size,
+                          0 if args.no_usb else KC_PA + frame_va - VMA2_VIRT_BASE)
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),

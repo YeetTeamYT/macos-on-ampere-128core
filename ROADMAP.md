@@ -61,13 +61,13 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 - [x] NVMe writes.
 - [ ] NVMe interrupts instead of polling.
-- [ ] The full macOS system volume with its Cryptex, Preboot and Data volumes.
+- [x] The full macOS system volume with its Cryptex, Preboot and Data volumes.
 - [ ] Emulated SIMD instructions (FJCVTZS, SHA-3) must use the thread's saved registers, not the live ones; add FRINT32Z/FRINT64Z. Check against [pectin](https://github.com/Cosmo/pectin) (MIT).
 - [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
-- [ ] launchd to login; `AppleUSBXHCIPCI` on real xHCI, starting from Malum's `docs/APPLE-USB-STACK.md`; USB Ethernet; sshd.
+- [x] launchd to login; `AppleUSBXHCIPCI` on real xHCI, starting from Malum's `docs/APPLE-USB-STACK.md`; USB Ethernet; sshd.
 - [ ] Check what assumes Apple's 24 MHz timebase: ours is 25 MHz and firmware sets it.
 
-**Done when:** `ssh root@astra-macos` works after an unattended boot.
+**Done when:** `ssh root@astra-macos` works after an unattended boot. Met (`m7-ssh1-20261217-043338`); the open items above remain.
 
 ## M8 — Desktop
 
