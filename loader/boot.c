@@ -136,7 +136,26 @@ static int header_ok(const struct malum_payload *p)
 		if (!inside(p->segments[i].pa, p->segments[i].size, base, p->clean_size))
 			return 0;
 	return inside(p->stub_pa, 4, base, p->clean_size) &&
-	       inside(p->handoff_pa, sizeof(struct malum_handoff), base, p->clean_size);
+	       inside(p->handoff_pa, sizeof(struct malum_handoff), base, p->clean_size) &&
+	       inside(p->video_pa, sizeof(struct malum_video), base, p->clean_size);
+}
+
+/* Gives XNU the first screen UEFI draws on. Its text console writes 32-bit xRGB, which is UEFI's BGRx. */
+static void set_video(struct malum_video *v)
+{
+	static EFI_GUID guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+	EFI_GRAPHICS_OUTPUT_PROTOCOL *g;
+	const EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *m;
+
+	if (EFI_ERROR(bs->LocateProtocol(&guid, NULL, (void **)&g)) || !g->Mode || !g->Mode->Info ||
+	    !g->Mode->FrameBufferBase || g->Mode->Info->PixelFormat != PixelBlueGreenRedReserved8BitPerColor) {
+		print("no usable screen\n");
+		return;
+	}
+	m = g->Mode->Info;
+	*v = (struct malum_video){ g->Mode->FrameBufferBase, 1, m->PixelsPerScanLine * 4ULL,
+				   m->HorizontalResolution, m->VerticalResolution, 32 };
+	print("screen %ux%u at %x\n", v->width, v->height, v->base);
 }
 
 /* The stub and XNU start with the MMU off, so they bypass the caches. */
@@ -233,6 +252,7 @@ EFI_STATUS boot_payload(EFI_HANDLE image)
 		}
 	}
 	f->Close(f);
+	set_video((void *)p.video_pa);
 
 	print("HCR_EL2 %x SCTLR_EL2 %x\n", sysreg(HCR_EL2), sysreg(SCTLR_EL2));
 	print("leaving UEFI, stub %x handoff %x\n", p.stub_pa, p.handoff_pa);
