@@ -207,7 +207,7 @@ def main() -> None:
     ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
-                    help="debug: the stub prints XNU's PC, fault registers and backtrace every 5 s; XNU gets no interrupts")
+                    help="debug: the stub prints XNU's PC, fault registers and backtrace; XNU gets no interrupts")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
 

@@ -517,6 +517,9 @@ static void el2_banner(void) {
 #define WATCH_INTID 26u /* EL2 physical timer, from the GTDT */
 #define WATCH_SECONDS 5u
 #define WATCH_SAMPLES 30u
+/* One-line samples first, close together, to catch the last code before a stall. */
+#define WATCH_FAST_SAMPLES 4000u
+#define WATCH_FAST_HZ 10000u
 #define WATCH_FRAMES 16
 
 static uint32_t g_watch_count;
@@ -528,8 +531,10 @@ static inline volatile uint32_t *mmio32(uint64_t pa) {
 static void el2_watch_arm(void) {
     uint64_t freq = 0;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-    __asm__ volatile("msr cnthp_tval_el2, %0" ::"r"(freq * WATCH_SECONDS));
-    __asm__ volatile("msr cnthp_ctl_el2, %0\nisb" ::"r"(g_watch_count < WATCH_SAMPLES ? 1ULL : 0ULL));
+    __asm__ volatile("msr cnthp_tval_el2, %0" ::"r"(
+        g_watch_count < WATCH_FAST_SAMPLES ? freq / WATCH_FAST_HZ : freq * WATCH_SECONDS));
+    __asm__ volatile(
+        "msr cnthp_ctl_el2, %0\nisb" ::"r"(g_watch_count < WATCH_FAST_SAMPLES + WATCH_SAMPLES ? 1ULL : 0ULL));
 }
 
 static void el2_watch_start(void) {
@@ -597,8 +602,22 @@ static void el2_watch_irq(TrapFrame *tf) {
         __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
         return;
     }
+    if (g_watch_count < WATCH_FAST_SAMPLES) {
+        g_watch_count++;
+        __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
+        uart_puts("W ");
+        uart_hex(tf->elr);
+        uart_puts(" ");
+        uart_hex(tf->x[30]);
+        uart_puts(" ");
+        uart_hex(v);
+        uart_puts("\n");
+        el2_watch_arm();
+        __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
+        return;
+    }
     __asm__ volatile("mrs %0, par_el1" : "=r"(par));
-    el2_print_reg("watch: sample", g_watch_count++);
+    el2_print_reg("watch: sample", g_watch_count++ - WATCH_FAST_SAMPLES);
     el2_print_reg("  PC", tf->elr);
     el2_print_reg("  SPSR", tf->spsr);
     el2_print_reg("  LR", tf->x[30]);
