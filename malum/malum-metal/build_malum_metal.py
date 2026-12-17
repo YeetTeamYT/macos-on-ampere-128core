@@ -195,6 +195,8 @@ exports:
       - _IOSurfaceGetWidthOfPlane
       - _IOSurfaceGetHeightOfPlane
       - _IOSurfaceGetBytesPerRowOfPlane
+      - _IOSurfaceGetPixelFormat
+      - _IOSurfaceCopyValue
 ...
 """,
     "Metal.tbd": """--- !tapi-tbd
@@ -361,6 +363,7 @@ size_t strlen(const char *s);
         "-nostdinc", "-I", str(INC), "-I", str(SRC_M.parent), "-isystem", res_inc,
         "-O2", "-fno-stack-protector", "-fno-builtin",
         "-fobjc-runtime=macosx-15.0", "-fno-objc-arc",
+        *os.environ.get("MALUM_CFLAGS", "").split(),
         "-c", str(patched_m), "-o", str(obj),
     ], check=True)
     subprocess.run([

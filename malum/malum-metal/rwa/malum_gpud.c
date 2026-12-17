@@ -21,6 +21,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <time.h>
@@ -39,7 +40,12 @@ struct spec {
     void *bc;
     size_t bcsize;
 };
-static struct spec specs[256];
+#if TARGET_ALTRA
+#define MAX_PIPES 2048
+#else
+#define MAX_PIPES 256
+#endif
+static struct spec specs[MAX_PIPES];
 static unsigned nspecs;
 
 struct pipe_ent {
@@ -47,7 +53,7 @@ struct pipe_ent {
     struct spec *v, *fs;
     struct rwa_render_shape shape;
 };
-static struct pipe_ent pipes[256];
+static struct pipe_ent pipes[MAX_PIPES];
 static unsigned npipes;
 
 enum pipeline_state { PIPE_QUEUED, PIPE_BUILDING, PIPE_READY };
@@ -63,10 +69,13 @@ struct rcache {
     unsigned ntd;
     char why[600];
 };
-static struct rcache rcaches[512];
+static struct rcache rcaches[2 * MAX_PIPES];
 static unsigned nrcache, nwarm;
 static pthread_mutex_t pipeline_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pipeline_work = PTHREAD_COND_INITIALIZER;
+#if TARGET_ALTRA
+static pthread_cond_t pipeline_done = PTHREAD_COND_INITIALIZER;
+#endif
 
 /* RWA takes this lock during the Gallium phase of creation. AIR translation can run beside drawing. */
 static pthread_mutex_t pipe_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -94,6 +103,130 @@ static struct spec *find_spec(const char *name) {
     return NULL;
 }
 
+#if TARGET_ALTRA
+static struct air_metallib library;
+static int pipe_log = -1; /* every MG_PIPE payload seen, so the next start can build them ahead */
+
+/* "name: fc_x; type: MTLDataTypeUChar4; value: (1, 2)" or "index: 3; ...", one per constant */
+static void describe_constants(struct spec *s, const char *p, const char *end) {
+    void *ctx = ralloc_context(NULL);
+    const char **names;
+    unsigned *index, n = air_module_constant_names(ctx, s->bc, s->bcsize, &names, &index);
+    while (p < end && s->nc < sizeof s->c / sizeof *s->c) {
+        char key[96], type[32], values[200];
+        const char *q = memchr(p, '"', (size_t)(end - p));
+        if (!q) break;
+        p = q + 1;
+        unsigned ix = ~0u;
+        if (sscanf(p, "name: %95[^;]; type: MTLDataType%31[^;]; value: (%199[^)])", key, type, values) == 3) {
+            for (unsigned i = 0; i < n; i++)
+                if (names[i] && !strcmp(names[i], key)) ix = index[i];
+        } else if (sscanf(p, "index: %u; type: MTLDataType%31[^;]; value: (%199[^)])", &ix, type, values) != 3)
+            continue;
+        if (ix == ~0u) continue; /* a constant this function does not have */
+        struct rwa_constant *c = &s->c[s->nc];
+        unsigned size = !strncmp(type, "Bool", 4) || strstr(type, "Char") ? 1 : strstr(type, "Short") || !strncmp(type, "Half", 4) ? 2 : 4;
+        memset(c, 0, sizeof *c);
+        c->index = ix;
+        for (char *v = strtok(values, ", "); v && c->size + size <= 16; v = strtok(NULL, ", ")) {
+            union { int i; float f; __fp16 h; } u = {.i = (int)strtol(v, NULL, 0)};
+            if (!strncmp(type, "Float", 5)) u.f = strtof(v, NULL);
+            if (!strncmp(type, "Half", 4)) u.h = (__fp16)strtof(v, NULL);
+            memcpy(c->bytes + c->size, &u, size);
+            c->size += size;
+        }
+        s->nc++;
+    }
+    ralloc_free(ctx);
+}
+
+static struct spec *describe_stage(const char *p, const char *end) {
+    struct spec *s = &specs[nspecs];
+    if (nspecs == MAX_PIPES) return NULL;
+    memset(s, 0, sizeof *s);
+    if (sscanf(p, "stage %*c %95s %63s", s->name, s->base) != 2) return NULL;
+    for (unsigned i = 0; i < library.num_functions; i++)
+        if (library.functions[i].name && !strcmp(library.functions[i].name, s->base)) {
+            s->bcsize = library.functions[i].bitcode_size;
+            s->bc = malloc(s->bcsize); /* constants are registered by address, so each needs its own copy */
+            memcpy(s->bc, library.functions[i].bitcode, s->bcsize);
+            describe_constants(s, p, end);
+            rwa_constants_register(s->bc, s->bcsize, s->c, s->nc);
+            nspecs++;
+            return s;
+        }
+    printf("no function %s in the library\n", s->base);
+    return NULL;
+}
+
+static const struct pipe_ent *find_pipeline(const char *label);
+/* One MG_PIPE payload, NUL-terminated. Returns 1 if it is new. */
+static int describe_pipeline(const char *t) {
+    const char *f = strstr(t, "\nstage f "), *l = f ? strstr(f + 1, "\nlabel ") : NULL;
+    char label[160];
+    if (!l || npipes == MAX_PIPES || sscanf(l, "\nlabel %159s", label) != 1) return 0;
+    if (find_pipeline(label)) return 0;
+    struct pipe_ent e;
+    memset(&e, 0, sizeof e);
+    snprintf(e.label, sizeof e.label, "%s", label);
+    e.v = describe_stage(t, f);
+    e.fs = e.v ? describe_stage(f + 1, l) : NULL;
+    if (!e.fs) return 0;
+    struct rwa_render_shape *sh = &e.shape;
+    sh->sample_count = 1;
+    for (const char *p = l + 1; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : NULL) {
+        unsigned i, v[9];
+        if (sscanf(p, "color %u fmt=%u blend=%u op=%u aop=%u srgb=%u drgb=%u salpha=%u dalpha=%u mask=%u", &i, v, v + 1,
+                   v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8) == 10 && i == 0) {
+            sh->color_format[0] = v[0];
+            sh->color_count = sh->color_blend_count = 1;
+            sh->color_blend[0] = (struct rwa_color_blend){.blending_enabled = v[1],
+                                                          .rgb_blend_operation = v[2],
+                                                          .alpha_blend_operation = v[3],
+                                                          .source_rgb_blend_factor = v[4],
+                                                          .destination_rgb_blend_factor = v[5],
+                                                          .source_alpha_blend_factor = v[6],
+                                                          .destination_alpha_blend_factor = v[7],
+                                                          .write_mask = v[8]};
+        } else if (sscanf(p, "attr %u fmt=%u off=%u buf=%u", &i, v, v + 1, v + 2) == 4 && i < RWA_MAX_VERTEX_ATTRIBUTES &&
+                   v[2] < RWA_MAX_VERTEX_BUFFERS) {
+            sh->vertex_attribute[i] = (struct rwa_vertex_attribute){.format = v[0], .offset = v[1], .buffer_index = v[2]};
+        } else if (sscanf(p, "layout %u stride=%u step=%u rate=%u", &i, v, v + 1, v + 2) == 4 && i < RWA_MAX_VERTEX_BUFFERS) {
+            sh->vertex_layout[i] = (struct rwa_vertex_layout){.stride = v[0], .step_function = v[1], .step_rate = v[2]};
+        }
+    }
+    pipes[npipes++] = e;
+    return 1;
+}
+
+static void on_pipe(const uint8_t *bytes, uint32_t len) {
+    static char t[60001];
+    memcpy(t, bytes, len);
+    t[len] = 0;
+    if (describe_pipeline(t) && pipe_log >= 0) {
+        struct iovec v[2] = {{&len, sizeof len}, {t, len}};
+        if (writev(pipe_log, v, 2) < 0) perror("pipeline log");
+    }
+}
+
+/* Reads what earlier runs logged and keeps the file open to add to it. */
+static int load_pipe_log(const char *path) {
+    pipe_log = open(path, O_RDWR | O_CREAT | O_APPEND, 0644);
+    if (pipe_log < 0) {
+        perror(path);
+        return -1;
+    }
+    static char t[65537];
+    uint32_t len;
+    while (read(pipe_log, &len, sizeof len) == sizeof len && len < sizeof t && read(pipe_log, t, len) == (ssize_t)len) {
+        t[len] = 0;
+        describe_pipeline(t);
+    }
+    printf("pipelines from earlier runs: %u\n", npipes);
+    return 0;
+}
+#endif
+
 static int load_manifest(const char *libpath, const char *manifest) {
     int fd = open(libpath, O_RDONLY);
     struct stat st;
@@ -113,6 +246,11 @@ static int load_manifest(const char *libpath, const char *manifest) {
         printf("metallib: %s\n", err ? err : "?");
         return -1;
     }
+#if TARGET_ALTRA
+    library = lib;
+    const char *dot = strrchr(manifest, '.');
+    if (!dot || strcmp(dot, ".txt")) return load_pipe_log(manifest);
+#endif
     FILE *f = fopen(manifest, "r");
     if (!f) {
         perror(manifest);
@@ -120,12 +258,16 @@ static int load_manifest(const char *libpath, const char *manifest) {
     }
     static char line[8192];
     while (fgets(line, sizeof line, f)) {
+#if TARGET_ALTRA
+        char *tok[128]; /* macOS 27.2's uber shader has 60 constants; a dropped one draws wrong, silently */
+#else
         char *tok[48];
+#endif
         unsigned nt = 0;
-        for (char *p = strtok(line, " \r\n"); p && nt < 48; p = strtok(NULL, " \r\n"))
+        for (char *p = strtok(line, " \r\n"); p && nt < sizeof tok / sizeof *tok; p = strtok(NULL, " \r\n"))
             tok[nt++] = p;
         if (!nt) continue;
-        if (tok[0][0] == 'S' && nt >= 3 && nspecs < 256) {
+        if (tok[0][0] == 'S' && nt >= 3 && nspecs < MAX_PIPES) {
             struct spec *s = &specs[nspecs++];
             snprintf(s->name, sizeof s->name, "%s", tok[1]);
             snprintf(s->base, sizeof s->base, "%s", tok[2]);
@@ -146,7 +288,7 @@ static int load_manifest(const char *libpath, const char *manifest) {
                 memcpy(s->bc, fn->bitcode, s->bcsize);
                 rwa_constants_register(s->bc, s->bcsize, s->c, s->nc);
             }
-        } else if (tok[0][0] == 'P' && nt >= 5 && npipes < 256) {
+        } else if (tok[0][0] == 'P' && nt >= 5 && npipes < MAX_PIPES) {
             struct spec *v = find_spec(tok[2]), *fs = find_spec(tok[3]);
             if (!v || !fs || !v->bc || !fs->bc) continue;
             struct pipe_ent *pe = &pipes[npipes++];
@@ -328,7 +470,12 @@ static int pool_alloc(const void *bytes, size_t len, struct rwa_buffer **out, si
     char why[300] = "";
     if (!len) return -1;
     size_t need = (len + 255) & ~(size_t)255;
+#if TARGET_ALTRA
+    if (need + MG_TABLE_MAX > POOL_BUF) {
+        need += MG_TABLE_MAX;
+#else
     if (need > POOL_BUF) {
+#endif
         if (noversize >= 64) return -1;
         struct rwa_buffer *b = rwa_buffer_create(dev, need, why, sizeof why);
         if (!b) return -1;
@@ -347,7 +494,12 @@ static int pool_alloc(const void *bytes, size_t len, struct rwa_buffer **out, si
             pool[npool].used = 0;
             npool++;
         }
+#if TARGET_ALTRA
+        /* a shader may declare more than was sent; the library refuses a draw whose buffer ends before that */
+        if (pool[i].used + need + MG_TABLE_MAX <= pool[i].cap) {
+#else
         if (pool[i].used + need <= pool[i].cap) {
+#endif
             memcpy((uint8_t *)rwa_buffer_map(pool[i].b) + pool[i].used, bytes, len);
             *out = pool[i].b;
             *off = pool[i].used;
@@ -510,6 +662,35 @@ static struct rwa_sampler *dflt_sampler(void) {
     return s;
 }
 
+#if TARGET_ALTRA
+/* the sampler for a MG_SAMPLER() value; WindowServer uses a handful */
+static struct rwa_sampler *sampler_for(uint32_t v) {
+    static struct {
+        uint32_t v;
+        struct rwa_sampler *s;
+    } have[64];
+    if (!v) return dflt_sampler();
+    unsigned i = 0;
+    while (i < 64 && have[i].v && have[i].v != v)
+        i++;
+    if (i == 64) return dflt_sampler();
+    if (!have[i].v) {
+        char why[300] = "";
+        struct rwa_sampler_state ss = {.address = {v & 15, v >> 4 & 15, v >> 8 & 15},
+                                       .min_filter = v >> 12 & 1,
+                                       .mag_filter = v >> 13 & 1,
+                                       .mip_filter = v >> 14 & 3,
+                                       .max_anisotropy = 1,
+                                       .normalized_coordinates = v >> 16 & 1,
+                                       .lod_max = 1000};
+        have[i].v = v;
+        have[i].s = rwa_sampler_create(dev, &ss, why, sizeof why);
+        if (!have[i].s) note("sampler create", why);
+    }
+    return have[i].s ? have[i].s : dflt_sampler();
+}
+#endif
+
 static double now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -539,6 +720,16 @@ static struct rcache *render_for(const struct pipe_ent *pipeline, unsigned fmt, 
     struct rcache *rc = pipeline_slot(pipeline, fmt);
     if (!rc) {
         *why = "pipeline table full";
+#if TARGET_ALTRA
+    }
+    /* WindowServer redraws only what changed, so a skipped draw would stay missing: wait for the build */
+    while (rc && rc->state != PIPE_READY) {
+        rc->requested = 1;
+        pthread_cond_signal(&pipeline_work);
+        pthread_cond_wait(&pipeline_done, &pipeline_lock);
+    }
+    if (!rc) {
+#endif
     } else if (rc->state != PIPE_READY) {
         rc->requested = 1;
         pthread_cond_signal(&pipeline_work);
@@ -610,6 +801,9 @@ static void *pipeline_worker(void *unused) {
         }
         pthread_mutex_lock(&pipeline_lock);
         rc->state = PIPE_READY;
+#if TARGET_ALTRA
+        pthread_cond_broadcast(&pipeline_done);
+#endif
     }
     return NULL;
 }
@@ -770,7 +964,11 @@ static void draw_ready(const struct mg_draw *m, const uint8_t *data, struct tex 
     struct rwa_sampler *fsmp[16] = {0};
     unsigned ns = rc->info.fragment_samplers > 16 ? 16 : rc->info.fragment_samplers;
     for (unsigned i = 0; i < ns; i++)
+#if TARGET_ALTRA
+        fsmp[i] = sampler_for(m->fs_state[i]);
+#else
         fsmp[i] = dflt_sampler();
+#endif
 
     struct rwa_texture *const col[1] = {rt->t};
     struct rwa_draw d;
@@ -998,6 +1196,11 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         }
         break;
     }
+#if TARGET_ALTRA
+    case MG_PIPE:
+        if (h->len < 60000) on_pipe(buf, h->len);
+        break;
+#endif
     case MG_PASS:
         if (h->len >= sizeof(struct mg_pass)) on_pass((struct mg_pass *)buf, buf + sizeof(struct mg_pass));
         break;
@@ -1045,7 +1248,11 @@ static int serve(int rfd, int fd, int keeper) {
     for (;;) {
         struct mg_hdr h;
         if (read_full(rfd, &h, sizeof h)) return 0;
+#if TARGET_ALTRA
+        if (h.magic != MG_MAGIC || h.len > MG_TEX_MAX + (1u << 20)) {
+#else
         if (h.magic != MG_MAGIC || h.len > (96u << 20)) {
+#endif
             printf("bad request header (magic %08x len %u)\n", h.magic, h.len);
             return 1;
         }

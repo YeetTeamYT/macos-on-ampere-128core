@@ -35,6 +35,11 @@ enum {
     MG_PRESENT = 5, /* finish the queued work, answer with the damage rectangle */
     MG_REPLY = 6,
     MG_TEX_RELEASE = 7, /* uint64_t texture ID, when MG_CAP_TEX_RELEASE was accepted */
+#if TARGET_ALTRA
+    /* text, before the first draw with a pipeline: "stage v NAME BASE", its constants as their Metal object describes them,
+     * the same for "stage f", then "label LABEL" and the fixed state as malum_dump_pso() writes it */
+    MG_PIPE = 8,
+#endif
 };
 
 #define MG_CAP_TEX_RELEASE (1u << 0)
@@ -74,7 +79,17 @@ struct mg_draw {
     uint64_t rt_id; /* the render target the draw is for */
     uint32_t ib_len;
     uint32_t pad;
+#if TARGET_ALTRA
+    uint32_t fs_state[16]; /* MG_SAMPLER() of each fragment sampler; 0: nothing bound */
+#endif
 };
+#if TARGET_ALTRA
+#define MG_SAMPLER(s, t, r, min, mag, mip, norm)                                                             \
+    (1u << 31 | (uint32_t)((s) & 15) | (uint32_t)((t) & 15) << 4 | (uint32_t)((r) & 15) << 8 |               \
+     (uint32_t)((min) & 1) << 12 | (uint32_t)((mag) & 1) << 13 | (uint32_t)((mip) & 3) << 14 | (uint32_t)!!(norm) << 16)
+#define MG_TABLE_MAX 131072u /* the largest constant table a shader declares: QuartzCore's generic shader, buffer 7 */
+#define MG_TEX_MAX (200u << 20) /* a 5K half-float wallpaper is 113 MiB */
+#endif
 
 struct mg_present {
     uint64_t id;
