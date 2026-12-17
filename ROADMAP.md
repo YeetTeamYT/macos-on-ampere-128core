@@ -104,6 +104,13 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 **Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
 
+## Later — Benchmarks (owner's request, once things are stable)
+
+- [ ] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1.
+- [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
+
+**Done when:** both tables are in `docs/`, with the commands used.
+
 ## Stretch — More than 32 cores (after the desktop)
 
 The goal is at least 33 active cores, one more than the largest Apple Silicon chip we know of (M3 Ultra, 32).
