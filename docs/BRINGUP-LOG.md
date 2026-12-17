@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-17 | `vga-console4-20261217-020128` | vga-console branch, `--screen --ram=64` | M8 | **Clean macOS console on VGA** ([screenshot](images/vga-console.png)): boot log, shell, `sw_vers` 27.2.1 (26B131), `hw.ncpu: 32`; typed over serial. The device-memory mapping fixed the pixels. 4 of 25 | NVMe writes (M7) |
 | 2026-12-17 | `vga-console3-20261217-015400` | vga-console branch, `--screen --ram=64` | M8 | **macOS text on VGA**: boot log and the single-user `-sh-3.2#` prompt, seen in a BMC screenshot, but with many missing or stray pixels. Learned: XNU's write-combining framebuffer mapping loses writes here. 3 of 25 | Map it as device memory |
 | 2026-12-17 | `vga-console2-20261217-014333` | 6ccc882, `--screen --ram=64` | M8 | Screenshots show the loader's text on VGA, but XNU drew nothing. Learned: `boot_args.Video.display` must be 0 for text; with 1, XNU waits for a progress screen. 2 of 25 | Set it to 0 |
 | 2026-12-17 | `vga-console1-20261217-013203` | vga-console branch, `--screen --ram=64` | M8 | Inconclusive: the loader passed on UEFI's screen (`screen 1920x1080 at 0x10000000`, the ASPEED's BAR 0) and XNU reached user space, but the screenshots were only the BMC viewer's placeholder frame. 1 of 25 | Same boot with a fixed screenshot tool |

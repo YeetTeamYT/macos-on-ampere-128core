@@ -70,11 +70,11 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 ## M8 — Desktop
 
-- [ ] Boot framebuffer from GOP (ASPEED VGA) in `boot_args`.
+- [x] Boot framebuffer from GOP (ASPEED VGA) in `boot_args`. `astra-pack --screen` puts the console on it ([screenshot](docs/images/vga-console.png)).
 - [ ] CPU Metal path for WindowServer: Malum's Metal-over-Gallium daemon on Gallium **llvmpipe** (multithreaded software rasterizer) instead of V3D.
 - [ ] USB keyboard and mouse.
 
-- [ ] Screenshots of the Astra's VGA, from the BMC's remote screen or a GL.iNet Comet Pro (PiKVM API, through a VGA-to-HDMI converter). Either will do; the BMC's already works from astra-jump.
+- [x] Screenshots of the Astra's VGA: `harness/astra-screenshot`, from the BMC's remote screen. A GL.iNet Comet Pro (PiKVM API, through a VGA-to-HDMI converter) would also do.
 
 **Done when:** Finder and Dock visible on the Astra's VGA, screenshot in the bring-up log.
 
