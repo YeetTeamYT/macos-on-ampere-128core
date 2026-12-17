@@ -64,10 +64,20 @@ class TestLayout(unittest.TestCase):
             self.assertEqual((seg_pa, blob[off:off + size]), (addr, data))
 
     def test_rejects_bad_segments(self) -> None:
-        for segments in ([], [(pa.EL2_PA, b"x")] * 2, [(pa.REGION_PA - 1, b"x")], [(pa.TOP_KD, b"x")],
+        for segments in ([], [(pa.EL2_PA, b"x")] * 2, [(pa.REGION_PA - 1, b"x")], [(pa.RD_PA, b"x")],
                          [(pa.EL2_PA + i * 16, b"x") for i in range(pa.MAX_SEGMENTS + 1)]):
             with self.assertRaises(ValueError):
                 pa.pack_payload(segments)
+
+    def test_ramdisk(self) -> None:
+        rd = bytes(0x400001)
+        fields = pa.HEADER.unpack_from(pa.pack_payload([(pa.RD_PA, rd)], len(rd)))
+        args = pa.build_boot_args(1, "x=1", len(rd))
+        top_kd = struct.unpack_from("<Q", args, 32)[0]
+        self.assertEqual(top_kd, pa.RD_PA + 0x800000)
+        self.assertGreater(pa.REGION_PA + fields[5], top_kd)
+        self.assertIn(b" rd=disk1s1 -s x=1\0", args)
+        self.assertNotIn(b"rd=", pa.build_boot_args(1, ""))
 
     def test_trustcache_wrapping(self) -> None:
         tc = struct.pack("<I16sI", 2, bytes(16), 0)

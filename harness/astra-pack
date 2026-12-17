@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Usage: astra-pack [PACK_ALTRA_OPTIONS], e.g. --watch or --extra-args=-s
+# Usage: astra-pack [PACK_ALTRA_OPTIONS], e.g. --with-ramdisk, --watch or --extra-args=ARGS
 # Translates the extracted vma2 kernelcache on the Astra and copies the Altra payload to build/efi/.
 source "$(dirname "$0")/lib.sh"
-tc=build/macos27-rootfs/141-12228-174.dmg.aea.trustcache # macOS 27.2.1 (26B131) system volume
+# Both from macOS 27.2.1 (26B131): the system volume's TrustCache, or the restore ramdisk's.
+tc=build/macos27-rootfs/141-12228-174.dmg.aea.trustcache
+[[ " $* " != *" --with-ramdisk "* ]] || tc=build/macos27-rootfs/141-12288-179.dmg.trustcache
 rsync -a --delete --exclude build "$REPO_DIR/malum/" "$ASTRA:malum/"
 args=""
 (($# == 0)) || args="$(printf ' %q' "$@")"
