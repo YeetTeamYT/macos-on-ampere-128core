@@ -160,7 +160,16 @@ el2_unhandled:
 .global el2_secondary_trampoline
 el2_secondary_trampoline:
 #ifdef TARGET_ALTRA
-    /* Unreachable: el2_handle_sync() rejects CPU_ON while MAX_CPUS is 1. */
+    /* Entered at EL2 from the firmware's PSCI_CPU_ON (x0 = redistributor index) */
+    adrp x1, el2_cpu_stacks
+    add  x1, x1, :lo12:el2_cpu_stacks
+    add  x2, x0, #1
+    add  x1, x1, x2, lsl #12
+    mov  sp, x1
+    adr  x1, el2_vectors
+    msr  vbar_el2, x1
+    isb
+    bl   el2_secondary_main
 8:  wfe
     b 8b
 #else
@@ -196,4 +205,6 @@ enter_el1_kernel:
 .balign 16
     .space 16384
 el2_stack_top:
+el2_cpu_stacks: /* 4 KiB for each of MAX_CPUS */
+    .space 128 * 4096
 #endif

@@ -185,13 +185,6 @@ static const char *mem_name(u32 type)
 	return type < sizeof(names) / sizeof(names[0]) ? names[type] : "Other";
 }
 
-/* RAM that is free now, or after ExitBootServices() if `later`. */
-static int usable(u32 type, int later)
-{
-	return type == EfiConventionalMemory ||
-	       (later && type >= EfiLoaderCode && type <= EfiBootServicesData);
-}
-
 static void largest(const u8 *map, UINTN size, UINTN dsize, int later)
 {
 	u64 base = 0, end = 0, best = 0, best_len = 0, total = 0;
@@ -200,7 +193,7 @@ static void largest(const u8 *map, UINTN size, UINTN dsize, int later)
 		const EFI_MEMORY_DESCRIPTOR *d = (const void *)(map + o);
 		u64 len = d->NumberOfPages << 12;
 
-		if (!usable(d->Type, later))
+		if (!ram_usable(d->Type, later))
 			continue;
 		total += len;
 		if (d->PhysicalStart != end)

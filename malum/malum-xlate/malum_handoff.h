@@ -9,7 +9,7 @@
 
 #define MALUM_PAYLOAD_MAGIC 0x444c59504d4c414dULL /* "MALMPYLD" */
 #define MALUM_HANDOFF_MAGIC 0x46444e484d4c414dULL /* "MALMHNDF" */
-#define MALUM_FORMAT_VERSION 2u
+#define MALUM_FORMAT_VERSION 3u
 #define MALUM_MAX_SEGMENTS 8u
 
 struct malum_segment {
@@ -31,7 +31,9 @@ struct malum_payload {
     uint64_t handoff_pa;
     uint64_t board_uart_pa;
     uint64_t board_gicd_pa;
-    uint64_t board_gicr_pa; /* the boot CPU's own redistributor frame */
+    uint64_t board_gicr_pa; /* first redistributor frame */
+    uint64_t board_gicr_size;
+    uint64_t board_boot_frame; /* index of the boot CPU's redistributor */
     uint64_t board_mpidr;   /* boot CPU, affinity bits only */
     uint64_t board_cntfrq_hz;
     struct malum_segment segments[MALUM_MAX_SEGMENTS];
@@ -45,10 +47,11 @@ struct malum_handoff {
     uint64_t kernel_entry_pa;
     uint64_t boot_args_pa;
     uint64_t gicd_pa;
-    uint64_t gicr_pa; /* the boot CPU's own redistributor frame */
+    uint64_t gicr_pa; /* first redistributor frame */
+    uint64_t gicr_size;
 };
 
-_Static_assert(sizeof(struct malum_payload) == 288, "payload header layout");
-_Static_assert(sizeof(struct malum_handoff) == 56, "handoff layout");
+_Static_assert(sizeof(struct malum_payload) == 304, "payload header layout");
+_Static_assert(sizeof(struct malum_handoff) == 64, "handoff layout");
 
 #endif

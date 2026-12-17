@@ -31,6 +31,8 @@ NVMe device names (`nvme0n1`, `nvme1n1`) are not stable identifiers; use serials
 - [x] Console baud: 115200 (ACPI SPCR, from the Linux kernel log).
 - [ ] BMC SSH key login supported?
 - [x] Power control: IPMI over LAN works at OPERATOR privilege. Redfish untested.
+- [x] The BMC can report "on" while the board has no main power; `chassis power cycle` then does nothing. Seen once (2026-12-16, after `m6-smp8w`): console silent, no network, 12 V and 5 V sensors at 0. Off, 30 s, on brought it back (`recover-power-20261216-231040`), and 12 V read 11.9 V. `astra-cycle` now does this if Linux stays away. Other BMC sensors are known to be unreliable (owner).
+- [ ] What caused it? Suspect: the stub's PSCI reset and the harness's power cycle came together. The multi-CPU debug build no longer resets.
 - [x] UEFI boot entry ID to use for `BootNext`: `0001` (`Malum`), not in `BootOrder`. `Boot0003` is the EFI Shell.
 - [x] Second NVMe for macOS: Toshiba, serial `51IF300SFQH1`.
 
@@ -49,7 +51,7 @@ Source: [inventory/astra.txt](inventory/astra.txt), printed by `MalumAmpere.efi`
 | GICR | One range at `0x100100140000`, length `0x1000000` (128 × 128 KiB). MADT GICC entries carry no GICR base |
 | ITS | 8, at `0x100100040000` + n × `0x20000` |
 | SPCR UART | `0x100002600000`, interface type 3 (PL011), 32-bit access, GSIV 98, 115200. The ACPI device is `ARMH0011`, and Linux drives it as an SBSA UART, which has no control, line control or baud registers |
-| macOS NVMe on PCIe | `0000:01:00.0`, behind root port `0000:00:01.0` (`1def:e101`); firmware sets BAR0 to `0x70000000`, 16 KiB (`lspci`, `dmesg`) |
+| macOS NVMe on PCIe | `0000:01:00.0`, behind root port `0000:00:01.0` (`1def:e101`); firmware sets BAR0 to `0x70000000`, 16 KiB (`lspci`, `dmesg`). It sits in an M.2-to-PCIe adapter wired for one lane, so the link is Gen3 x1, under 1 GB/s; a x4 adapter is possible later (owner) |
 | macOS NVMe's SMMUv3 | `0x3fffe0000000`, segment 0 only (sysfs, from the IORT). The Linux NVMe is on segment 2 |
 | ECAM segments (MCFG) | 8: segments 0-5, 12, 13, buses 0-255 each (bases in the inventory) |
 | GOP | 1920×1080, stride 1920 pixels, format 1 (BGRx), framebuffer `0x10000000`, size `0x7e9000` |
@@ -67,8 +69,10 @@ For M2:
 
 1. ~~Does the vma2 kernelcache include a generic NVMe driver?~~ No ([KERNEL.md](KERNEL.md)).
 2. Can `AppleVirtualPlatformPCIEMSIController` work without a GICv2m MSI frame (Altra has ITS)?
-3. ~~XNU arm64 CPU-count ceiling in 26B131.~~ At most 32 ([KERNEL.md](KERNEL.md)); the working count is untested.
+3. ~~XNU arm64 CPU-count ceiling in 26B131.~~ 32, and all 32 work ([KERNEL.md](KERNEL.md)).
 4. Is the GIC-400 WFI relay in Malum's EL2 stub needed on GICv3? Not so far: XNU reached its root device wait without it, with interrupts passed through the virtual GIC interface ([KERNEL.md](KERNEL.md)).
 5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? Not as shipped: it sets a 40-bit limit. With a three-word patch to 48 bits it runs from DRAM there ([KERNEL.md](KERNEL.md)); its console and timer interrupts, through the UART and GIC at `0x100000000000` and up, work too.
+6. Is large memory fully usable? 500 GiB boots and 128 checked 1 GiB blocks were intact, but no run has held more than about 117 GiB of data at once. With 256 jobs on 32 CPUs, macOS was about 5 times slower than with 96 jobs on the same CPUs and memory (`m6-ram500-steps-20261217-010015`). Cause unknown; pipe buffers are the first suspect.
+7. Which CPUs share a quadrant of the chip, and how much does crossing one cost? Firmware reports one NUMA node (SRAT, `lscpu`), so neither Linux nor we know. XNU gets 32 consecutive redistributors starting at the boot CPU's. Measure core-to-core latency under Linux before choosing others.
 
 Answered: unsigned EFI apps boot (`m1-inventory1-20261216-174226`).

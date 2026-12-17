@@ -50,18 +50,21 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 ## M6 — Scale CPUs and RAM
 
-- [ ] Unique CPU IDs for XNU: it uses `MPIDR_EL1[15:0]`, which repeats on Altra ([docs/KERNEL.md](docs/KERNEL.md)).
-- [ ] EL2 stub support for more CPUs: a stack and startup path for each, and interrupts between them.
-- [ ] `cpus` 1 → 4 → 8 → 16 → 32. The kernel's CPU table holds at most 32 ([docs/KERNEL.md](docs/KERNEL.md)); going further needs larger per-CPU arrays.
-- [ ] More DRAM ranges.
+- [x] Unique CPU IDs for XNU: it uses `MPIDR_EL1[15:0]`, which repeats on Altra ([docs/KERNEL.md](docs/KERNEL.md)).
+- [x] EL2 stub support for more CPUs: a stack and startup path for each, and interrupts between them.
+- [x] `cpus` 1 → 4 → 8 → 16 → 32. The kernel's CPU table holds at most 32 ([docs/KERNEL.md](docs/KERNEL.md)); going further needs larger per-CPU arrays.
+- [x] More RAM: 500 GiB works (`--ram=500`). Nearly all of it is one 508 GiB range, so one range is enough.
 
-**Done when:** highest stable CPU count documented with logs.
+**Done when:** highest stable CPU count documented with logs. Met with 32, the kernel's limit (`m6-smp32-plain-20261216-235630`, `m6-ram500-steps-20261217-010015`).
 
 ## M7 — Multi-user
 
 - [ ] NVMe writes, and interrupts instead of polling.
 - [ ] The full macOS system volume with its Cryptex, Preboot and Data volumes.
-- [ ] launchd to login; `AppleUSBXHCIPCI` on real xHCI; USB Ethernet; sshd.
+- [ ] Emulated SIMD instructions (FJCVTZS, SHA-3) must use the thread's saved registers, not the live ones; add FRINT32Z/FRINT64Z. Check against [pectin](https://github.com/Cosmo/pectin) (MIT).
+- [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
+- [ ] launchd to login; `AppleUSBXHCIPCI` on real xHCI, starting from Malum's `docs/APPLE-USB-STACK.md`; USB Ethernet; sshd.
+- [ ] Check what assumes Apple's 24 MHz timebase: ours is 25 MHz and firmware sets it.
 
 **Done when:** `ssh root@astra-macos` works after an unattended boot.
 
@@ -74,3 +77,47 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [ ] Screenshots and HID via a GL.iNet Comet Pro (PiKVM API) on the Astra's VGA, through a VGA-to-HDMI converter.
 
 **Done when:** Finder and Dock visible on the Comet Pro, screenshot in the bring-up log.
+
+## M9 — Generalize
+
+- [ ] Remove what is specific to this machine where possible: the macOS drive's model and serial, PCIe addresses, the memory map, and GIC, UART and SMMU addresses. Read them from ACPI and UEFI at boot, or from one per-machine config file.
+- [ ] Keep the drive safety checks: the macOS drive is still chosen explicitly, never guessed.
+- [ ] List what another Ampere system needs, and what stays Altra-specific.
+
+**Done when:** no machine-specific address or serial is compiled in, and the Astra still passes its earlier acceptance checks.
+
+## M10 — Upstream to Project Malum
+
+- [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
+- [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
+- [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
+
+**Done when:** each useful general change is merged upstream, or the reason it isn't is recorded.
+
+## M11 — GPU acceleration (after the software-rendered desktop works)
+
+- [ ] Pick a PCIe GPU with an open Linux driver, and confirm it initializes on the Astra under Linux first. Likely candidate: an older AMD card, because Mesa can compile its shaders from NIR, which Malum's Metal shader path already produces. Available AMD cards (owner): RX 460 4GB, RX 550 2GB, RX 580, RX 6700 XT, RX 7600, RX 7900 XT, Pro W7700, RX 9070 XT, AI Pro R9700, and the much older HD 5450, HD 7470 and R5 230. Start with the RX 460 (owner's choice).
+- [ ] Check licenses before reading or porting code: Mesa and much of `amdgpu` are MIT, but Linux code under GPL-2.0-only is off limits ([LICENSING.md](LICENSING.md)). GPU firmware is downloaded, never committed.
+- [ ] Kernel side: PCIe BARs, memory, command submission and interrupts. User side: a Metal driver on Mesa, starting from Malum's or pectin's. pectin compiles apps' own shaders at run time and submits GPU work asynchronously; Malum's plug-in mostly uses built-in shaders.
+- [ ] Report only the Metal features that work, as pectin does, so apps don't pick missing ones.
+- [ ] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first.
+
+**Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
+
+## Later — Benchmarks (owner's request, once things are stable)
+
+- [ ] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1.
+- [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
+
+**Done when:** both tables are in `docs/`, with the commands used.
+
+## Stretch — More than 32 cores (after the desktop)
+
+The goal is at least 33 active cores, one more than the largest Apple Silicon chip we know of (M3 Ultra, 32).
+
+- [ ] Check whether Apple has published XNU source matching 26B131, and whether it builds for this platform with a higher `MAX_CPUS`.
+- [ ] Find the next limit. CPU sets are probably 64-bit masks, which would mean 64 cores; confirm in the source.
+- [ ] Try our own XNU build with Apple's closed kexts and our patches redone. XNU is APSL-2.0: keep its code out of this repo and share only build steps ([LICENSING.md](LICENSING.md)).
+- [ ] Only if that fails, consider patching Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks (144 comparisons with 31 in the core kernel, not all about CPUs). A missed one corrupts memory silently.
+
+**Done when:** `sysctl hw.activecpu` prints 33 or more, and the M6 tests pass.

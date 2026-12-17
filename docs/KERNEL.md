@@ -41,11 +41,24 @@ XNU takes its timer as a GIC Group 0 FIQ and writes `ICC_BPR0_EL1` and `ICC_IGRP
 
 ## CPU limit: 32 at most
 
-`cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`.
+`cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. All 32 work (`m6-smp32-plain-20261216-235630`). Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`; see the stretch goal in [ROADMAP.md](../ROADMAP.md).
 
-## CPU identity: boot CPU only, for now
+## CPU identity: redistributor index
 
-The kernel matches the running CPU to its DeviceTree entry on `MPIDR_EL1[15:0]` (for example at `0xfffffe000a0ab028`), the reset path uses only bits 7:0 (`0xfffffe0009ed0410`), and the GIC driver matches redistributors on 16 bits (`0xfffffe000a7f7b24`). Altra cores differ in Aff2 (bits 23:16), so those bits repeat. `VMPIDR_EL2` can give each core a unique ID, but the redistributors report their real affinity, so `cpus=` above 1 needs a patch there too.
+The kernel matches the running CPU to its DeviceTree entry on `MPIDR_EL1[15:0]` (for example at `0xfffffe000a0ab028`), the reset path uses only bits 7:0 (`0xfffffe0009ed0410`), and the GIC driver matches redistributors on 16 bits (`0xfffffe000a7f7b24`). Altra cores differ in Aff2 (bits 23:16), so those bits repeat.
+
+The stub therefore gives each CPU the index of its redistributor (0-127; the boot CPU is 36) through `VMPIDR_EL2`, and the DeviceTree uses the same IDs. EL2 reads each redistributor's `GICR_TYPER` to turn an ID back into the real MPIDR for PSCI `CPU_ON` and for interrupts between CPUs, whose register writes it traps. Three patches make the GIC driver compute a redistributor's address from the ID instead of searching by affinity (`GICR_PATCHES` in `pack_altra.py`).
+
+Two more things each CPU needs:
+
+- The same `VTTBR_EL2.VMID`. It tags TLB entries even without stage 2 translation and is unknown after reset, and broadcast TLB invalidations only reach CPUs with the same value.
+- Clean caches for the data it reads before turning its MMU on, so the stub cleans that data before each `CPU_ON`.
+
+Booted with 4, 8, 16 and 32 CPUs (`m6-smp32-plain-20261216-235630`).
+
+## Registering IOKit classes: take OSKext's lock first
+
+`OSMetaClass::postModLoad` (`0xfffffe000a659fbc`) looks up the kext while it still holds the lock `preModLoad` took, and the lookup (`0xfffffe000a683380`) takes OSKext's lock (`0xfffffe000ac7cb08`). Kext loading takes the two in the other order. Our NVMe driver registers its classes while other kexts load, so with several CPUs three of five boots hung right after its "Online!" line. It now takes OSKext's lock first. [pectin](https://github.com/Cosmo/pectin) found this on the Pi 5.
 
 ## Drivers
 

@@ -9,7 +9,8 @@ and enters the stub.
 The board values below are from the System76 Thelio Astra's ACPI tables (MADT, SPCR) and CPU registers.
 They are repeated in the payload header so the loader can refuse to boot on a machine where they differ.
 
-One CPU only: XNU matches CPUs and GIC redistributors on MPIDR_EL1[15:0], which repeats across Altra cores.
+XNU matches CPUs and GIC redistributors on MPIDR_EL1[15:0], which repeats across Altra cores. The EL2 stub shows it
+each CPU's redistributor index there instead, the DeviceTree uses the same IDs, and GICR_PATCHES index by them.
 """
 from __future__ import annotations
 
@@ -31,9 +32,10 @@ DOWNLOADS = Path(os.environ.get("MALUM_DOWNLOADS_DIR", "build/downloads/macos27-
 UART_PA = 0x100002600000
 GICD_PA = 0x100100000000
 GICR_FRAME_SIZE = 0x20000
+BOARD_CPUS = 128
+GICR_PA, GICR_SIZE = 0x100100140000, BOARD_CPUS * GICR_FRAME_SIZE
 BOOT_MPIDR = 0x120000
-# The boot CPU's own frame: affinity 0x120000 is the 37th of the 128 in the MADT's GICR range.
-GICR_PA = 0x100100140000 + 36 * GICR_FRAME_SIZE
+BOOT_FRAME = 36  # index of the boot CPU's redistributor
 CNTFRQ_HZ = 25_000_000
 ARM_IO_BASE, ARM_IO_SIZE = 0x100000000000, 0x1000000000
 
@@ -55,6 +57,7 @@ RD_VOLUME_UUID = "D10C5F4D-49C2-499F-96A2-16C7463AC473"
 BASE_VOLUME_UUID = "F8F791DE-D5B6-45E2-8E34-CA058F274722"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
+MAX_RAM_GIB = 508  # from REGION_PA to the end of RAM (M1 inventory)
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
 
 RTC_IO_OFFSET = ARM_IO_SIZE  # child address of the RTC page, just past the device window
@@ -62,9 +65,9 @@ RTC_SIZE = 0x4000
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 MAX_SEGMENTS = 8
-HEADER = struct.Struct("<QII10Q")
+HEADER = struct.Struct("<QII12Q")
 SEGMENT = struct.Struct("<3Q")
 HEADER_SIZE = HEADER.size + MAX_SEGMENTS * SEGMENT.size
 ALIGN = 4096
@@ -90,7 +93,15 @@ PLATFORM_PATCHES = (
     (0xFFFFFE0008AB806C, "<Q", 0xD10183FF_D503237F, RETURN_ZERO),  # device at 0x4ffff8
     (0xFFFFFE0008AB821C, "<Q", 0xD10283FF_D503237F, RETURN_ZERO),  # registers from 0x400000
 )
-KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES
+# Both GICv3 users look for the redistributor whose GICR_TYPER affinity equals the CPU's 16-bit ID. Use the ID as
+# the frame index instead.
+GICR_PATCHES = (
+    (0xFFFFFE000A7F7B34, "<I", 0xD2800009, 0xD36F3C09),  # pe_fiq_init: mov x9, #0 -> ubfiz x9, x0, #17, #16
+    (0xFFFFFE000A7F7B3C, "<I", 0x9100214B, 0x14000015),  # add x11, x10, #8 -> b (frame found)
+    (0xFFFFFE0007FAFCCC, "<I", 0xD360BF36, 0xD351FF16),  # AppleARMGICv3: ubfx x22, x25, #32, #16 -> lsr x22, x24, #17
+)
+KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES
+XNU_MAX_CPUS = 32  # entries in the kernel's CPU table, docs/KERNEL.md
 
 
 def patch_kernel(kc: bytes) -> bytes:
@@ -107,9 +118,11 @@ def patch_kernel(kc: bytes) -> bytes:
     return bytes(out)
 
 
-def build_stub(work: Path, watch: bool = False) -> bytes:
+def build_stub(work: Path, watch: bool = False, cpus: int = 1) -> bytes:
     elf, binf = work / "malum_el2_altra.elf", work / "malum_el2_altra.bin"
     defs = ["-DMALUM_EL2_WATCH"] if watch else []
+    if watch and cpus > 1:  # sample from a spare CPU, because interrupts or timers on XNU's CPUs can hide a hang
+        defs += ["-DMALUM_EL2_WATCHDOG"]
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
          "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", *defs, "-Wl,--build-id=none",
@@ -138,10 +151,25 @@ def root_match(volume_uuid: str) -> bytes:
             f"<dict><key>UUID</key><string>{volume_uuid}</string></dict></dict>").encode() + b"\0"
 
 
-def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "") -> bytes:
+def ram_size(gib: int) -> int:
+    """XNU's memory when the loader reserves gib GiB; the first 47 MiB hold the stub and other data."""
+    if not 8 <= gib <= MAX_RAM_GIB:
+        raise ValueError(f"ram must be 8 to {MAX_RAM_GIB} GiB")
+    return REGION_PA + (gib << 30) - PHYS_BASE
+
+
+def cpu_ids(cpus: int) -> list[int]:
+    """Redistributor indices of the CPUs XNU may start, boot CPU first."""
+    if not 1 <= cpus <= XNU_MAX_CPUS:
+        raise ValueError(f"cpus must be 1 to {XNU_MAX_CPUS}")
+    return [(BOOT_FRAME + i) % BOARD_CPUS for i in range(cpus)]
+
+
+def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "", cpus: int = 1,
+                     mem_size: int = MEM_SIZE) -> bytes:
     dt = DeviceTree(stock)
     dt.resolve_placeholders()
-    managed = MEM_SIZE - FB_SIZE
+    managed = mem_size - FB_SIZE
     chosen, arm_io = "/device-tree/chosen", "/device-tree/arm-io"
 
     dt.set_u32("/device-tree", "clock-frequency", CNTFRQ_HZ)
@@ -170,17 +198,20 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
     if root_uuid:
         dt.put(chosen, "root-matching", root_match(root_uuid))
 
-    for path in [p for p in dt.children["/device-tree/cpus"] if not p.endswith("/cpu0")]:
-        dt.children["/device-tree/cpus"].remove(path)
-        del dt.nodes[path]
-    for name in ("timebase-frequency", "fixed-frequency"):
-        dt.put_u64("/device-tree/cpus/cpu0", name, CNTFRQ_HZ)
+    ids = {f"/device-tree/cpus/cpu{i}": frame for i, frame in enumerate(cpu_ids(cpus))}
+    for path in list(dt.children["/device-tree/cpus"]):
+        if path not in ids:
+            dt.children["/device-tree/cpus"].remove(path)
+            del dt.nodes[path]
+    for path, frame in ids.items():
+        dt.set_u32(path, "reg", frame)
+        for name in ("timebase-frequency", "fixed-frequency"):
+            dt.put_u64(path, name, CNTFRQ_HZ)
 
     dt.set(arm_io, "ranges", struct.pack("<6Q", 0, ARM_IO_BASE, ARM_IO_SIZE, RTC_IO_OFFSET, RTC_PA, RTC_SIZE))
     dt.set(arm_io + "/uart0", "reg", struct.pack("<QQ", UART_PA - ARM_IO_BASE, 0x1000))
-    # Only the boot CPU's redistributor, so XNU's 16-bit affinity match cannot pick another core's.
     dt.set(arm_io + "/gic", "reg", struct.pack("<4Q", GICD_PA - ARM_IO_BASE, 0x10000,
-                                             GICR_PA - ARM_IO_BASE, GICR_FRAME_SIZE))
+                                             GICR_PA - ARM_IO_BASE, GICR_SIZE))
     # bsd_init needs a pl031; Altra has none, so this is a zeroed RAM page outside XNU's memory. It reads as 1970.
     dt.set(arm_io + "/pl031-rtc", "reg", struct.pack("<QQ", RTC_IO_OFFSET, 0x1000))
     for name in ("pcie", "aes", "avp-ctrr", "avp-rtc", "avp-sealed-registers", "gfx", "pl061-buttons", "pvpanic",
@@ -192,15 +223,16 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
     return dt.serialize()
 
 
-def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: str = "") -> bytes:
-    managed = MEM_SIZE - FB_SIZE
+def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: str = "",
+                    cpus: int = 1, mem_size: int = MEM_SIZE) -> bytes:
+    managed = mem_size - FB_SIZE
     ba = bytearray(0x1000)
     struct.pack_into("<HH", ba, 0, 2, 2)
     struct.pack_into("<4Q", ba, 8, VIRT_BASE, PHYS_BASE, managed, top_of_kernel_data(rd_size))
     struct.pack_into("<6Q", ba, 40, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)  # RAM framebuffer, not displayed
     struct.pack_into("<QI", ba, 0x60, VIRT_BASE + (DT_PA - PHYS_BASE), dt_size)
     root = "-s" if root_uuid else ""
-    cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus=1 {root} {extra_args}"
+    cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus={cpus} {root} {extra_args}"
     cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
     if len(encoded) > 1023:
@@ -210,9 +242,9 @@ def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: 
     return bytes(ba)
 
 
-def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0) -> bytes:
+def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0, mem_size: int = MEM_SIZE) -> bytes:
     """Serialize header and segments. segments holds (physical address, data)."""
-    region_size = PHYS_BASE + MEM_SIZE - REGION_PA
+    region_size = PHYS_BASE + mem_size - REGION_PA
     top_kd = top_of_kernel_data(rd_size)
     # XNU writes its first page tables just above top_kd with the MMU off, so no dirty cache line may remain there.
     clean_size = top_kd - REGION_PA + 0x400000
@@ -224,7 +256,8 @@ def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0) -> bytes:
             raise ValueError(f"segment at {pa:#x} (+{len(data):#x}) overlaps its neighbor or the region end")
         end = pa + len(data)
     header = HEADER.pack(PAYLOAD_MAGIC, FORMAT_VERSION, len(segments), REGION_PA, region_size, clean_size,
-                         EL2_PA, HANDOFF_PA, UART_PA, GICD_PA, GICR_PA, BOOT_MPIDR, CNTFRQ_HZ)
+                         EL2_PA, HANDOFF_PA, UART_PA, GICD_PA, GICR_PA, GICR_SIZE, BOOT_FRAME, BOOT_MPIDR,
+                         CNTFRQ_HZ)
     table, body = bytearray(), bytearray()
     for pa, data in segments:
         body += bytes(-len(body) % ALIGN)
@@ -235,7 +268,8 @@ def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0) -> bytes:
 
 def build_handoff() -> bytes:
     entry_pa = KC_PA + (KERNEL_ENTRY_VA - VMA2_VIRT_BASE)
-    return struct.pack("<QII5Q", HANDOFF_MAGIC, FORMAT_VERSION, 0, UART_PA, entry_pa, BA_PA, GICD_PA, GICR_PA)
+    return struct.pack("<QII6Q", HANDOFF_MAGIC, FORMAT_VERSION, 0, UART_PA, entry_pa, BA_PA, GICD_PA, GICR_PA,
+                       GICR_SIZE)
 
 
 def main() -> None:
@@ -249,30 +283,35 @@ def main() -> None:
                       help="boot single-user from the Base System on the NVMe (harness/astra-install)")
     root.add_argument("--with-ramdisk", action="store_true",
                       help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
+    ap.add_argument("--cpus", type=int, default=1, help=f"1 to {XNU_MAX_CPUS}")
+    ap.add_argument("--ram", type=int, metavar="GIB", help=f"8 to {MAX_RAM_GIB}; default 7")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
-                    help="debug: the stub prints XNU's PC, fault registers and backtrace")
+                    help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
+                         "only after 200 seconds")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
+    mem_size = ram_size(args.ram) if args.ram else MEM_SIZE
 
     tc = external_trustcache(args.trustcache.read_bytes())
     rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
     root_uuid = RD_VOLUME_UUID if args.with_ramdisk else BASE_VOLUME_UUID if args.nvme_root else ""
-    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid)
+    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size)
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
-        (EL2_PA, build_stub(args.out.parent, args.watch)),
+        (EL2_PA, build_stub(args.out.parent, args.watch, args.cpus)),
         (PHYS_BASE, tc),
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
-        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid)),
+        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid, args.cpus,
+                                mem_size)),
     ]
-    payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd))
+    payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd), mem_size)
     tmp = args.out.with_name(args.out.name + ".tmp")
     tmp.write_bytes(payload)
     os.replace(tmp, args.out)
-    print(f"[ALTRA] {args.out}: {len(payload):,} B, XNU memory {PHYS_BASE:#x} +{MEM_SIZE - FB_SIZE:#x}")
+    print(f"[ALTRA] {args.out}: {len(payload):,} B, XNU memory {PHYS_BASE:#x} +{mem_size - FB_SIZE:#x}")
 
 
 if __name__ == "__main__":
