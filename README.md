@@ -75,7 +75,7 @@ Then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
 On **astra** (Linux), the loader builds natively:
 
 ```bash
-sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1 clang lld llvm
+sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1 python3-cryptography gdisk clang lld llvm
 ```
 
 Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, then extract the kernelcache, DeviceTree and TrustCaches once from astra-jump:
@@ -83,6 +83,14 @@ Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, the
 ```bash
 source harness/lib.sh && rsync -a --exclude build malum/ "$ASTRA:malum/" && \
 ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw --ramdisk'
+```
+
+To boot from the NVMe, decrypt Apple's Base System (Apple's key server provides the key), then write it to the macOS drive. `astra-install` picks the drive by serial number and **erases it**:
+
+```bash
+ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw --images --decrypt && \
+  MALUM_LZFSE_SO=/usr/lib/aarch64-linux-gnu/liblzfse.so.1 python3 malum-xlate/dmg_to_raw.py build/macos27-rootfs/022-22150-178.dmg build/work/basesystem.raw'
+harness/astra-install build/work/basesystem.raw
 ```
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
@@ -107,7 +115,7 @@ harness/astra-pack [OPTIONS]            # translate the kernel and pack payload.
 harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is, first many times a millisecond and then every 5 s, then reset the machine. Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is, first many times a millisecond and then every 5 s, then reset the machine. Without a `payload.bin`, the loader prints the board inventory.
 
 To use the shell, start `astra-cycle` with a `DONE_REGEX` that matches your last command's output, and type with `harness/astra-console-send 'COMMAND'` once the prompt is in the log. The default pattern power-cycles as soon as the prompt appears.
 

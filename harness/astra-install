@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-install IMAGE
+# Erases the macOS NVMe and writes IMAGE's APFS partition to it. IMAGE is a raw GPT image on the Astra,
+# relative to malum/, such as build/work/basesystem.raw.
+source "$(dirname "$0")/lib.sh"
+image="${1:?usage: $0 IMAGE}"
+# shellcheck disable=SC2029  # image expands locally on purpose.
+ssh "$ASTRA" "bash -s -- $(printf '%q' "$image")" <<'REMOTE'
+set -euo pipefail
+serial=51IF300SFQH1 # macOS NVMe, docs/HARDWARE.md. Never the Linux drive.
+cd malum
+read -r start end < <(sfdisk --json "$1" | python3 -c '
+import json, sys
+p, = json.load(sys.stdin)["partitiontable"]["partitions"]
+print(p["start"], p["start"] + p["size"])')
+mapfile -t found < <(lsblk -dnro NAME,SERIAL | awk -v s="$serial" '$2 == s { print $1 }')
+[[ ${#found[@]} == 1 ]] || { echo "need exactly one drive with serial $serial, found ${#found[@]}" >&2; exit 1; }
+dev=/dev/${found[0]}
+[[ -z "$(lsblk -nro MOUNTPOINTS "$dev" | tr -d '[:space:]')" ]] || { echo "$dev is mounted" >&2; exit 1; }
+[[ -z "$(lsblk -nro TYPE "$dev" | grep -vE '^(disk|part)$')" ]] || { echo "$dev is in use" >&2; exit 1; }
+echo "erasing $dev (serial $serial)"
+sudo sgdisk --zap-all "$dev" >/dev/null
+sudo sgdisk -n 1:2048:+8G -t 1:af0a -c 1:macOS-Base "$dev" >/dev/null
+sudo udevadm settle
+part=${dev}p1
+[[ -b "$part" ]] || { echo "$part is missing" >&2; exit 1; }
+size=$(((end - start) * 512))
+partition() { tail -c +"$((start * 512 + 1))" "$1" | head -c "$size"; }
+partition "$1" | sudo tee "$part" >/dev/null
+sync
+sudo blockdev --flushbufs "$dev"
+partition "$1" | sudo cmp -n "$size" - "$part"
+echo "wrote and verified $size bytes on $part"
+sudo sgdisk -p "$dev" | tail -2
+REMOTE
