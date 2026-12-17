@@ -4,6 +4,8 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m6-smp32-20261216-234854` | 74b028a, `--watch` (spare CPU) | M6 | **Pass, 32 CPUs** (`hw.activecpu: 32`), the most this kernel's tables hold: one loop 2.72 s, 32 at once 3.35 s, about 26 times one CPU's throughput; same file checksum. 9 of 25 | Repeat without `--watch`; more RAM |
+| 2026-12-16 | `m6-smp16-20261216-234114` | 74b028a, `--watch` (spare CPU) | M6 | **Pass, 16 CPUs** (`hw.activecpu: 16`): one loop 2.77 s, 16 at once 3.36 s; same file checksum. Learned: more than 8 CPUs, and interrupts to IDs above 47, work. 8 of 25 | 32 CPUs |
 | 2026-12-16 | `m6-smp8-lock2-20261216-233319` | 9496fda, `--watch` (spare CPU) | M6 | **Pass, 8 CPUs**, same build as the run below: one loop 2.74 s, eight at once 3.30 s; same file checksum. 7 of 25 | 16, then 32 CPUs |
 | 2026-12-16 | `m6-smp8-lock1-20261216-232538` | 9496fda, `--watch` (spare CPU) | M6 | **Pass, 8 CPUs**: one loop 2.78 s, eight at once 3.10 s. Learned: with OSKext's lock taken first, the configuration that hung in `m6-smp8d` boots. 6 of 25 | Repeat, since the hang depended on timing |
 | 2026-12-16 | `m6-smp8d-20261216-231349` | 9355ce7, `--watch` (spare CPU) | M6 | Fail, hung, and caught: after 200 s all 8 CPUs answer, idle, with timers armed and no interrupt pending, so threads are waiting on each other. All three hangs lack the same lines: every one after NVMe "Online!" (disk, APFS, further kexts). Learned: not a CPU or interrupt fault but a lock-order deadlock. Our driver calls `OSMetaClass::preModLoad`/`postModLoad` without OSKext's lock while XNU loads kexts on another CPU. 5 of 25 | Take OSKext's lock first |

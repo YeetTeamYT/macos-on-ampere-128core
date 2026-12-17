@@ -103,3 +103,14 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [ ] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first.
 
 **Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
+
+## Stretch — More than 32 cores (after the desktop)
+
+The goal is at least 33 active cores, one more than the largest Apple Silicon chip we know of (M3 Ultra, 32).
+
+- [ ] Check whether Apple has published XNU source matching 26B131, and whether it builds for this platform with a higher `MAX_CPUS`.
+- [ ] Find the next limit. CPU sets are probably 64-bit masks, which would mean 64 cores; confirm in the source.
+- [ ] Try our own XNU build with Apple's closed kexts and our patches redone. XNU is APSL-2.0: keep its code out of this repo and share only build steps ([LICENSING.md](LICENSING.md)).
+- [ ] Only if that fails, consider patching Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks (144 comparisons with 31 in the core kernel, not all about CPUs). A missed one corrupts memory silently.
+
+**Done when:** `sysctl hw.activecpu` prints 33 or more, and the M6 tests pass.
