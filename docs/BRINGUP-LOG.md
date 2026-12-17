@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m2-inventory-20261216-182313` | 1744b08 / f10c1ef | M2 | Pass: without a payload the loader still prints the M1 inventory. Same ACPI, CPU and GOP values; only loader-related memory map entries moved. Unattended recovery to Linux | M3 |
 | 2026-12-16 | `m2-stub1-20261216-181316` | 83a39e7 / 5b78f5c | M2 | Pass: loader entered the EL2 stub, banner and registers on the console, stub entered XNU. XNU turned its MMU on and made one `hvc` (`0x8300ff01`, hypervisor UUID query), then silence until the 7 min capture ended. Power cycle, unattended recovery to Linux | M3: find where XNU stops and get its console output |
 | 2026-12-16 | `m1-inventory1-20261216-174226` | M1 PR / e7290ca | M1 | Pass: `MalumAmpere.efi` ran at EL2 via `BootNext`, full inventory captured, unattended recovery to Linux | M2 |
 | 2026-12-16 | `netplan-usb-nic-20261216-173400` | d2acc41 / e7290ca | M0 | Clean reboot after adding the USB Ethernet adapter to netplan: same IP, `login:` in 2 min 43 s, no failed units | M1 |
