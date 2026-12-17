@@ -45,6 +45,7 @@ inline constexpr size_t kHostPageSize = 16384u;  /* Apple ARM64 16 KiB pages */
 
 /* Opaque Darwin / IOKit / BSD Networking types */
 struct IOLock;
+struct IORecursiveLock;
 struct ifnet;
 struct mbuf;
 using ifnet_t = ifnet *;
@@ -174,6 +175,8 @@ ravyn::IOLock *kpi_IOLockAlloc(void);
 void kpi_IOLockLock(ravyn::IOLock *lock);
 void kpi_IOLockUnlock(ravyn::IOLock *lock);
 void kpi_IOLockFree(ravyn::IOLock *lock);
+void kpi_IORecursiveLockLock(ravyn::IORecursiveLock *lock);
+void kpi_IORecursiveLockUnlock(ravyn::IORecursiveLock *lock);
 char *kpi_PE_boot_args(void);
 int kpi_PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_len);
 void kpi_clock_get_uptime(uint64_t *result);

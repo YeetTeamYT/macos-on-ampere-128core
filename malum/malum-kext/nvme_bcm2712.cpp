@@ -18,6 +18,11 @@ namespace ravyn::nvme {
 
 namespace {
 
+#ifdef TARGET_ALTRA
+/* OSKext::sKextLock in 26B131, which has no symbol; loaded by the code at 0xfffffe000a6833bc */
+inline constexpr uintptr_t kOSKextLockVa = 0xfffffe000ac7cb08ULL;
+#endif
+
 /* NVMe Controller Registers (BAR0) */
 inline constexpr uint32_t kRegCapLo = 0x0000u;
 inline constexpr uint32_t kRegCapHi = 0x0004u;
@@ -835,15 +840,27 @@ bool register_nvme() noexcept {
          drv->info.hmpre_pages, drv->info.smart.valid ? 1u : 0u,
          drv->info.smart.temperature_k > 273u ? (drv->info.smart.temperature_k - 273u) : 0u);
 
+#ifdef TARGET_ALTRA
+    /* postModLoad takes OSKext's lock while preModLoad's is held, and kext loading takes them in the other order.
+     * Taking OSKext's first avoids a deadlock with kexts loading on another CPU (found by pectin, MIT). */
+    auto *const kext_lock = *reinterpret_cast<IORecursiveLock *const *>(kOSKextLockVa);
+    kpi_IORecursiveLockLock(kext_lock);
+#endif
     void *mod = kpi_OSMetaClass_preModLoad("com.apple.driver.FairPlayIOKit");
     if (!g_prov_meta.init("RavynPi5NVMeController", &kpi_gMetaClass_IOService, kProvInstanceSize,
                           meta_alloc_null) ||
         !g_blk_meta.init("RavynPi5NVMe", &kpi_gMetaClass_IOBlockStorageDevice, kBlkInstanceSize,
                          meta_alloc_null)) {
         if (mod) kpi_OSMetaClass_postModLoad(mod);
+#ifdef TARGET_ALTRA
+        kpi_IORecursiveLockUnlock(kext_lock);
+#endif
         return false;
     }
     if (mod) kpi_OSMetaClass_postModLoad(mod);
+#ifdef TARGET_ALTRA
+    kpi_IORecursiveLockUnlock(kext_lock);
+#endif
 
     g_prov_vptr = clone_vtable(kpi_vtable_IOService, kpi::kVtableSlotsIOService);
     g_blk_vptr = clone_vtable(kpi_vtable_IOBlockStorageDevice, kpi::kVtableSlotsIOBlockStorageDevice);
