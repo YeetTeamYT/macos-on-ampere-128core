@@ -16,6 +16,9 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-kext/graphics_altra.cpp` | New: RAM screen copied to the VGA, and the accelerator for the Metal plug-in. Follows Malum's `display_bcm2712.cpp` and `malum_v3d_service.cpp` |
 | `malum-kext/usb_altra.cpp` | New: the Astra's USB controller for Apple's driver. The method is Malum's `docs/APPLE-USB-STACK.md` |
 | `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions added |
+| `malum-metal/rwa/malum_gpud.c`, `malum-metal/malum_gpu_proto.h`, `malum-metal/MalumV3DMetal.m` | Modified: `TARGET_ALTRA` added for llvmpipe, live pipelines, compute, mip levels and copies; the Pi 5 plug-in stays byte-identical |
+| `malum-metal/malum_ycbcr.h`, `tests/test_ycbcr.c` | New: 10-bit video surfaces to RGB |
+| `altra-gpu/` | New: builds that daemon for macOS with patched Mesa and HakiOS's AIR front end (MIT) |
 | `altra-setup/` | New: setup of the full system on the NVMe, and `usb_ethernet.c`, a user-space driver for the AX88179 (register facts from FreeBSD's `if_axge.c`, BSD-2-Clause). The steps follow Malum's `build_nvme_image.py`; `desktop.sh` makes an account that logs in automatically; setting the xART role from Linux is [pectin](https://github.com/Cosmo/pectin)'s idea (MIT) |
 | Everything else except this README | Unmodified |
 

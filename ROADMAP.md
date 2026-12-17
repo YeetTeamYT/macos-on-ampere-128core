@@ -73,11 +73,12 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 - [x] Boot framebuffer from GOP (ASPEED VGA) in `boot_args`. `astra-pack --screen` puts the console on it ([screenshot](docs/images/vga-console.png)).
 - [x] WindowServer, Finder and Dock on the VGA, drawn on the CPU by Malum's Metal plug-in (`astra-pack --desktop`). It recognizes WindowServer's shaders by name and size and guesses the rest, so windows and menus land in the wrong place and old pixels stay.
-- [ ] Draw correctly: run WindowServer's own shaders with Malum's Metal-over-Gallium daemon, on Gallium **llvmpipe** (multithreaded software rasterizer) instead of V3D.
+- [x] Draw correctly: run WindowServer's own shaders with Malum's Metal-over-Gallium daemon, on Gallium **llvmpipe** (multithreaded software rasterizer) instead of V3D ([malum/altra-gpu](malum/altra-gpu/README.md)).
+- [ ] Metal for apps, through the same daemon. CoreImage needs it: without it, Finder's folder icons are blank. [pectin](https://github.com/Cosmo/pectin) (MIT) gives every app a device, reports only what works, and compiles apps' own shaders, including the ones CoreImage stitches together.
 - [x] USB keyboard and mouse.
 - [x] Screenshots of the Astra's VGA: `harness/astra-screenshot`, from the BMC's remote screen. A GL.iNet Comet Pro (PiKVM API, through a VGA-to-HDMI converter) would also do.
 
-**Done when:** Finder and Dock visible on the Astra's VGA, screenshot in the bring-up log. Met (`desktop7-20261217-070244`); the open item above remains before the desktop is usable.
+**Done when:** Finder and Dock visible on the Astra's VGA, screenshot in the bring-up log. Met (`desktop7-20261217-070244`); windows, toolbars and glass are drawn right since `gpu8-20261217-114424`.
 
 ## M9 — Generalize
 

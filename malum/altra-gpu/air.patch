@@ -1,0 +1,336 @@
+diff -ru a/air_metal.c b/air_metal.c
+--- a/air_metal.c	2026-12-17 18:13:46.438337538 +0000
++++ b/air_metal.c	2026-12-17 18:13:46.446195085 +0000
+@@ -49,6 +49,7 @@
+ #include "pipe/p_screen.h"
+ #include "pipe/p_state.h"
+ #include "frontend/winsys_handle.h"
++#include "util/u_upload_mgr.h"
+ #include "drm-uapi/drm_fourcc.h"
+ #include "util/blend.h"
+ #include "util/blob.h"
+@@ -259,6 +260,8 @@
+     * lenient one.
+     */
+    bool shader_read, shader_write;
++   unsigned view_level;             /* a view of one level (rwa_texture_view_level); else 0 */
++   bool one_level;
+ };
+ 
+ /* the format a texture is read and drawn in: a view's own, or the resource's */
+@@ -1146,6 +1149,70 @@
+    return true;
+ }
+ 
++/* llvmpipe takes constants only in a buffer, not at a pointer. */
++static void
++bind_constants(struct pipe_context *pipe, mesa_shader_stage stage, unsigned slot,
++               const struct pipe_constant_buffer *cb)
++{
++   struct pipe_constant_buffer up = cb ? *cb : (struct pipe_constant_buffer){ 0 };
++   if (!up.user_buffer || strncmp(pipe->screen->get_name(pipe->screen), "llvmpipe", 8)) {
++      pipe->set_constant_buffer(pipe, stage, slot, cb);
++      return;
++   }
++   struct pipe_resource *release = NULL;
++   u_upload_data(pipe->const_uploader, 0, up.buffer_size, 64, up.user_buffer, &up.buffer_offset, &up.buffer, &release);
++   u_upload_unmap(pipe->const_uploader);
++   up.user_buffer = NULL;
++   pipe->set_constant_buffer(pipe, stage, slot, &up);
++   pipe_resource_release(pipe, release);
++}
++
++/* llvmpipe's images take and give 32-bit values: a store of halves was an invalid cast in its
++ * LLVM code ("Cannot select: v4f32 = bitcast v4i16"). */
++static bool
++lp_image_16bit_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   if (intr->intrinsic == nir_intrinsic_image_store && intr->src[3].ssa->bit_size == 16) {
++      nir_alu_type base = nir_alu_type_get_base_type(nir_intrinsic_src_type(intr));
++      b->cursor = nir_before_instr(&intr->instr);
++      nir_def *v = intr->src[3].ssa;
++      nir_src_rewrite(&intr->src[3], base == nir_type_float ? nir_f2f32(b, v)
++                                   : base == nir_type_int   ? nir_i2i32(b, v) : nir_u2u32(b, v));
++      nir_intrinsic_set_src_type(intr, base | 32);
++      return true;
++   }
++   if (intr->intrinsic == nir_intrinsic_image_load && intr->def.bit_size == 16) {
++      nir_alu_type base = nir_alu_type_get_base_type(nir_intrinsic_dest_type(intr));
++      intr->def.bit_size = 32;
++      nir_intrinsic_set_dest_type(intr, base | 32);
++      b->cursor = nir_after_instr(&intr->instr);
++      nir_def *v = base == nir_type_float ? nir_f2f16(b, &intr->def) : nir_u2u16(b, &intr->def);
++      nir_def_rewrite_uses_after(&intr->def, v);
++      return true;
++   }
++   return false;
++}
++
++/* llvmpipe reads the framebuffer only through the output variable, not through load_output. */
++static bool
++lp_fbfetch_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_load_output || !nir_intrinsic_io_semantics(intr).fb_fetch_output)
++      return false;
++   unsigned location = nir_intrinsic_io_semantics(intr).location;
++   nir_variable *var = nir_find_variable_with_location(b->shader, nir_var_shader_out, location);
++   if (!var || glsl_get_bit_size(glsl_without_array(var->type)) != 32)
++      return false;
++   var->data.fb_fetch_output = true;
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def *v = nir_pad_vector_imm_int(b, nir_load_var(b, var), 0, 4);
++   v = nir_channels(b, v, BITFIELD_MASK(intr->def.num_components) << nir_intrinsic_component(intr));
++   if (intr->def.bit_size != 32)
++      v = nir_f2fN(b, v, intr->def.bit_size);
++   nir_def_replace(&intr->def, v);
++   return true;
++}
++
+ /* which attachments a fragment stage reads with a framebuffer fetch, one bit each */
+ static unsigned
+ fbfetch_mask(nir_shader *nir)
+@@ -1318,7 +1385,10 @@
+       NIR_PASS(_, nir, nir_lower_io, nir_var_shader_in | nir_var_shader_out,
+                type_size_vec4, nir_lower_io_use_interpolated_input_intrinsics);
+    if (screen->finalize_nir && strncmp(screen->get_name(screen), "llvmpipe", 8) == 0) {
++      if (nir->info.stage == MESA_SHADER_FRAGMENT)
++         NIR_PASS(_, nir, nir_shader_intrinsics_pass, lp_fbfetch_instr, nir_metadata_control_flow, NULL);
+       NIR_PASS(_, nir, nir_shader_alu_pass, lp_split_ffma, nir_metadata_control_flow, NULL);
++      NIR_PASS(_, nir, nir_shader_intrinsics_pass, lp_image_16bit_instr, nir_metadata_control_flow, NULL);
+       /* llvmpipe compiles the bound samplers' states into the shader variant, for the
+        * samplers info.samplers_used names; one it does not name samples with defaults
+        * (repeat), which was every constexpr sampler of the frontend's (glassref, 28 Oct).
+@@ -1668,6 +1738,10 @@
+       goto fail;
+    }
+ 
++   /* (the workarounds under this flag are for softpipe alone) */
++   if (!strncmp(device->screen->get_name(device->screen), "llvmpipe", 8))
++      device->software = false;
++
+    device->nir_options = device->screen->nir_options[MESA_SHADER_COMPUTE];
+    if (!device->nir_options) {
+       say(why, why_size, "%s takes no NIR, so no Metal shader can be given to it",
+@@ -2769,6 +2843,24 @@
+    return t;
+ }
+ 
++struct rwa_texture *
++rwa_texture_view_level(struct rwa_texture *of, unsigned level, char *why, size_t why_size)
++{
++   if (!of || of->view_level + level > of->res->last_level) {
++      say(why, why_size, "a view of level %u, which the texture does not have", level);
++      return NULL;
++   }
++   struct rwa_texture *t = rwa_texture_view(of, of->shape.pixel_format, why, why_size);
++   if (!t)
++      return NULL;
++   t->view_level = of->view_level + level;
++   t->one_level = true;
++   t->shape.width = u_minify(of->shape.width, level);
++   t->shape.height = u_minify(of->shape.height ? of->shape.height : 1, level);
++   t->shape.mip_levels = 1;
++   return t;
++}
++
+ void
+ rwa_texture_destroy(struct rwa_texture *texture)
+ {
+@@ -2933,6 +3025,7 @@
+                          "into it", texture->format_name, texture->res->nr_samples);
+       return -1;
+    }
++   level += texture->view_level;
+    if (!texture_box(texture, level, layer, origin, size, &box, why, why_size) ||
+        !caller_stride(texture, &box, stride, &row, why, why_size))
+       return -1;
+@@ -2990,6 +3083,7 @@
+           texture->res->nr_samples);
+       return -1;
+    }
++   level += texture->view_level;
+    if (!texture_box(texture, level, layer, origin, size, &box, why, why_size) ||
+        !caller_stride(texture, &box, stride, &row, why, why_size))
+       return -1;
+@@ -4989,14 +5083,13 @@
+       if (r->level_bias) {
+          int64_t at_bias = (int64_t)*level + r->level_bias;
+          if (at_bias < 0) {
+-            say(why, why_size, "%s writes image %u at mip level %u%+d of buffer %u, which is "
+-                               "below the base level", name, r->index, *level, r->level_bias,
+-                r->level_buffer);
+-            return -1;
++            *level = UINT32_MAX; /* a write the shader skips (variable_blur_copy_base_mip_compute's no_base_mip) */
++            return 0;
+          }
+          *level = (unsigned)at_bias;
+       }
+    }
++   *level += t->view_level;
+    if (*level > t->res->last_level) {
+       say(why, why_size, "%s writes image %u at mip level %u, and the %s bound there has %u",
+           name, r->index, *level, t->format_name, t->res->last_level + 1);
+@@ -5045,7 +5138,7 @@
+       struct pipe_constant_buffer cdata = {
+          .user_buffer = info->constant_data, .buffer_size = info->constant_data_size,
+       };
+-      pipe->set_constant_buffer(pipe, stage, AIR_CONSTANT_DATA_UBO + device->ubo_base, &cdata);
++      bind_constants(pipe, stage, AIR_CONSTANT_DATA_UBO + device->ubo_base, &cdata);
+    }
+ 
+    for (unsigned i = 0; i < info->num_resources; i++) {
+@@ -5215,7 +5308,7 @@
+             cb.buffer_offset = 0;
+             cb.buffer_size = (unsigned)want;
+          }
+-         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, &cb);
++         bind_constants(pipe, stage, r->index + device->ubo_base, &cb);
+          break;
+       }
+ 
+@@ -5231,6 +5324,8 @@
+          if (!t->view) {
+             struct pipe_sampler_view tmpl = { 0 };
+             u_sampler_view_default_template(&tmpl, t->res, TEXFMT(t));
++            if (t->one_level)
++               tmpl.u.tex.first_level = tmpl.u.tex.last_level = t->view_level;
+             t->view = pipe->create_sampler_view(pipe, t->res, &tmpl);
+             if (!t->view) {
+                say(why, why_size, "%s would not make a sampler view of the %s bound at "
+@@ -5248,6 +5343,10 @@
+          if (t && image_view_level(r, bindings, table, table_count, t, name, &level, why,
+                                    why_size) != 0)
+             return -1;
++         if (level == UINT32_MAX) { /* no such level: nothing bound, so nothing written */
++            num_images = MAX2(num_images, r->index + 1);
++            break;
++         }
+          images[r->index] = (struct pipe_image_view){
+             .resource = t->res,
+             .format = TEXFMT(t),
+@@ -5465,7 +5564,7 @@
+          continue;
+       fb.cbufs[i].texture = color[i]->res;
+       fb.cbufs[i].format = TEXFMT(color[i]);
+-      fb.cbufs[i].level = color_level ? color_level[i] : 0;
++      fb.cbufs[i].level = (color_level ? color_level[i] : 0) + color[i]->view_level;
+       fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = color_layer ? color_layer[i] : 0;
+    }
+    if (depth) {
+@@ -5523,6 +5622,8 @@
+    enum pipe_format sf = src->res->format, df = dst->res->format;
+    struct pipe_box box;
+ 
++   src_level += src->view_level;
++   dst_level += dst->view_level;
+    if (src_level > src->res->last_level || dst_level > dst->res->last_level) {
+       say(why, why_size, "a copy from level %u of %u to level %u of %u", src_level,
+           src->res->last_level + 1, dst_level, dst->res->last_level + 1);
+@@ -5596,6 +5697,7 @@
+    struct pipe_box box;
+    unsigned depth = MAX2(size[2], 1u);
+ 
++   level += texture->view_level;
+    u_box_3d(origin[0], origin[1], layer_or_z(texture, slice, origin[2]), size[0], size[1], depth,
+             &box);
+    if (!buffer->map || offset + bytes_per_image * (depth - 1) + bytes_per_row * size[1] >
+@@ -5819,7 +5921,7 @@
+       struct pipe_constant_buffer cb = {
+          .user_buffer = compute->grid_words, .buffer_size = 16,
+       };
+-      pipe->set_constant_buffer(pipe, MESA_SHADER_COMPUTE, (unsigned)grid_slot + device->ubo_base,
++      bind_constants(pipe, MESA_SHADER_COMPUTE, (unsigned)grid_slot + device->ubo_base,
+                                 &cb);
+    }
+ 
+@@ -7458,6 +7560,8 @@
+ 
+    /* (after the lookup: the stage as this library hands it over is the key, and finalising it --
+     * a function of that and of the screen alone -- is part of what a hit saves) */
++   if (!strncmp(device->screen->get_name(device->screen), "llvmpipe", 8))
++      software_widen_outputs(clone); /* llvmpipe needs 32-bit outputs too */
+    finalize_for_gallium(clone, device->screen);
+    /* softpipe runs TGSI, whose register numbers are 16 bits: nir_to_tgsi numbers every element
+     * of a local array as a register of its own before it allocates them, and past 32767 the
+@@ -9523,6 +9627,7 @@
+       fb.cbufs[i].texture = draw->color[i]->res;
+       fb.cbufs[i].format = TEXFMT(draw->color[i]);
+       fb.cbufs[i].level = draw->color_level ? draw->color_level[i] : 0;
++      fb.cbufs[i].level += draw->color[i]->view_level;
+       fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = draw->color_layer ? draw->color_layer[i] : 0;
+    }
+    if (draw->depth) {
+@@ -9674,6 +9779,7 @@
+          continue;
+       struct pipe_resource *src = draw->color[i]->res;
+       unsigned level = draw->color_level ? draw->color_level[i] : 0;
++      level += draw->color[i]->view_level;
+       unsigned layer = draw->color_layer ? draw->color_layer[i] : 0;
+       struct pipe_resource tmpl = {
+          .target = PIPE_TEXTURE_2D, .format = src->format,
+@@ -9766,6 +9872,7 @@
+       if (!fetch_views[i] || !((draw->clear_colors ? draw->clear_mask : draw->clear_color ? ~0u : 0) & (1u << i)))
+          continue;
+       unsigned level = draw->color_level ? draw->color_level[i] : 0;
++      level += draw->color[i]->view_level;
+       pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
+                                  &fetch_boxes[i]);
+    }
+diff -ru a/air_metal.h b/air_metal.h
+--- a/air_metal.h	2026-12-17 18:13:46.586338800 +0000
++++ b/air_metal.h	2026-12-17 18:13:46.594723591 +0000
+@@ -223,6 +223,9 @@
+  */
+ struct rwa_texture *rwa_texture_view(struct rwa_texture *of, unsigned pixel_format, char *why,
+                                      size_t why_size);
++/* One mip level of a texture as a texture of its own (Metal's -newTextureViewWithPixelFormat:textureType:levels:slices:). */
++struct rwa_texture *rwa_texture_view_level(struct rwa_texture *of, unsigned level, char *why,
++                                           size_t why_size);
+ struct rwa_texture *rwa_texture_from_surface(struct rwa_device *device,
+ 					     const struct rwa_texture_shape *shape,
+ 					     int surface_id, unsigned offset,
+diff -ru a/air_to_nir.c b/air_to_nir.c
+--- a/air_to_nir.c	2026-12-17 18:13:47.482346435 +0000
++++ b/air_to_nir.c	2026-12-17 18:13:47.490395344 +0000
+@@ -1313,6 +1313,28 @@
+    return num;
+ }
+ 
++/* every function constant's name and index, allocated in mem_ctx */
++unsigned
++air_module_constant_names(void *mem_ctx, const void *bitcode, size_t size, const char ***names, unsigned **index)
++{
++   const char *err;
++   struct air_module *m = air_module_read(mem_ctx, bitcode, size, &err);
++   const struct air_named_md *n = m ? named_md(m, "air.function_constants") : NULL;
++   unsigned count = n ? n->num_ops : 0;
++   *names = rzalloc_array(mem_ctx, const char *, count + 1);
++   *index = rzalloc_array(mem_ctx, unsigned, count + 1);
++   for (unsigned i = 0; i < count; i++) {
++      uint64_t idx;
++      for (unsigned k = 1; n->ops[i] && k < n->ops[i]->num_ops; k++)
++         if (md_int(n->ops[i], k, &idx)) {
++            (*names)[i] = md_str(n->ops[i], k - 1); /* pointer, type, name, index */
++            (*index)[i] = idx;
++            break;
++         }
++   }
++   return count;
++}
++
+ /* -- the interface ------------------------------------------------------ */
+ 
+ /* AIR's names for what NIR calls system values */
+diff -ru a/nir_air.h b/nir_air.h
+--- a/nir_air.h	2026-12-17 18:13:47.749348711 +0000
++++ b/nir_air.h	2026-12-17 18:13:47.757262338 +0000
+@@ -373,6 +373,9 @@
+ unsigned air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
+                                        struct air_constant_value **out);
+ 
++unsigned air_module_constant_names(void *mem_ctx, const void *bitcode, size_t size, const char ***names,
++                                   unsigned **index);
++
+ /* What the module is, without translating it: the stage from its metadata
+  * (MESA_SHADER_NONE for visible functions, -1 when unknown) and the air.*
+  * functions it calls, NUL-separated in *calls.
