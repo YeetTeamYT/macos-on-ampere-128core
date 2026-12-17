@@ -5,3 +5,4 @@ build/
 *.efi
 *.so
 *.o
+__pycache__/
