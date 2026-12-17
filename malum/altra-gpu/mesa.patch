@@ -166,6 +166,25 @@ index 32248c44c8f..01880a7146d 100644
  #if LLVM_VERSION_MAJOR >= 18
        strcpy(passes, "sroa,early-cse,simplifycfg,reassociate,mem2reg,instsimplify,instcombine<no-verify-fixpoint>");
  #else
+diff --git a/src/gallium/drivers/llvmpipe/lp_state_sampler.c b/src/gallium/drivers/llvmpipe/lp_state_sampler.c
+index 8c7be29b2f1..4815fe0d809 100644
+--- a/src/gallium/drivers/llvmpipe/lp_state_sampler.c
++++ b/src/gallium/drivers/llvmpipe/lp_state_sampler.c
+@@ -160,8 +160,13 @@ llvmpipe_set_sampler_views(struct pipe_context *pipe,
+                       "context\n", i);
+       }
+ 
+-      if (view)
++      /* Scenes are rasterized in order, so a fragment shader needs the writer only queued before it, not finished. */
++      if (view && shader == MESA_SHADER_FRAGMENT) {
++         if (llvmpipe_is_resource_referenced(pipe, view->texture, 0) & LP_REFERENCED_FOR_WRITE)
++            llvmpipe_flush(pipe, NULL, "sampler_view");
++      } else if (view) {
+          llvmpipe_flush_resource(pipe, view->texture, 0, true, false, false, "sampler_view");
++      }
+ 
+       pipe_sampler_view_reference(&llvmpipe->sampler_views[shader][start + i], view);
+    }
 diff --git a/src/util/streaming-load-memcpy.c b/src/util/streaming-load-memcpy.c
 index 836963b4f2e..b3c852abc96 100644
 --- a/src/util/streaming-load-memcpy.c

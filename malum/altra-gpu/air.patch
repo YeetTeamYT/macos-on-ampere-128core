@@ -1,6 +1,6 @@
 diff -ru a/air_metal.c b/air_metal.c
---- a/air_metal.c	2026-12-17 18:13:46.438337538 +0000
-+++ b/air_metal.c	2026-12-17 18:13:46.446195085 +0000
+--- a/air_metal.c
++++ b/air_metal.c
 @@ -49,6 +49,7 @@
  #include "pipe/p_screen.h"
  #include "pipe/p_state.h"
@@ -276,9 +276,20 @@ diff -ru a/air_metal.c b/air_metal.c
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
+@@ -9851,7 +9958,9 @@
+     * a context still holding a surface of a freed resource is the same trap as a bound
+     * sampler state (rwa_sampler_destroy).
+     */
+-   pipe->set_framebuffer_state(pipe, &(struct pipe_framebuffer_state){ 0 });
++   /* llvmpipe keeps its own reference, and a change of framebuffer ends its scene: one scene per pass, not per draw. */
++   if (strncmp(device->screen->get_name(device->screen), "llvmpipe", 8) != 0)
++      pipe->set_framebuffer_state(pipe, &(struct pipe_framebuffer_state){ 0 });
+    return rc;
+ }
+ 
 diff -ru a/air_metal.h b/air_metal.h
---- a/air_metal.h	2026-12-17 18:13:46.586338800 +0000
-+++ b/air_metal.h	2026-12-17 18:13:46.594723591 +0000
+--- a/air_metal.h
++++ b/air_metal.h
 @@ -223,6 +223,9 @@
   */
  struct rwa_texture *rwa_texture_view(struct rwa_texture *of, unsigned pixel_format, char *why,
@@ -290,8 +301,8 @@ diff -ru a/air_metal.h b/air_metal.h
  					     const struct rwa_texture_shape *shape,
  					     int surface_id, unsigned offset,
 diff -ru a/air_to_nir.c b/air_to_nir.c
---- a/air_to_nir.c	2026-12-17 18:13:47.482346435 +0000
-+++ b/air_to_nir.c	2026-12-17 18:13:47.490395344 +0000
+--- a/air_to_nir.c
++++ b/air_to_nir.c
 @@ -1313,6 +1313,28 @@
     return num;
  }
@@ -322,8 +333,8 @@ diff -ru a/air_to_nir.c b/air_to_nir.c
  
  /* AIR's names for what NIR calls system values */
 diff -ru a/nir_air.h b/nir_air.h
---- a/nir_air.h	2026-12-17 18:13:47.749348711 +0000
-+++ b/nir_air.h	2026-12-17 18:13:47.757262338 +0000
+--- a/nir_air.h
++++ b/nir_air.h
 @@ -373,6 +373,9 @@
  unsigned air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
                                         struct air_constant_value **out);
