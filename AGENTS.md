@@ -1,12 +1,13 @@
 # Agent instructions
 
-Applies to humans and agents. Malum's own [AGENTS.md](third_party/ProjectMalum/AGENTS.md) governs code that goes into Malum.
+Applies to humans and agents. Malum-derived code lives in [malum/](malum/README.md).
 
 ## Workflow
 
 - `master` is protected by convention: work on a branch, one topic per PR, merge only after the PR's acceptance check passes on hardware.
 - A PR states what it changes, how it was tested (host checks vs. Astra boot), and links the serial log run name.
-- Malum changes (EL2 stub, packer, xlate, kexts) go to [geerlingguy/ProjectMalum](https://github.com/geerlingguy/ProjectMalum) as additive board-target PRs that keep the Pi 5 path byte-identical; then bump the submodule here.
+- Malum changes (EL2 stub, packer, xlate, kexts) go in [malum/](malum/README.md), not to the ProjectMalum fork or upstream. Copy needed files there unmodified in their own commit, then change them, and record it in `malum/README.md`. Keep the Pi 5 path byte-identical.
+- `third_party/ProjectMalum` is a read-only reference; no build uses it.
 - Update README setup steps in the same PR as any setup change.
 - Record every hardware boot attempt in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md): date, run name, commit, result, next step.
 

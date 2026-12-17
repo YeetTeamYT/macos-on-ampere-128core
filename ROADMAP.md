@@ -19,7 +19,7 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 ## M2 — EL2 handoff
 
-- [x] Malum `--board altra` target: EL2 stub takes UART/GIC/entry/boot_args addresses from the loader instead of Pi constants; Pi output unchanged.
+- [x] Altra target for Malum's EL2 stub and packer, kept in [malum/](malum/README.md): the stub takes its UART/entry/boot_args addresses from the loader instead of Pi constants; Pi output unchanged.
 - [x] Loader allocates kernel/TrustCache/DT/boot_args from the memory map, `ExitBootServices()`, enters the stub at EL2.
 - [x] Kernel patch for the Altra target: raise XNU's physical address limit from 40 to 48 bits ([docs/KERNEL.md](docs/KERNEL.md)).
 

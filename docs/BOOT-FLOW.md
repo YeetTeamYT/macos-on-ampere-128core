@@ -8,14 +8,14 @@ UEFI firmware
        3. reserve the payload's memory region and read each segment to its physical address
        4. ExitBootServices(), clean the caches, MMU off
        5. jump to the EL2 stub at EL2, x0 = handoff struct
-  └─ Malum EL2 stub (TARGET_ALTRA)                (ProjectMalum, malum-xlate/malum_el2.c)
+  └─ Malum EL2 stub (TARGET_ALTRA)                (this repo, malum/malum-xlate/malum_el2.c)
        HCR_EL2.VM=0, print the registers, drop to EL1
-  └─ XNU vma2 (translated arm64e → v8.2)          (ProjectMalum, malum-xlate/)
+  └─ XNU vma2 (translated arm64e → v8.2)          (this repo, malum/malum-xlate/)
 ```
 
-`payload.bin` comes from Malum's `malum-xlate/pack_altra.py`: EL2 stub, handoff struct, TrustCache, kernelcache, Apple DeviceTree and `boot_args`, all at fixed physical addresses from `0x80100000000`. The packer writes the DeviceTree, so the loader never edits one; the board check in step 2 is what keeps a payload off the wrong machine.
+`payload.bin` comes from `malum/malum-xlate/pack_altra.py`: EL2 stub, handoff struct, TrustCache, kernelcache, Apple DeviceTree and `boot_args`, all at fixed physical addresses from `0x80100000000`. The packer writes the DeviceTree, so the loader never edits one; the board check in step 2 is what keeps a payload off the wrong machine.
 
-The payload header and handoff struct are defined in Malum's `malum-xlate/malum_handoff.h`, which the loader and stub both include.
+The payload header and handoff struct are defined in `malum/malum-xlate/malum_handoff.h`, which the loader and stub both include.
 
 Only the boot CPU runs for now: XNU identifies CPUs and GIC redistributors by `MPIDR_EL1[15:0]`, which repeats across Altra cores ([KERNEL.md](KERNEL.md)).
 

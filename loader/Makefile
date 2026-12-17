@@ -4,7 +4,7 @@ GNUEFI_INC ?= /usr/include/efi
 GNUEFI_LIB ?= /usr/lib
 OUT ?= build
 # malum_handoff.h; astra-build copies it next to the sources instead.
-MALUM_INC ?= ../third_party/ProjectMalum/malum-xlate
+MALUM_INC ?= ../malum/malum-xlate
 OBJS = $(addprefix $(OUT)/,main.o boot.o inventory.o util.o)
 
 CFLAGS = -std=gnu11 -O2 -Wall -Wextra -Werror -ffreestanding -fshort-wchar \

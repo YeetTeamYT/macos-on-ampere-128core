@@ -15,7 +15,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 Malum translates Apple's `vma2` (Apple VM platform) kernelcache from arm64e to ARMv8.2 and boots it at EL1 with a tiny EL2 stub. Neoverse N1 is the same CPU class as the Pi 5's Cortex-A76, so the translation carries over. This repo adds what the Altra needs:
 
 - a UEFI loader that reads the ACPI tables and hands Malum's EL2 stub the board's addresses ([docs/BOOT-FLOW.md](docs/BOOT-FLOW.md));
-- an Altra board target for Malum's EL2 stub and packer (PRs to [geerlingguy/ProjectMalum](https://github.com/geerlingguy/ProjectMalum), then upstream);
+- the Malum files it needs, with an Altra target added ([malum/](malum/README.md));
 - a test harness that boots, logs and recovers the Astra unattended over its BMC.
 
 Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [docs/HARDWARE.md](docs/HARDWARE.md). Kernel findings: [docs/KERNEL.md](docs/KERNEL.md).
@@ -27,7 +27,8 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 | `loader/` | UEFI loader (`MalumAmpere.efi`) |
 | `harness/` | Jump-host scripts: power, console logging, boot, recovery |
 | `.claude/settings.json` | Claude Code command allow/deny rules |
-| `third_party/ProjectMalum/` | Malum (submodule, pinned to the fork) |
+| `malum/` | Malum files used here, with the Altra target (MIT) |
+| `third_party/ProjectMalum/` | Unmodified Malum (submodule, optional, for reference) |
 | `docs/` | Audit, boot flow, hardware notes, bring-up log |
 | `logs/` | Local serial logs (git-ignored) |
 
@@ -41,10 +42,10 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 
 ## Setup
 
-Clone with the submodule:
+Clone (add `--recurse-submodules` if you also want unmodified Malum for reference):
 
 ```bash
-git clone --recurse-submodules https://github.com/geerlingguy/macos-on-ampere.git
+git clone https://github.com/geerlingguy/macos-on-ampere.git
 ```
 
 On **astra-jump** (Pi OS Trixie 64-bit):
@@ -59,7 +60,7 @@ Log in to GitHub with `gh auth login` (HTTPS), then:
 
 ```bash
 gh auth setup-git && \
-git clone --recurse-submodules https://github.com/geerlingguy/macos-on-ampere.git ~/macos-on-ampere && \
+git clone https://github.com/geerlingguy/macos-on-ampere.git ~/macos-on-ampere && \
 cp ~/macos-on-ampere/harness/altra.env.example ~/macos-on-ampere/harness/altra.env
 ```
 
@@ -80,8 +81,8 @@ sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1
 Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, then extract the kernelcache, DeviceTree and TrustCaches once from astra-jump:
 
 ```bash
-source harness/lib.sh && rsync -a --exclude .git --exclude build third_party/ProjectMalum/ "$ASTRA:ProjectMalum/" && \
-ssh "$ASTRA" 'cd ProjectMalum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw'
+source harness/lib.sh && rsync -a --exclude build malum/ "$ASTRA:malum/" && \
+ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw'
 ```
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
