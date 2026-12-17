@@ -63,10 +63,10 @@ For M2:
 
 ## Open questions
 
-1. Does the vma2 kernelcache include a generic NVMe driver?
+1. ~~Does the vma2 kernelcache include a generic NVMe driver?~~ No ([KERNEL.md](KERNEL.md)).
 2. Can `AppleVirtualPlatformPCIEMSIController` work without a GICv2m MSI frame (Altra has ITS)?
-3. XNU arm64 CPU-count ceiling in 26B131.
+3. ~~XNU arm64 CPU-count ceiling in 26B131.~~ At most 32 ([KERNEL.md](KERNEL.md)); the working count is untested.
 4. Is the GIC-400 WFI relay in Malum's EL2 stub needed on GICv3?
-5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? If not, the 1353 MiB block below 4 GiB is the only large low DRAM, and the devices need remapping.
+5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? Not as shipped: it sets a 40-bit limit. A three-word patch should raise it to 48 bits ([KERNEL.md](KERNEL.md)); untested.
 
 Answered: unsigned EFI apps boot (`m1-inventory1-20261216-174226`).

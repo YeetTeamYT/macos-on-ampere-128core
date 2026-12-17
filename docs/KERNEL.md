@@ -1,0 +1,36 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# vma2 kernelcache notes (26B131)
+
+Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `UniversalMac_27.2.1_26B131_Restore.ipsw`. Nothing here has been booted on the Astra yet. Addresses are unslid kernel virtual addresses; file offset = address - `0xfffffe0007004000`.
+
+## Physical address size: needs a patch
+
+XNU sets `TCR_EL1` to a constant, `0x000800226511a511`. Its IPS field (bits 34:32) is `0b010`, a 40-bit physical address limit. The Astra's main DRAM starts at `0x80000000000` (44 bits), the GIC and UART at `0x100000000000` and up (45 bits), and ECAM reaches the top of 46 bits. Mapping any of them would raise an address size fault.
+
+The CPU supports 48 bits (`ID_AA64MMFR0_EL1.PARange` = 5). XNU reads that register at this point but tests only the ASID size. Changing IPS to `0b101` (48 bits) takes three edits:
+
+| Address | Original | Patched |
+|---|---|---|
+| `0xfffffe0009ed4290` | `f2c00441` (`movk x1, #0x22, lsl #32`) | `f2c004a1` (`movk x1, #0x25, lsl #32`) |
+| `0xfffffe00078a4700` | `0x000800226511a511` | `0x000800256511a511` |
+| `0xfffffe00078a4778` | `0x000800226511a511` | `0x000800256511a511` |
+
+The two data words matter because the kernel compares `TCR_EL1` with a stored value on address space switches and reloads it if they differ. A scan of all of `__TEXT_EXEC` and every aligned data word found no other copies.
+
+Other possible limits checked:
+
+- The early page table code masks block addresses to 48 bits.
+- Code that appears to read addresses from page table entries keeps 46 bits. The highest Astra address, the end of ECAM segment 0, is exactly 2^46, so everything fits.
+- The 40- to 42-bit masks inspected round allocation sizes. The 26-bit field extracts are Poly1305.
+
+Not ruled out: limits in tables or shifts this scan doesn't recognize, and drivers that assume 40-bit DMA.
+
+## CPU limit: 32 at most
+
+`cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`.
+
+## Drivers
+
+- **GIC:** `AppleARMGICv3` matches `ARM,gicv3`.
+- **PCIe:** `AppleVirtualPlatformPCIE` matches `pcie,vmapple1`.
+- **NVMe:** no driver personality matches an NVMe device or PCI class `0x0108`. M5 needs our own driver; Malum's MIT-licensed `malum-kext/nvme_bcm2712.cpp` is the starting point.
