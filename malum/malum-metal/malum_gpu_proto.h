@@ -38,7 +38,9 @@ enum {
 #if TARGET_ALTRA
     /* text, before the first draw with a pipeline: "stage v NAME BASE", its constants as their Metal object describes them,
      * the same for "stage f", then "label LABEL" and the fixed state as malum_dump_pso() writes it */
-    MG_PIPE = 8,
+    MG_PIPE = 8, /* also a kernel: "stage k NAME BASE" and its constants, nothing else */
+    MG_COMPUTE = 9,
+    MG_COPY = 10, /* pixels between two textures that are here */
 #endif
 };
 
@@ -89,6 +91,26 @@ struct mg_draw {
      (uint32_t)((min) & 1) << 12 | (uint32_t)((mag) & 1) << 13 | (uint32_t)((mip) & 3) << 14 | (uint32_t)!!(norm) << 16)
 #define MG_TABLE_MAX 131072u /* the largest constant table a shader declares: QuartzCore's generic shader, buffer 7 */
 #define MG_TEX_MAX (200u << 20) /* a 5K half-float wallpaper is 113 MiB */
+#endif
+
+#if TARGET_ALTRA
+/* One mip level of a texture is a texture of its own: its ID is the texture's, a multiple of 16, plus the level.
+ * mg_pass.pad is the number of levels of the target; 0 means 1. */
+#define MG_LEVELS 15u
+struct mg_compute {
+    char name[96];
+    uint32_t groups[3], size[3];
+    uint32_t threads[3]; /* of dispatchThreads:, else 0 */
+    uint32_t tgmem[8];   /* threadgroup memory lengths */
+    uint32_t buf_len[16];
+    uint32_t smp[16]; /* MG_SAMPLER() */
+    uint32_t pad;
+    uint64_t tex[16];
+};
+struct mg_copy {
+    uint64_t src, dst;
+    uint32_t sx, sy, dx, dy, w, h;
+};
 #endif
 
 struct mg_present {

@@ -162,9 +162,33 @@ static struct spec *describe_stage(const char *p, const char *end) {
     return NULL;
 }
 
+static struct kernel {
+    struct spec *s;
+    struct rwa_compute *c;
+    struct rwa_compute_info info;
+    int tried;
+} kernels[256];
+static unsigned nkernels;
+
+static struct kernel *find_kernel(const char *name) {
+    for (unsigned i = 0; i < nkernels; i++)
+        if (!strcmp(kernels[i].s->name, name)) return &kernels[i];
+    return NULL;
+}
+
+static int describe_kernel(const char *t) {
+    char name[96];
+    if (sscanf(t, "stage k %95s", name) != 1 || find_kernel(name) || nkernels == 256) return 0;
+    struct spec *s = describe_stage(t, t + strlen(t));
+    if (!s) return 0;
+    kernels[nkernels++].s = s;
+    return 1;
+}
+
 static const struct pipe_ent *find_pipeline(const char *label);
 /* One MG_PIPE payload, NUL-terminated. Returns 1 if it is new. */
 static int describe_pipeline(const char *t) {
+    if (!strncmp(t, "stage k ", 8)) return describe_kernel(t);
     const char *f = strstr(t, "\nstage f "), *l = f ? strstr(f + 1, "\nlabel ") : NULL;
     char label[160];
     if (!l || npipes == MAX_PIPES || sscanf(l, "\nlabel %159s", label) != 1) return 0;
@@ -341,6 +365,9 @@ struct tex {
     uint64_t id;
     struct rwa_texture *t;
     unsigned w, h, fmt, bpp;
+#if TARGET_ALTRA
+    unsigned mips;
+#endif
     int rt;
     uint64_t last_use;
     unsigned dx0, dy0, dx1, dy1;
@@ -380,6 +407,23 @@ static int dirty_since_finish;
 static struct tex *tex_find(uint64_t id) {
     for (unsigned i = 0; i < ntex; i++)
         if (texs[i].id == id) return &texs[i];
+#if TARGET_ALTRA
+    if (id & MG_LEVELS) { /* a level not used before */
+        char why[200];
+        struct tex *of = tex_find(id & ~(uint64_t)MG_LEVELS);
+        struct rwa_texture *v = of && ntex < 1024 ? rwa_texture_view_level(of->t, id & MG_LEVELS, why, sizeof why) : NULL;
+        if (!v) return NULL;
+        struct tex *e = &texs[ntex++];
+        *e = *of;
+        e->id = id;
+        e->t = v;
+        e->w = of->w >> (id & MG_LEVELS) ? of->w >> (id & MG_LEVELS) : 1;
+        e->h = of->h >> (id & MG_LEVELS) ? of->h >> (id & MG_LEVELS) : 1;
+        e->mips = 1;
+        e->dx0 = e->dy0 = e->dx1 = e->dy1 = 0;
+        return e;
+    }
+#endif
     return NULL;
 }
 
@@ -406,9 +450,23 @@ static void finish(void) {
 static void tex_drop(struct tex *e) {
     finish();
     rwa_texture_destroy(e->t);
+#if TARGET_ALTRA
+    uint64_t id = e->id;
+#endif
     *e = texs[--ntex];
+#if TARGET_ALTRA
+    for (unsigned i = 0; !(id & MG_LEVELS) && i < ntex;) /* and its levels */
+        if ((texs[i].id & ~(uint64_t)MG_LEVELS) == id) {
+            rwa_texture_destroy(texs[i].t);
+            texs[i] = texs[--ntex];
+        } else
+            i++;
+#endif
 }
 
+#if TARGET_ALTRA
+static unsigned want_mips = 1; /* for the next tex_make() */
+#endif
 static struct tex *tex_make(uint64_t id, unsigned w, unsigned h, unsigned fmt, int rt, char *why, size_t ws) {
     if (ntex >= 1024) {
         snprintf(why, ws, "texture table full");
@@ -424,6 +482,10 @@ static struct tex *tex_make(uint64_t id, unsigned w, unsigned h, unsigned fmt, i
         .mip_levels = 1,
         .sample_count = 1,
         .usage = 1 | 4}; /* read + render target: a texture CoreAnimation sent may be drawn into later */
+#if TARGET_ALTRA
+    sh.mip_levels = want_mips;
+    sh.usage |= 2; /* and kernels write */
+#endif
     struct rwa_texture *t = rwa_texture_create(dev, &sh, why, ws);
     if (!t) return NULL;
     struct tex *e = &texs[ntex++];
@@ -432,6 +494,9 @@ static struct tex *tex_make(uint64_t id, unsigned w, unsigned h, unsigned fmt, i
     e->w = w;
     e->h = h;
     e->fmt = fmt;
+#if TARGET_ALTRA
+    e->mips = want_mips;
+#endif
     e->bpp = fmt_bpp(fmt);
     e->rt = rt;
     e->last_use = frame_no;
@@ -589,12 +654,26 @@ static void on_pass(const struct mg_pass *m, const uint8_t *init) {
     char why[600] = "";
     struct tex *e = tex_find(m->id);
     int fresh = 0;
+#if TARGET_ALTRA
+    unsigned mips = m->pad && m->pad <= MG_LEVELS ? m->pad : 1;
+    if (!e && m->id & MG_LEVELS) return; /* a level of a texture that is not here */
+    if (e && e->mips < mips && !(m->id & MG_LEVELS)) {
+        tex_drop(e);
+        e = NULL;
+    }
+#endif
     if (e && (e->w != m->w || e->h != m->h || e->fmt != m->fmt)) {
         tex_drop(e);
         e = NULL;
     }
     if (!e) {
+#if TARGET_ALTRA
+        want_mips = mips;
+#endif
         e = tex_make(m->id, m->w, m->h, m->fmt, 1, why, sizeof why);
+#if TARGET_ALTRA
+        want_mips = 1;
+#endif
         fresh = 1;
         if (!e) {
             printf("pass target %ux%u fmt %u: %s\n", m->w, m->h, m->fmt, why);
@@ -1052,6 +1131,78 @@ static void on_draw(const struct mg_draw *m, const uint8_t *data) {
     pipe_leave();
 }
 
+#if TARGET_ALTRA
+static void on_compute(const struct mg_compute *m, const uint8_t *data) {
+    char why[600] = "";
+    n_draws++;
+    struct kernel *k = find_kernel(m->name);
+    if (k && !k->tried) { /* takes the pipe lock itself */
+        k->tried = 1;
+        double t0 = now_ms();
+        k->c = rwa_compute_create(dev, k->s->bc, k->s->bcsize, k->s->base, &k->info, why, sizeof why);
+        printf("kernel %s: %s, %.0f ms\n", m->name, k->c ? "ok" : why, now_ms() - t0);
+    }
+    pipe_enter();
+    if (!k || !k->c) {
+        if (!k) snprintf(why, sizeof why, "no such kernel");
+        else if (!*why) snprintf(why, sizeof why, "the kernel was not built");
+        goto refuse;
+    }
+    struct rwa_buffer *buf[16] = {0};
+    struct rwa_buffer_bind tab[16];
+    memset(tab, 0, sizeof tab);
+    for (unsigned i = 0; i < 16; i++) {
+        if (!m->buf_len[i]) continue;
+        if (pool_alloc(data, m->buf_len[i], &buf[i], &tab[i].offset)) {
+            snprintf(why, sizeof why, "upload pool exhausted");
+            goto refuse;
+        }
+        tab[i].buffer = buf[i];
+        data += m->buf_len[i];
+    }
+    struct rwa_texture *tex[16] = {0};
+    for (unsigned i = 0; i < 16; i++) {
+        struct tex *t = m->tex[i] ? tex_find(m->tex[i]) : NULL;
+        if (!t) continue;
+        tex[i] = t->t;
+        t->last_use = frame_no;
+        dirty_full(t);
+    }
+    struct rwa_sampler *smp[16];
+    for (unsigned i = 0; i < 16; i++)
+        smp[i] = sampler_for(m->smp[i]);
+    for (unsigned i = 0; i < 8; i++)
+        if (m->tgmem[i]) rwa_threadgroup_memory_at(k->c, i, m->tgmem[i]);
+    rwa_grid_threads(k->c, m->threads[0] ? m->threads : NULL);
+    struct rwa_bindings b = {.buffers = buf, .buffer_count = 16, .textures = tex, .texture_count = 16,
+                             .samplers = smp, .sampler_count = 16};
+    finish();
+    if (rwa_dispatch_buffers(k->c, &b, tab, 16, m->groups, m->size, why, sizeof why)) goto refuse;
+    n_ok++;
+    pipe_leave();
+    return;
+refuse:
+    pipe_leave();
+    n_refused++;
+    note(m->name, why);
+}
+
+static void on_copy(const struct mg_copy *m) {
+    char why[300] = "";
+    struct tex *s = tex_find(m->src), *d = tex_find(m->dst);
+    if (!s || !d || m->sx >= s->w || m->sy >= s->h || m->dx >= d->w || m->dy >= d->h) return;
+    unsigned n[3] = {m->w, m->h, 1}, so[3] = {m->sx, m->sy, 0}, dorg[3] = {m->dx, m->dy, 0};
+    if (n[0] > s->w - m->sx) n[0] = s->w - m->sx;
+    if (n[0] > d->w - m->dx) n[0] = d->w - m->dx;
+    if (n[1] > s->h - m->sy) n[1] = s->h - m->sy;
+    if (n[1] > d->h - m->dy) n[1] = d->h - m->dy;
+    if (rwa_texture_copy(s->t, 0, 0, so, n, d->t, 0, 0, dorg, why, sizeof why)) note("copy", why);
+    s->last_use = d->last_use = frame_no;
+    dirty_full(d);
+    dirty_since_finish = 1;
+}
+#endif
+
 static uint8_t *fb_map;
 static unsigned char *rb_buf;
 static size_t rb_cap;
@@ -1224,6 +1375,20 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         if (h->len < 60000) on_pipe(buf, h->len);
         break;
 #endif
+#if TARGET_ALTRA
+    case MG_COPY:
+        if (h->len == sizeof(struct mg_copy)) on_copy((const struct mg_copy *)buf);
+        break;
+    case MG_COMPUTE:
+        if (h->len >= sizeof(struct mg_compute)) {
+            const struct mg_compute *c = (const struct mg_compute *)buf;
+            size_t need = sizeof *c;
+            for (unsigned i = 0; i < 16; i++) need += c->buf_len[i];
+            if (need > h->len || !memchr(c->name, 0, sizeof c->name)) return -1;
+            on_compute(c, buf + sizeof *c);
+        }
+        break;
+#endif
     case MG_PASS:
         if (h->len >= sizeof(struct mg_pass)) on_pass((struct mg_pass *)buf, buf + sizeof(struct mg_pass));
         break;
@@ -1253,6 +1418,13 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         break;
     }
     return reply;
+}
+
+static int locks_itself(uint32_t type) {
+#if TARGET_ALTRA
+    if (type == MG_COMPUTE) return 1;
+#endif
+    return type == MG_DRAW;
 }
 
 /* Keep MG_REQ open for nonblocking client opens until the first request has bytes.
@@ -1311,9 +1483,9 @@ static int serve(int rfd, int fd, int keeper) {
                 pipe_leave();
                 reset_pending = 0;
             }
-            if (h.type != MG_DRAW) pipe_enter();
+            if (!locks_itself(h.type)) pipe_enter();
             reply = dispatch(&h, buf, &rep);
-            if (h.type != MG_DRAW) pipe_leave();
+            if (!locks_itself(h.type)) pipe_leave();
         }
         if (reply < 0) return 1;
         if (reply) {
