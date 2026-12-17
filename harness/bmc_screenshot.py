@@ -3,6 +3,7 @@
 
 Run through harness/astra-screenshot, which sets BMC_HOST, BMC_USER and IPMI_PASSWORD."""
 import base64
+import io
 import os
 import ssl
 import struct
@@ -44,26 +45,37 @@ w, h = struct.unpack(">HH", rd(4))
 rd(16)
 name = rd(struct.unpack(">I", rd(4))[0])
 print("name", name, w, h)
-img, left = Image.new("RGB", (w, h)), w * h
-# 32-bit little-endian xRGB, raw rectangles only
-ws.send_binary(struct.pack(">Bxxx4B3H3Bxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+# Ask for raw only: the placeholder frame sent first is easy to skip then, and real frames come as Tight JPEG anyway.
 ws.send_binary(struct.pack(">BxHi", 2, 1, 0))
 ws.send_binary(struct.pack(">BBHHHH", 3, 0, 0, 0, w, h))
-while left > 0:
+while True:
     t = rd(1)[0]
     if t == 0:
         rd(1)
         for _ in range(struct.unpack(">H", rd(2))[0]):
             x, y, rw, rh, e = struct.unpack(">HHHHi", rd(12))
-            if e != 0:
+            if e == 0:
+                rd(rw * rh * 4)
+                continue
+            if e != 7:
                 sys.exit(f"encoding {e} not handled")
-            img.paste(Image.frombytes("RGB", (rw, rh), rd(rw * rh * 4), "raw", "BGRX"), (x, y))
-            left -= rw * rh
-        if left > 0:
-            ws.send_binary(struct.pack(">BBHHHH", 3, 1, 0, 0, w, h))
+            jpeg = rd(1)[0] >> 4 == 9
+            if not jpeg:
+                sys.exit("Tight rectangle is not JPEG")
+            size = shift = 0
+            while True:
+                b = rd(1)[0]
+                size |= (b if shift == 14 else b & 0x7F) << shift
+                shift += 7
+                if shift == 21 or b < 0x80:
+                    break
+            img = Image.open(io.BytesIO(rd(size))).convert("RGB")
+            img.save(sys.argv[1])
+            print("saved", sys.argv[1], *img.size)
+            sys.exit(0)
+        ws.send_binary(struct.pack(">BBHHHH", 3, 1, 0, 0, w, h))
     elif t == 3:
-        rd(3); rd(struct.unpack(">I", rd(4))[0])
+        rd(3)
+        rd(struct.unpack(">I", rd(4))[0])
     elif t != 2:
         sys.exit(f"message {t}")
-img.save(sys.argv[1])
-print("saved", sys.argv[1])
