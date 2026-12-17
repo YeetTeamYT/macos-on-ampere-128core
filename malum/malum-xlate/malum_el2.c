@@ -548,6 +548,29 @@ static void el2_watch_start(void) {
     __asm__ volatile("msr S3_0_C12_C12_7, %0" ::"r"(1ULL));  /* ICC_IGRPEN1_EL1 */
     __asm__ volatile("mrs %0, hcr_el2" : "=r"(hcr));
     __asm__ volatile("msr hcr_el2, %0\ndsb sy\nisb" ::"r"(hcr | HCR_IMO));
+
+    /* Prove the timer interrupt arrives before relying on it: no samples then means a stalled CPU. */
+    uint64_t freq = 0, now = 0, end = 0, v = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    __asm__ volatile("msr cnthp_tval_el2, %0\nmsr cnthp_ctl_el2, %1\nisb" ::"r"(freq / 100u), "r"(1ULL));
+    __asm__ volatile("isb\nmrs %0, cntpct_el0" : "=r"(now));
+    end = now + freq / 10u;
+    while (v != WATCH_INTID && now < end) {
+        __asm__ volatile("isb\nmrs %0, S3_0_C12_C12_2" : "=r"(v)); /* ICC_HPPIR1_EL1 */
+        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+    }
+    uart_puts(v == WATCH_INTID ? "[ALTRA-EL2] watch: timer test passed\n"
+                               : "[ALTRA-EL2] watch: timer test FAILED\n");
+    el2_print_reg("  ICC_HPPIR1_EL1", v);
+    __asm__ volatile("mrs %0, cnthp_ctl_el2" : "=r"(v));
+    el2_print_reg("  CNTHP_CTL_EL2", v);
+    el2_print_reg("  GICD_CTLR", *mmio32(MALUM_WATCH_GICD_PA));
+    el2_print_reg("  GICR_WAKER", *mmio32(MALUM_WATCH_GICR_PA + 0x14));
+    el2_print_reg("  GICR_IGROUPR0", *mmio32(sgi + 0x080));
+    el2_print_reg("  GICR_ISENABLER0", *mmio32(sgi + 0x100));
+    el2_print_reg("  GICR_ISPENDR0", *mmio32(sgi + 0x200));
+    __asm__ volatile("mrs %0, hcr_el2" : "=r"(v));
+    el2_print_reg("  HCR_EL2", v);
     el2_watch_arm();
 }
 
