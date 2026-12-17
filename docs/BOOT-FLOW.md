@@ -9,7 +9,7 @@ UEFI firmware
        4. ExitBootServices(), clean the caches, MMU off
        5. jump to the EL2 stub at EL2, x0 = handoff struct
   └─ Malum EL2 stub (TARGET_ALTRA)                (this repo, malum/malum-xlate/malum_el2.c)
-       HCR_EL2.VM=0, print the registers, drop to EL1
+       HCR_EL2.VM=0, print the registers, set up the virtual GIC interface, drop to EL1
   └─ XNU vma2 (translated arm64e → v8.2)          (this repo, malum/malum-xlate/)
 ```
 
@@ -25,7 +25,7 @@ Only the boot CPU runs for now: XNU identifies CPUs and GIC redistributors by `M
 |---|---|---|
 | Loader | Pi firmware loads `kernel_2712.img` (Linux `Image` header) | UEFI app |
 | Addresses | `#define`s in `malum_el2.c` / `malum_pack.py` | Set in `pack_altra.py` from the M1 inventory, checked against ACPI by the loader |
-| GIC | GIC-400 (v2), shimmed | GICv3, stock vma2 path |
+| GIC | GIC-400 (v2), shimmed | GICv3; EL2 passes interrupts to XNU through the virtual GIC interface |
 | Timer | 54 MHz | `CNTFRQ_EL0` |
 | Console | RP1 UART0 / J14 | SPCR UART → BMC SOL |
 | Framebuffer | VideoCore mailbox | GOP (ASPEED VGA) |

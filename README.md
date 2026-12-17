@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** the loader starts Malum's EL2 stub, which enters XNU (M2). XNU prints nothing yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** XNU boots on one CPU, prints its log on the serial console and waits for a root device (M3). There is no shell yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 

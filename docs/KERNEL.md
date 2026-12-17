@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # vma2 kernelcache notes (26B131)
 
-Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `UniversalMac_27.2.1_26B131_Restore.ipsw`. Only the address patch has been booted on the Astra. Addresses are unslid kernel virtual addresses; file offset = address - `0xfffffe0007004000`.
+Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `UniversalMac_27.2.1_26B131_Restore.ipsw`. The patches described here have been booted on the Astra. Addresses are unslid kernel virtual addresses; file offset = address - `0xfffffe0007004000`.
 
 ## Physical address size: needs a patch
 
@@ -17,7 +17,7 @@ The CPU supports 48 bits (`ID_AA64MMFR0_EL1.PARange` = 5). XNU reads that regist
 
 The two data words matter because the kernel compares `TCR_EL1` with a stored value on address space switches and reloads it if they differ. A scan of all of `__TEXT_EXEC` and every aligned data word found no other copies.
 
-Booted in `m2-stub1-20261216-181316`: XNU issued an `hvc` from a kernel virtual address, so its MMU was on with its code above `0x80000000000`. Device mappings are still untested.
+Booted in `m2-stub1-20261216-181316`: XNU issued an `hvc` from a kernel virtual address, so its MMU was on with its code above `0x80000000000`. Its UART and GIC mappings above `0x100000000000` work too (`m3-vgic1-20261216-202610`).
 
 Other possible limits checked:
 

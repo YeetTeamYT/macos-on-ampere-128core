@@ -27,11 +27,12 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 ## M3 — XNU early boot
 
-- [ ] Apple DT built from ACPI: GICv3, PL011, timer frequency, one contiguous DRAM range, 4 CPUs.
-- [ ] XNU prints its early log on SOL with `cpus=1`, then `cpus=4`.
+- [x] Apple DT with the board's GICv3, UART, timer frequency and one contiguous DRAM range, checked against ACPI by the loader; 1 CPU.
+- [x] XNU prints its early log on SOL with `cpus=1`.
+- [ ] The same with `cpus=4`.
 - [ ] Unique CPU IDs for XNU: it uses `MPIDR_EL1[15:0]`, which repeats on Altra ([docs/KERNEL.md](docs/KERNEL.md)).
 
-**Done when:** XNU reaches "waiting for root device".
+**Done when:** XNU waits for a root device. This kernel prints `Waiting on <dict ...>` rather than "waiting for root device". Met with one CPU (`m3-platform1-20261216-203247`, `m3-root-wait2-20261216-204122`).
 
 ## M4 — Single-user shell ⭐
 
