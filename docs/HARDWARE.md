@@ -19,7 +19,7 @@ Fill in from measurements (M0) and the EFI inventory (M1). Mark each value with 
 | Secure Boot | Disabled | Owner, `mokutil --sb-state` |
 | Linux | Ubuntu 26.04 on the Kingston NVMe, LVM root | Owner, `lsblk` |
 | Linux NVMe (never write) | KINGSTON SKC3000S1024G, serial `50026B7686D50F6C` | `lsblk` |
-| macOS NVMe | KXG60ZNV1T02 TOSHIBA, serial `51IF300SFQH1`, empty | Owner, `lsblk` |
+| macOS NVMe | KXG60ZNV1T02 TOSHIBA, serial `51IF300SFQH1`; free to erase. Holds the Base System (`harness/astra-install`). Link trains at x1 of x4 | Owner, `lsblk`, `lspci` |
 | UEFI boot entries | `Boot0000` Ubuntu, `Boot0003` built-in EFI Shell | `efibootmgr` |
 
 NVMe device names (`nvme0n1`, `nvme1n1`) are not stable identifiers; use serials.
@@ -49,6 +49,8 @@ Source: [inventory/astra.txt](inventory/astra.txt), printed by `MalumAmpere.efi`
 | GICR | One range at `0x100100140000`, length `0x1000000` (128 × 128 KiB). MADT GICC entries carry no GICR base |
 | ITS | 8, at `0x100100040000` + n × `0x20000` |
 | SPCR UART | `0x100002600000`, interface type 3 (PL011), 32-bit access, GSIV 98, 115200. The ACPI device is `ARMH0011`, and Linux drives it as an SBSA UART, which has no control, line control or baud registers |
+| macOS NVMe on PCIe | `0000:01:00.0`, behind root port `0000:00:01.0` (`1def:e101`); firmware sets BAR0 to `0x70000000`, 16 KiB (`lspci`, `dmesg`) |
+| macOS NVMe's SMMUv3 | `0x3fffe0000000`, segment 0 only (sysfs, from the IORT). The Linux NVMe is on segment 2 |
 | ECAM segments (MCFG) | 8: segments 0-5, 12, 13, buses 0-255 each (bases in the inventory) |
 | GOP | 1920×1080, stride 1920 pixels, format 1 (BGRx), framebuffer `0x10000000`, size `0x7e9000` |
 | Largest contiguous DRAM range | `0x80100000000`-`0x88000000000` (508 GiB) after `ExitBootServices()`; 252 GiB of it is free before |

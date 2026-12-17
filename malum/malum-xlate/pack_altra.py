@@ -50,7 +50,9 @@ DT_PA = REGION_PA + 0x8200000
 BA_PA = REGION_PA + 0x8280000
 RD_PA = REGION_PA + 0x8400000
 # Volume UUID of the 26B131 restore ramdisk (141-12288-179.dmg).
-RD_VOLUME_UUID = b"D10C5F4D-49C2-499F-96A2-16C7463AC473\0"
+RD_VOLUME_UUID = "D10C5F4D-49C2-499F-96A2-16C7463AC473"
+# Volume UUID of the 26B131 Base System (022-22150-178.dmg.aea), which astra-install puts on the NVMe.
+BASE_VOLUME_UUID = "F8F791DE-D5B6-45E2-8E34-CA058F274722"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
@@ -130,7 +132,13 @@ def top_of_kernel_data(rd_size: int) -> int:
     return (RD_PA + rd_size + 0x3FFFFF) & ~0x3FFFFF
 
 
-def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0) -> bytes:
+def root_match(volume_uuid: str) -> bytes:
+    """IOFindBSDRoot prefers this over rd=. Disk numbers depend on which other disks are found first."""
+    return ("<dict><key>IOProviderClass</key><string>AppleAPFSVolume</string><key>IOPropertyMatch</key>"
+            f"<dict><key>UUID</key><string>{volume_uuid}</string></dict></dict>").encode() + b"\0"
+
+
+def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "") -> bytes:
     dt = DeviceTree(stock)
     dt.resolve_placeholders()
     managed = MEM_SIZE - FB_SIZE
@@ -158,7 +166,9 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0) -> bytes:
     if rd_size:
         dt.put(chosen, "boot-ramdmg-size", struct.pack("<Q", rd_size))
         dt.put(chosen, "boot-ramdmg-extents", struct.pack("<QQ", RD_PA, rd_size))
-        dt.put(chosen, "apfs-preboot-uuid", RD_VOLUME_UUID)
+        dt.put(chosen, "apfs-preboot-uuid", RD_VOLUME_UUID.encode() + b"\0")
+    if root_uuid:
+        dt.put(chosen, "root-matching", root_match(root_uuid))
 
     for path in [p for p in dt.children["/device-tree/cpus"] if not p.endswith("/cpu0")]:
         dt.children["/device-tree/cpus"].remove(path)
@@ -182,14 +192,14 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0) -> bytes:
     return dt.serialize()
 
 
-def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0) -> bytes:
+def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: str = "") -> bytes:
     managed = MEM_SIZE - FB_SIZE
     ba = bytearray(0x1000)
     struct.pack_into("<HH", ba, 0, 2, 2)
     struct.pack_into("<4Q", ba, 8, VIRT_BASE, PHYS_BASE, managed, top_of_kernel_data(rd_size))
     struct.pack_into("<6Q", ba, 40, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)  # RAM framebuffer, not displayed
     struct.pack_into("<QI", ba, 0x60, VIRT_BASE + (DT_PA - PHYS_BASE), dt_size)
-    root = "rd=disk1s1 -s" if rd_size else ""
+    root = "-s" if root_uuid else ""
     cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus=1 {root} {extra_args}"
     cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
@@ -231,11 +241,14 @@ def build_handoff() -> bytes:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--kernelcache", type=Path, default=WORK / "vma2_arm64_e.img",
-                    help="output of inject_el1_shim.py, without the Pi 5 kexts")
+                    help="output of inject_el1_shim.py and build_malum_kext.py --altra")
     ap.add_argument("--devicetree", type=Path, default=DOWNLOADS / "DeviceTree.vma2macosap.bin")
     ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
-    ap.add_argument("--with-ramdisk", action="store_true",
-                    help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
+    root = ap.add_mutually_exclusive_group()
+    root.add_argument("--nvme-root", action="store_true",
+                      help="boot single-user from the Base System on the NVMe (harness/astra-install)")
+    root.add_argument("--with-ramdisk", action="store_true",
+                      help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace")
@@ -244,7 +257,8 @@ def main() -> None:
 
     tc = external_trustcache(args.trustcache.read_bytes())
     rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
-    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd))
+    root_uuid = RD_VOLUME_UUID if args.with_ramdisk else BASE_VOLUME_UUID if args.nvme_root else ""
+    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid)
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
@@ -252,7 +266,7 @@ def main() -> None:
         (PHYS_BASE, tc),
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
-        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd))),
+        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid)),
     ]
     payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd))
     tmp = args.out.with_name(args.out.name + ".tmp")

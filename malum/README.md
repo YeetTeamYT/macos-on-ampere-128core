@@ -9,12 +9,16 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 |---|---|
 | `malum-xlate/malum_el2.c`, `malum-xlate/malum_el2.S` | Modified: `TARGET_ALTRA` added; Pi 5 and QEMU builds stay byte-identical |
 | `malum-xlate/malum_handoff.h`, `malum-xlate/pack_altra.py`, `tests/test_pack_altra.py` | New |
+| `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, read-only and for one drive serial; Pi 5 objects stay byte-identical |
+| `malum-kext/build_malum_kext.py` | Modified: `--altra` added |
 | Everything else except this README | Unmodified |
 
 To see our changes to Malum's files, with the submodule checked out:
 
 ```bash
-diff -r -x __pycache__ third_party/ProjectMalum/malum-xlate malum/malum-xlate | grep -v '^Only in third_party'
+for d in malum-xlate malum-kext; do
+  diff -r -x __pycache__ third_party/ProjectMalum/$d malum/$d | grep -v '^Only in third_party'
+done
 ```
 
 To run the tests (needs `gcc` on arm64 Linux): `cd malum && python3 -m unittest discover -s tests`.

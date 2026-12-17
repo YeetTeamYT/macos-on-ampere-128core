@@ -72,12 +72,13 @@ class TestLayout(unittest.TestCase):
     def test_ramdisk(self) -> None:
         rd = bytes(0x400001)
         fields = pa.HEADER.unpack_from(pa.pack_payload([(pa.RD_PA, rd)], len(rd)))
-        args = pa.build_boot_args(1, "x=1", len(rd))
+        args = pa.build_boot_args(1, "x=1", len(rd), pa.RD_VOLUME_UUID)
         top_kd = struct.unpack_from("<Q", args, 32)[0]
         self.assertEqual(top_kd, pa.RD_PA + 0x800000)
         self.assertGreater(pa.REGION_PA + fields[5], top_kd)
-        self.assertIn(b" rd=disk1s1 -s x=1\0", args)
-        self.assertNotIn(b"rd=", pa.build_boot_args(1, ""))
+        self.assertIn(b" cpus=1 -s x=1\0", args)
+        self.assertNotIn(b" -s", pa.build_boot_args(1, ""))
+        self.assertIn(b"<string>X</string></dict></dict>\0", pa.root_match("X"))
 
     def test_trustcache_wrapping(self) -> None:
         tc = struct.pack("<I16sI", 2, bytes(16), 0)
