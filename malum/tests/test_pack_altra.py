@@ -3,6 +3,7 @@
 """Deterministic unit tests for malum-xlate/pack_altra.py and the Altra EL2 stub."""
 from __future__ import annotations
 
+import hashlib
 import struct
 import subprocess
 import sys
@@ -94,9 +95,27 @@ class TestLayout(unittest.TestCase):
 
     def test_trustcache_wrapping(self) -> None:
         tc = struct.pack("<I16sI", 2, bytes(16), 0)
-        self.assertEqual(pa.external_trustcache(tc), struct.pack("<II", 1, 8) + tc)
+        self.assertEqual(pa.external_trustcache([tc]), struct.pack("<II", 1, 8) + tc)
         with self.assertRaises(ValueError):
-            pa.external_trustcache(b"\x09" * 32)
+            pa.external_trustcache([b"\x09" * 32])
+
+    def test_trustcache_merge(self) -> None:
+        v1 = struct.pack("<I16sI", 1, b"u" * 16, 1) + b"b" * 20 + bytes([2, 1])
+        v2 = struct.pack("<I16sI", 2, bytes(16), 1) + b"c" * 20 + bytes([2, 0, 7, 0])
+        merged = pa.external_trustcache([v1, v2], [b"a" * 20])
+        self.assertEqual(merged[:32], struct.pack("<III16sI", 1, 8, 2, b"u" * 16, 3))
+        self.assertEqual(merged[32:], b"a" * 20 + bytes([2, 0, 0, 0]) + b"b" * 20 + bytes([2, 1, 0, 0]) +
+                         b"c" * 20 + bytes([2, 0, 0, 0]))
+        with self.assertRaises(ValueError):
+            pa.external_trustcache([v1[:-1], v2])
+
+    def test_cdhash(self) -> None:
+        directory = struct.pack(">2I", 0xFADE0C02, 12) + b"abcd"
+        signature = struct.pack(">5I", 0xFADE0CC0, 32, 1, 0, 20) + directory
+        macho = struct.pack("<8I", 0xFEEDFACF, 0, 0, 2, 1, 16, 0, 0) + struct.pack("<4I", 0x1D, 16, 48, 32) + signature
+        self.assertEqual(pa.cdhash(macho), hashlib.sha256(directory).digest()[:20])
+        with self.assertRaises(ValueError):
+            pa.cdhash(bytes(64))
 
     def test_boot_args_limit(self) -> None:
         self.assertEqual(len(pa.build_boot_args(1, "")), 0x1000)
