@@ -19,7 +19,7 @@ Fill in from measurements (M0) and the EFI inventory (M1). Mark each value with 
 | Secure Boot | Disabled | Owner, `mokutil --sb-state` |
 | Linux | Ubuntu 26.04 on the Kingston NVMe, LVM root | Owner, `lsblk` |
 | Linux NVMe (never write) | KINGSTON SKC3000S1024G, serial `50026B7686D50F6C` | `lsblk` |
-| macOS NVMe | KXG60ZNV1T02 TOSHIBA, serial `51IF300SFQH1`, empty | Owner, `lsblk` |
+| macOS NVMe | KXG60ZNV1T02 TOSHIBA, serial `51IF300SFQH1`; free to erase. Holds the Base System (`harness/astra-install`). Link trains at x1 of x4 | Owner, `lsblk`, `lspci` |
 | UEFI boot entries | `Boot0000` Ubuntu, `Boot0003` built-in EFI Shell | `efibootmgr` |
 
 NVMe device names (`nvme0n1`, `nvme1n1`) are not stable identifiers; use serials.

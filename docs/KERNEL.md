@@ -51,4 +51,4 @@ The kernel matches the running CPU to its DeviceTree entry on `MPIDR_EL1[15:0]` 
 
 - **GIC:** `AppleARMGICv3` matches `ARM,gicv3`.
 - **PCIe:** `AppleVirtualPlatformPCIE` matches `pcie,vmapple1`.
-- **NVMe:** no driver personality matches an NVMe device or PCI class `0x0108`. M5 needs our own driver; Malum's MIT-licensed `malum-kext/nvme_bcm2712.cpp` is the starting point.
+- **NVMe:** no driver personality matches an NVMe device or PCI class `0x0108`. We build Malum's `malum-kext/nvme_bcm2712.cpp` for Altra. It is injected into unused kext space and started from `bsd_init`, just before XNU looks for its root device. It polls, is read-only, and starts only if the SMMU passes DMA through and the drive has the macOS drive's serial.

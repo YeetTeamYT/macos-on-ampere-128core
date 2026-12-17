@@ -42,11 +42,11 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 ## M5 — NVMe root
 
-- [ ] `pcie,vmapple1` pointed at a real ECAM segment; NVMe enumerates with our own driver (vma2 has none), starting from Malum's.
-- [ ] MSI: INTx/polled first; ITS later.
-- [ ] APFS image on the dedicated NVMe (check by serial before writing).
+- [x] NVMe driver (vma2 has none), starting from Malum's. It reads the drive's ECAM space directly, without `pcie,vmapple1`.
+- [x] Polled, read-only I/O. Interrupts (INTx or ITS) and writes come in M7.
+- [x] APFS image on the dedicated NVMe (`harness/astra-install` picks it by serial).
 
-**Done when:** single-user boot from NVMe APFS root.
+**Done when:** single-user boot from NVMe APFS root. Met with Apple's Base System (`m5-root2-20261216-213320`, `m5-root3-20261216-214310`).
 
 ## M6 — Scale CPUs and RAM
 
@@ -59,6 +59,8 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 ## M7 — Multi-user
 
+- [ ] NVMe writes, and interrupts instead of polling.
+- [ ] The full macOS system volume with its Cryptex, Preboot and Data volumes.
 - [ ] launchd to login; `AppleUSBXHCIPCI` on real xHCI; USB Ethernet; sshd.
 
 **Done when:** `ssh root@astra-macos` works after an unattended boot.

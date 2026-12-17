@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** macOS boots on one CPU from Apple's restore ramdisk to a single-user root shell on the serial console (M4). NVMe, network and display don't work yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** macOS boots on one CPU from the NVMe to a single-user root shell on the serial console (M5). The NVMe is read-only so far; network and display don't work yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
