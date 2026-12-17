@@ -56,6 +56,12 @@ Two more things each CPU needs:
 
 Booted with 4, 8, 16 and 32 CPUs (`m6-smp32-plain-20261216-235630`).
 
+## Screen: text mode, device memory
+
+The loader copies UEFI's graphics mode (GOP) into `boot_args.Video`; on the Astra that is the BMC chip's VGA, 1920x1080. XNU's console choice (`0xfffffe000a7f8ed0`) starts in text mode only if `display` is 0. `serial=3` still sends the console to the UART; `astra-pack --screen` uses `serial=2`, which draws it on the screen and keeps typing on the UART.
+
+`initialize_screen` maps the framebuffer write-combining. On the Astra that left wrong pixels all over the screen (`vga-console3-20261217-015400`). `SCREEN_PATCHES` asks for a device mapping instead.
+
 ## Registering IOKit classes: take OSKext's lock first
 
 `OSMetaClass::postModLoad` (`0xfffffe000a659fbc`) looks up the kext while it still holds the lock `preModLoad` took, and the lookup (`0xfffffe000a683380`) takes OSKext's lock (`0xfffffe000ac7cb08`). Kext loading takes the two in the other order. Our NVMe driver registers its classes while other kexts load, so with several CPUs three of five boots hung right after its "Online!" line. It now takes OSKext's lock first. [pectin](https://github.com/Cosmo/pectin) found this on the Pi 5.

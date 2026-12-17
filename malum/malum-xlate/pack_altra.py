@@ -101,7 +101,11 @@ GICR_PATCHES = (
     (0xFFFFFE000A7F7B3C, "<I", 0x9100214B, 0x14000015),  # add x11, x10, #8 -> b (frame found)
     (0xFFFFFE0007FAFCCC, "<I", 0xD360BF36, 0xD351FF16),  # AppleARMGICv3: ubfx x22, x25, #32, #16 -> lsr x22, x24, #17
 )
-KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES
+SCREEN_PATCHES = (
+    # initialize_screen maps the framebuffer write-combining, which loses pixels over this PCIe bus; use device memory.
+    (0xFFFFFE000A0783E4, "<I", 0x528000C2, 0x528000E2),  # mov w2, #6 -> mov w2, #7
+)
+KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES + SCREEN_PATCHES
 XNU_MAX_CPUS = 32  # entries in the kernel's CPU table, docs/KERNEL.md
 
 
