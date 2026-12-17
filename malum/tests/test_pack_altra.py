@@ -77,6 +77,8 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(top_kd, pa.RD_PA + 0x800000)
         self.assertGreater(pa.REGION_PA + fields[5], top_kd)
         self.assertIn(b" cpus=1 -s x=1\0", args)
+        self.assertIn(b" serial=3 ", args)
+        self.assertIn(b" serial=2 ", pa.build_boot_args(1, "", screen=True))
         self.assertNotIn(b" -s", pa.build_boot_args(1, ""))
         self.assertIn(b"<string>X</string></dict></dict>\0", pa.root_match("X"))
 

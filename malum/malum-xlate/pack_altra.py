@@ -225,7 +225,7 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
 
 
 def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: str = "",
-                    cpus: int = 1, mem_size: int = MEM_SIZE) -> bytes:
+                    cpus: int = 1, mem_size: int = MEM_SIZE, screen: bool = False) -> bytes:
     managed = mem_size - FB_SIZE
     ba = bytearray(0x1000)
     struct.pack_into("<HH", ba, 0, 2, 2)
@@ -234,7 +234,9 @@ def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: 
     struct.pack_into("<6Q", ba, BA_VIDEO, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)
     struct.pack_into("<QI", ba, 0x60, VIRT_BASE + (DT_PA - PHYS_BASE), dt_size)
     root = "-s" if root_uuid else ""
-    cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus={cpus} {root} {extra_args}"
+    # Bit 0 sends the console to the UART instead of the screen; bit 1 reads typing from the UART.
+    serial = 2 if screen else 3
+    cmdline = f"debug=0x14e serial={serial} -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus={cpus} {root} {extra_args}"
     cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
     if len(encoded) > 1023:
@@ -287,6 +289,8 @@ def main() -> None:
                       help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
     ap.add_argument("--cpus", type=int, default=1, help=f"1 to {XNU_MAX_CPUS}")
     ap.add_argument("--ram", type=int, metavar="GIB", help=f"8 to {MAX_RAM_GIB}; default 7")
+    ap.add_argument("--screen", action="store_true",
+                    help="console on the UEFI screen; typing still comes from serial")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
@@ -307,7 +311,7 @@ def main() -> None:
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
         (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid, args.cpus,
-                                mem_size)),
+                                mem_size, args.screen)),
     ]
     payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd), mem_size)
     tmp = args.out.with_name(args.out.name + ".tmp")
