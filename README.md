@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** the loader starts Malum's EL2 stub, which enters XNU (M2). XNU prints nothing yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** XNU boots on one CPU, prints its log on the serial console and waits for a root device (M3). There is no shell yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
@@ -103,11 +103,11 @@ If boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional:
 
 ```bash
 harness/astra-build                     # build the loader on the Astra → build/efi/
-harness/astra-pack [XNU_BOOT_ARGS]      # translate the kernel and pack payload.bin → build/efi/
+harness/astra-pack [OPTIONS]            # translate the kernel and pack payload.bin → build/efi/
 harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is, first many times a millisecond and then every 5 s, then reset the machine. Without a `payload.bin`, the loader prints the board inventory.
 
 Each run writes `logs/NAME-YYYYMMDD-HHMMSS.log`. Pieces: `astra-power`, `astra-console-log`, `astra-console-send`, `astra-boot`, `astra-wait-linux`. Results go in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
 

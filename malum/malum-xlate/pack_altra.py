@@ -60,7 +60,7 @@ RTC_SIZE = 0x4000
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 MAX_SEGMENTS = 8
 HEADER = struct.Struct("<QII10Q")
 SEGMENT = struct.Struct("<3Q")
@@ -75,11 +75,26 @@ PA48_PATCHES = (
     (0xFFFFFE00078A4778, "<Q", 0x000800226511A511, 0x000800256511A511),
 )
 
+# Altra's console is an SBSA Generic UART (ACPI ARMH0011), which has no UARTCR or UARTLCR_H. XNU's PL011 init
+# does nothing but write those two, so return from it at once; firmware has already configured the port.
+UART_PATCHES = (
+    (0xFFFFFE000A7F9A24, "<I", 0x90002428, 0xD65F03C0),  # adrp x8, ... -> ret
+)
+# AppleVirtualPlatform maps devices Apple's hypervisor puts at fixed low addresses. Altra has nothing there, so
+# touching them raises an SError. Each function returns 0 when its mapping fails; make it do that at once.
+RETURN_ZERO = 0xD65F03C0_D2800000  # mov x0, #0; ret
+PLATFORM_PATCHES = (
+    (0xFFFFFE0008AA9518, "<Q", 0xD10203FF_D503237F, RETURN_ZERO),  # host interface at 0x30010000
+    (0xFFFFFE0008AB806C, "<Q", 0xD10183FF_D503237F, RETURN_ZERO),  # device at 0x4ffff8
+    (0xFFFFFE0008AB821C, "<Q", 0xD10283FF_D503237F, RETURN_ZERO),  # registers from 0x400000
+)
+KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES
 
-def patch_pa48(kc: bytes) -> bytes:
-    """Return kc with 48-bit physical addresses enabled. Raises without a partial result on a mismatch."""
+
+def patch_kernel(kc: bytes) -> bytes:
+    """Return kc with KERNEL_PATCHES applied. Raises without a partial result on a mismatch."""
     out = bytearray(kc)
-    for va, fmt, old, new in PA48_PATCHES:
+    for va, fmt, old, new in KERNEL_PATCHES:
         off = va - VMA2_VIRT_BASE
         if off + struct.calcsize(fmt) > len(kc):
             raise ValueError(f"kernelcache too small for the patch at {va:#x}")
@@ -90,11 +105,12 @@ def patch_pa48(kc: bytes) -> bytes:
     return bytes(out)
 
 
-def build_stub(work: Path) -> bytes:
+def build_stub(work: Path, watch: bool = False) -> bytes:
     elf, binf = work / "malum_el2_altra.elf", work / "malum_el2_altra.bin"
+    defs = ["-DMALUM_EL2_WATCH"] if watch else []
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
-         "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", "-Wl,--build-id=none",
+         "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", *defs, "-Wl,--build-id=none",
          "-Wl,-T," + str(SRC / "malum_el2.ld"), str(SRC / "malum_el2.S"), str(SRC / "malum_el2.c"), "-o", str(elf)],
         check=True)
     subprocess.run(["aarch64-linux-gnu-objcopy", "-O", "binary", str(elf), str(binf)], check=True)
@@ -195,7 +211,7 @@ def pack_payload(segments: list[tuple[int, bytes]]) -> bytes:
 
 def build_handoff() -> bytes:
     entry_pa = KC_PA + (KERNEL_ENTRY_VA - VMA2_VIRT_BASE)
-    return struct.pack("<QIIQQQ", HANDOFF_MAGIC, FORMAT_VERSION, 0, UART_PA, entry_pa, BA_PA)
+    return struct.pack("<QII5Q", HANDOFF_MAGIC, FORMAT_VERSION, 0, UART_PA, entry_pa, BA_PA, GICD_PA, GICR_PA)
 
 
 def main() -> None:
@@ -205,6 +221,8 @@ def main() -> None:
     ap.add_argument("--devicetree", type=Path, default=DOWNLOADS / "DeviceTree.vma2macosap.bin")
     ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
+    ap.add_argument("--watch", action="store_true",
+                    help="debug: the stub prints XNU's PC, fault registers and backtrace")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
 
@@ -213,9 +231,9 @@ def main() -> None:
     payload = pack_payload([
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
-        (EL2_PA, build_stub(args.out.parent)),
+        (EL2_PA, build_stub(args.out.parent, args.watch)),
         (PHYS_BASE, tc),
-        (KC_PA, patch_pa48(args.kernelcache.read_bytes())),
+        (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
         (BA_PA, build_boot_args(len(dt), args.extra_args)),
     ])

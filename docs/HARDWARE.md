@@ -48,7 +48,7 @@ Source: [inventory/astra.txt](inventory/astra.txt), printed by `MalumAmpere.efi`
 | GICD | `0x100100000000`, GICv3 |
 | GICR | One range at `0x100100140000`, length `0x1000000` (128 × 128 KiB). MADT GICC entries carry no GICR base |
 | ITS | 8, at `0x100100040000` + n × `0x20000` |
-| SPCR UART | `0x100002600000`, interface type 3, 32-bit access, GSIV 98, 115200 |
+| SPCR UART | `0x100002600000`, interface type 3 (PL011), 32-bit access, GSIV 98, 115200. The ACPI device is `ARMH0011`, and Linux drives it as an SBSA UART, which has no control, line control or baud registers |
 | ECAM segments (MCFG) | 8: segments 0-5, 12, 13, buses 0-255 each (bases in the inventory) |
 | GOP | 1920×1080, stride 1920 pixels, format 1 (BGRx), framebuffer `0x10000000`, size `0x7e9000` |
 | Largest contiguous DRAM range | `0x80100000000`-`0x88000000000` (508 GiB) after `ExitBootServices()`; 252 GiB of it is free before |
@@ -66,7 +66,7 @@ For M2:
 1. ~~Does the vma2 kernelcache include a generic NVMe driver?~~ No ([KERNEL.md](KERNEL.md)).
 2. Can `AppleVirtualPlatformPCIEMSIController` work without a GICv2m MSI frame (Altra has ITS)?
 3. ~~XNU arm64 CPU-count ceiling in 26B131.~~ At most 32 ([KERNEL.md](KERNEL.md)); the working count is untested.
-4. Is the GIC-400 WFI relay in Malum's EL2 stub needed on GICv3?
-5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? Not as shipped: it sets a 40-bit limit. With a three-word patch to 48 bits it runs from DRAM there ([KERNEL.md](KERNEL.md)); device addresses are untested.
+4. Is the GIC-400 WFI relay in Malum's EL2 stub needed on GICv3? Not so far: XNU reached its root device wait without it, with interrupts passed through the virtual GIC interface ([KERNEL.md](KERNEL.md)).
+5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? Not as shipped: it sets a 40-bit limit. With a three-word patch to 48 bits it runs from DRAM there ([KERNEL.md](KERNEL.md)); its console and timer interrupts, through the UART and GIC at `0x100000000000` and up, work too.
 
 Answered: unsigned EFI apps boot (`m1-inventory1-20261216-174226`).

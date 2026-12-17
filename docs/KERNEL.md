@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # vma2 kernelcache notes (26B131)
 
-Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `UniversalMac_27.2.1_26B131_Restore.ipsw`. Only the address patch has been booted on the Astra. Addresses are unslid kernel virtual addresses; file offset = address - `0xfffffe0007004000`.
+Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `UniversalMac_27.2.1_26B131_Restore.ipsw`. The patches described here have been booted on the Astra. Addresses are unslid kernel virtual addresses; file offset = address - `0xfffffe0007004000`.
 
 ## Physical address size: needs a patch
 
@@ -17,7 +17,7 @@ The CPU supports 48 bits (`ID_AA64MMFR0_EL1.PARange` = 5). XNU reads that regist
 
 The two data words matter because the kernel compares `TCR_EL1` with a stored value on address space switches and reloads it if they differ. A scan of all of `__TEXT_EXEC` and every aligned data word found no other copies.
 
-Booted in `m2-stub1-20261216-181316`: XNU issued an `hvc` from a kernel virtual address, so its MMU was on with its code above `0x80000000000`. Device mappings are still untested.
+Booted in `m2-stub1-20261216-181316`: XNU issued an `hvc` from a kernel virtual address, so its MMU was on with its code above `0x80000000000`. Its UART and GIC mappings above `0x100000000000` work too (`m3-vgic1-20261216-202610`).
 
 Other possible limits checked:
 
@@ -26,6 +26,18 @@ Other possible limits checked:
 - The 40- to 42-bit masks inspected round allocation sizes. The 26-bit field extracts are Poly1305.
 
 Not ruled out: limits in tables or shifts this scan doesn't recognize, and drivers that assume 40-bit DMA.
+
+## Console: PL011 setup must be skipped
+
+XNU's PL011 init (`0xfffffe000a7f9a24`) writes only UARTCR (`0x30`) and UARTLCR_H (`0x2c`). The Astra's console is an SBSA UART, which has neither register. `pack_altra.py` makes the function return at once. Output then continued past this point (`m3-watch4-20261216-201355`).
+
+## Interrupts: Group 0 goes through EL2
+
+XNU takes its timer as a GIC Group 0 FIQ and writes `ICC_BPR0_EL1` and `ICC_IGRPEN0_EL1`. On Altra, Group 0 belongs to the EL3 firmware, and XNU stopped there. The EL2 stub sets `HCR_EL2.IMO` and `FMO`, so XNU uses the CPU's virtual GIC interface, and passes each physical interrupt on through a list register. With that, XNU printed its first console output (`m3-vgic1-20261216-202610`).
+
+## Hypervisor devices at fixed addresses
+
+`AppleVirtualPlatform` maps `0x30010000`, `0x4ffff8` and registers from `0x400000`, where Apple's hypervisor puts devices. On Altra the first read raised an SError. `pack_altra.py` makes all three functions return their "mapping failed" value.
 
 ## CPU limit: 32 at most
 

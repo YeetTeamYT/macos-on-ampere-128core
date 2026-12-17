@@ -21,7 +21,7 @@ Applies to humans and agents. Malum-derived code lives in [malum/](malum/README.
 
 - Never flash BMC, UEFI or any other firmware.
 - Write only to `EFI/malum/` on the ESP and to the dedicated macOS NVMe, identified by serial number. Never write to the Linux NVMe.
-- After a hung boot: `harness/astra-power cycle`, at most 3 in a row, then stop and report.
+- After a hung boot: `harness/astra-power cycle`. Up to 25 boots while debugging, as long as each teaches something new (say what in the bring-up log); otherwise stop and report.
 - Never overwrite a log; every run gets a new file.
 
 ## Network
