@@ -117,6 +117,11 @@ class TestLayout(unittest.TestCase):
         with self.assertRaises(ValueError):
             pa.cdhash(bytes(64))
 
+    def test_slices(self) -> None:
+        self.assertEqual(pa.slices(b"\xcf\xfa\xed\xfe thin"), [b"\xcf\xfa\xed\xfe thin"])
+        fat = struct.pack(">2I", 0xCAFEBABE, 2) + struct.pack(">10I", 0, 0, 48, 3, 0, 0, 0, 51, 2, 0) + b"onetw"
+        self.assertEqual(pa.slices(fat), [b"one", b"tw"])
+
     def test_boot_args_limit(self) -> None:
         self.assertEqual(len(pa.build_boot_args(1, "")), 0x1000)
         with self.assertRaises(ValueError):

@@ -27,10 +27,13 @@ plutil -create binary1 "$setup"
 plutil -insert LastSeenCloudProductVersion -string "$(sw_vers -productVersion)" "$setup"
 plutil -insert LastSeenBuddyBuildVersion -string "$(sw_vers -buildVersion)" "$setup"
 plutil -insert DidSeeCloudSetup -bool true "$setup"
+# Unless it is there already, the first login sets this to true and opens Setup Assistant.
+login=$prefs/com.apple.loginwindow.plist
+[[ -f "$login" ]] || plutil -create binary1 "$login"
+plutil -replace MiniBuddyLaunch -bool false "$login"
 killall cfprefsd || true
-plutil -remove MiniBuddyLaunch "$prefs/com.apple.loginwindow.plist" >/dev/null 2>&1 || true
 chown -R "$user:staff" "$prefs"
-for keyboard in 9-13188-0 11-13188-0 50504-1133-0; do # product-vendor-country, HARDWARE.md
+for keyboard in 9-13188-0 11-13188-0 50504-1133-0 260-7531-0; do # product-vendor-country; the last is the BMC's
   defaults write /Library/Preferences/com.apple.keyboardtype keyboardtype -dict-add "$keyboard" -int 40
 done
 pmset -a displaysleep 0 sleep 0 >/dev/null 2>&1 || true
