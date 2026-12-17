@@ -15,6 +15,7 @@ each CPU's redistributor index there instead, the DeviceTree uses the same IDs, 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import struct
 import subprocess
@@ -55,6 +56,8 @@ RD_PA = REGION_PA + 0x8400000
 RD_VOLUME_UUID = "D10C5F4D-49C2-499F-96A2-16C7463AC473"
 # Volume UUID of the 26B131 Base System (022-22150-178.dmg.aea), which astra-install puts on the NVMe.
 BASE_VOLUME_UUID = "F8F791DE-D5B6-45E2-8E34-CA058F274722"
+# Volume UUID of the 26B131 System volume (141-12228-174.dmg.aea), which astra-install-macos puts there.
+MACOS_VOLUME_UUID = "368C57E1-2C56-4EE3-8238-AA5CA2E8187D"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
 BA_VIDEO = 40  # offset of boot_args.Video
@@ -137,12 +140,50 @@ def build_stub(work: Path, watch: bool = False, cpus: int = 1) -> bytes:
     return binf.read_bytes()
 
 
-def external_trustcache(raw: bytes) -> bytes:
-    """Wrap one raw or IM4P TrustCache (v1 or v2) as the single-module external TrustCache XNU expects."""
-    tc = unwrap_im4p(raw) if raw[:1] == b"\x30" else raw
-    if len(tc) < 24 or struct.unpack_from("<I", tc)[0] not in (1, 2):
-        raise ValueError("not a version 1 or 2 TrustCache")
-    return struct.pack("<II", 1, 8) + tc
+def cdhash(macho: bytes) -> bytes:
+    """Hash of a thin 64-bit Mach-O's first CodeDirectory, truncated to 20 bytes as the kernel does."""
+    magic, *_, ncmds = struct.unpack_from("<5I", macho)
+    if magic != 0xFEEDFACF:
+        raise ValueError("not a thin 64-bit Mach-O")
+    off = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<2I", macho, off)
+        if cmd == 0x1D:  # LC_CODE_SIGNATURE
+            sig, = struct.unpack_from("<I", macho, off + 8)
+            _, _, count = struct.unpack_from(">3I", macho, sig)
+            for i in range(count):
+                start = sig + struct.unpack_from(">2I", macho, sig + 12 + i * 8)[1]
+                blob, length = struct.unpack_from(">2I", macho, start)
+                if blob == 0xFADE0C02:  # CodeDirectory
+                    return hashlib.sha256(macho[start:start + length]).digest()[:20]
+        off += size
+    raise ValueError("Mach-O is not signed")
+
+
+def external_trustcache(raws: list[bytes], cdhashes: list[bytes] | None = None) -> bytes:
+    """Merge raw or IM4P TrustCaches (v1 or v2) and extra hashes into the single external module XNU reads."""
+    cdhashes = cdhashes or []
+    entries = {}
+    uuid = b""
+    for raw in raws:
+        tc = unwrap_im4p(raw) if raw[:1] == b"\x30" else raw
+        if len(tc) < 24 or struct.unpack_from("<I", tc)[0] not in (1, 2):
+            raise ValueError("not a version 1 or 2 TrustCache")
+        if len(raws) == 1 and not cdhashes:
+            return struct.pack("<II", 1, 8) + tc
+        version, count = struct.unpack_from("<I", tc)[0], struct.unpack_from("<I", tc, 20)[0]
+        size = 24 if version == 2 else 22
+        if len(tc) != 24 + count * size:
+            raise ValueError("TrustCache size does not match its entry count")
+        uuid = uuid or tc[4:20]
+        for i in range(count):
+            entry = tc[24 + i * size:24 + (i + 1) * size]
+            # Drop the launch constraint category, as Malum does: files copied off their volume would violate it.
+            entries.setdefault(entry[:20], entry[:22] + bytes(2))
+    for h in cdhashes:
+        entries[h] = h + bytes([2, 0, 0, 0])  # hash type 2 is SHA-256
+    body = b"".join(entries[k] for k in sorted(entries))
+    return struct.pack("<III", 1, 8, 2) + uuid + struct.pack("<I", len(entries)) + body
 
 
 def top_of_kernel_data(rd_size: int) -> int:
@@ -229,7 +270,7 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
 
 
 def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: str = "",
-                    cpus: int = 1, mem_size: int = MEM_SIZE, screen: bool = False) -> bytes:
+                    cpus: int = 1, mem_size: int = MEM_SIZE, screen: bool = False, single_user: bool = True) -> bytes:
     managed = mem_size - FB_SIZE
     ba = bytearray(0x1000)
     struct.pack_into("<HH", ba, 0, 2, 2)
@@ -237,7 +278,7 @@ def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: 
     # Not displayed; the loader replaces it with the UEFI screen if there is one.
     struct.pack_into("<6Q", ba, BA_VIDEO, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)
     struct.pack_into("<QI", ba, 0x60, VIRT_BASE + (DT_PA - PHYS_BASE), dt_size)
-    root = "-s" if root_uuid else ""
+    root = "-s" if root_uuid and single_user else ""
     # Bit 0 sends the console to the UART instead of the screen; bit 1 reads typing from the UART.
     serial = 2 if screen else 3
     cmdline = f"debug=0x14e serial={serial} -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus={cpus} {root} {extra_args}"
@@ -285,12 +326,17 @@ def main() -> None:
     ap.add_argument("--kernelcache", type=Path, default=WORK / "vma2_arm64_e.img",
                     help="output of inject_el1_shim.py and build_malum_kext.py --altra")
     ap.add_argument("--devicetree", type=Path, default=DOWNLOADS / "DeviceTree.vma2macosap.bin")
-    ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
+    ap.add_argument("--trustcache", type=Path, action="append", required=True,
+                    help="raw or IM4P TrustCache; repeat to merge several")
+    ap.add_argument("--trust-binary", type=Path, action="append", default=[], help="also trust this signed Mach-O")
     root = ap.add_mutually_exclusive_group()
     root.add_argument("--nvme-root", action="store_true",
                       help="boot single-user from the Base System on the NVMe (harness/astra-install)")
     root.add_argument("--with-ramdisk", action="store_true",
                       help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
+    root.add_argument("--macos", action="store_true",
+                      help="boot the full system on the NVMe (harness/astra-install-macos)")
+    ap.add_argument("--single-user", action="store_true", help="with --macos: stop at a root shell")
     ap.add_argument("--cpus", type=int, default=XNU_MAX_CPUS, help="1 to %(default)s, the default")
     ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")
     ap.add_argument("--screen", action="store_true",
@@ -303,9 +349,13 @@ def main() -> None:
     args = ap.parse_args()
     mem_size = ram_size(args.ram)
 
-    tc = external_trustcache(args.trustcache.read_bytes())
+    tc = external_trustcache([p.read_bytes() for p in args.trustcache],
+                             [cdhash(p.read_bytes()) for p in args.trust_binary])
+    if len(tc) > KC_PA - PHYS_BASE:
+        raise SystemExit(f"TrustCache is {len(tc):,} B; only {KC_PA - PHYS_BASE:,} B fit below the kernel")
     rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
-    root_uuid = RD_VOLUME_UUID if args.with_ramdisk else BASE_VOLUME_UUID if args.nvme_root else ""
+    root_uuid = (RD_VOLUME_UUID if args.with_ramdisk else BASE_VOLUME_UUID if args.nvme_root
+                 else MACOS_VOLUME_UUID if args.macos else "")
     dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size)
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
@@ -315,7 +365,7 @@ def main() -> None:
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
         (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid, args.cpus,
-                                mem_size, args.screen)),
+                                mem_size, args.screen, args.single_user or not args.macos)),
     ]
     payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd), mem_size)
     tmp = args.out.with_name(args.out.name + ".tmp")

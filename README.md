@@ -93,6 +93,22 @@ ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/Universa
 harness/astra-install build/work/basesystem.raw
 ```
 
+That is enough for `astra-pack --nvme-root`. For the full system (multi-user macOS), add its volumes, then boot the Base System once to set them up:
+
+```bash
+harness/astra-install-macos write
+harness/astra-pack --nvme-root
+harness/astra-cycle setup build/efi 'SETUP: (DONE|FAILED)|panic\(cpu' 1500
+```
+
+When the log shows the `-sh-3.2#` prompt, start the setup from a second terminal. It takes about a minute:
+
+```bash
+harness/astra-console-send 'sh -c "$(head -c 65536 /dev/disk0s6)"'
+```
+
+After `SETUP: DONE` and the return to Linux, run `harness/astra-install-macos finish`. From then on, plain `harness/astra-pack` boots the full system. **Its serial console is a root shell without a password**, and root can log in over SSH with the key in `~/.ssh/id_ed25519.pub` (or the file named by `MACOS_SSH_KEY`).
+
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 
 ```bash
@@ -116,7 +132,7 @@ harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cyc
 harness/astra-screenshot OUT.png        # save what the VGA screen shows, through the BMC
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--cpus=N` starts 1 to 32 CPUs (default 32), `--ram=GIB` gives macOS 8 to 508 GiB (default 256; more is less tested, see [docs/HARDWARE.md](docs/HARDWARE.md#open-questions)), `--screen` puts the console on the VGA screen (typing stays on serial; see it with `harness/astra-screenshot`), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way (without either, the full system boots), `--cpus=N` starts 1 to 32 CPUs (default 32), `--ram=GIB` gives macOS 8 to 508 GiB (default 256; more is less tested, see [docs/HARDWARE.md](docs/HARDWARE.md#open-questions)), `--screen` puts the console on the VGA screen (typing stays on serial; see it with `harness/astra-screenshot`), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
 
 To use the shell, start `astra-cycle` with a `DONE_REGEX` that matches your last command's output, and type with `harness/astra-console-send 'COMMAND'` once the prompt is in the log. The default pattern power-cycles as soon as the prompt appears.
 

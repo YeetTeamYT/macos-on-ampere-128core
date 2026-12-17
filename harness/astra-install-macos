@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-install-macos write|finish
+# write: puts the full system's images on the macOS NVMe after the Base System (astra-install). Erases partitions 2-6.
+# Then boot --nvme-root and run in its shell: sh -c "$(head -c 65536 /dev/disk0s6)"
+# finish: sets the xART volume's role, which macOS can't.
+source "$(dirname "$0")/lib.sh"
+step="${1:?usage: $0 write|finish}"
+[[ "$step" == write || "$step" == finish ]] || { echo "usage: $0 write|finish" >&2; exit 2; }
+key="$(cat "${MACOS_SSH_KEY:-$HOME/.ssh/id_ed25519.pub}")"
+rsync -a --delete --exclude build "$REPO_DIR/malum/" "$ASTRA:malum/"
+# shellcheck disable=SC2029  # step and key expand locally on purpose.
+ssh "$ASTRA" "bash -s -- $step $(printf '%q' "$key")" <<'REMOTE'
+set -euo pipefail
+serial=51IF300SFQH1 # macOS NVMe, docs/HARDWARE.md. Never the Linux drive.
+cd malum
+mapfile -t found < <(lsblk -dnro NAME,SERIAL | awk -v s="$serial" '$2 == s { print $1 }')
+[[ ${#found[@]} == 1 ]] || { echo "need exactly one drive with serial $serial, found ${#found[@]}" >&2; exit 1; }
+dev=/dev/${found[0]}
+[[ -z "$(lsblk -nro MOUNTPOINTS "$dev" | tr -d '[:space:]')" ]] || { echo "$dev is mounted" >&2; exit 1; }
+if [[ "$1" == finish ]]; then
+  sudo python3 altra-setup/set_xart_role.py "${dev}p3"
+  exit
+fi
+sudo sgdisk -i 1 "$dev" | grep "Partition name: 'macOS-Base'" >/dev/null || { echo "run astra-install first" >&2; exit 1; }
+altra-setup/build-tools.sh build/work
+setup=build/work/setup.img
+{
+  printf 'GROW_SIZE=%s\nSSH_KEY=%q\n' "$(stat -c %s build/work/apfs_grow)" "$2"
+  cat altra-setup/setup.sh
+} > "$setup"
+[[ $(stat -c %s "$setup") -le 65536 ]] || { echo "setup.sh is too large" >&2; exit 1; }
+# Newlines, because the shell in macOS reads the whole 64 KiB.
+head -c $((65536 - $(stat -c %s "$setup"))) /dev/zero | tr '\0' '\n' >> "$setup"
+cat build/work/apfs_grow >> "$setup"
+truncate -s %512 "$setup"
+
+echo "erasing partitions 2-6 of $dev (serial $serial)"
+for n in 2 3 4 5 6; do sudo sgdisk -d "$n" "$dev" >/dev/null 2>&1 || true; done
+isc=69646961-6700-11AA-AA11-00306543ECAC
+sudo sgdisk -n 2:0:+400G -t 2:af0a -c 2:macOS -n 3:0:+2G -t 3:$isc -c 3:iSC -n 4:0:+4G -t 4:af0a -c 4:OS-Cryptex \
+  -n 5:0:+1G -t 5:af0a -c 5:App-Cryptex -n 6:0:+16M -t 6:8300 -c 6:setup "$dev" >/dev/null
+sudo udevadm settle
+for n in 2 3 4 5 6; do sudo blkdiscard -f "${dev}p$n" 2>/dev/null; done
+put() {
+  sudo tee "${dev}p$1" < "$2" >/dev/null
+  sync
+  sudo blockdev --flushbufs "$dev"
+  sudo cmp -n "$(stat -c %s "$2")" "$2" "${dev}p$1"
+  echo "wrote and verified $2 on ${dev}p$1"
+}
+put 2 build/macos27-rootfs/141-12228-174.dmg # macOS
+put 4 build/macos27-rootfs/141-12293-176.dmg # SystemOS Cryptex
+put 5 build/macos27-rootfs/141-12233-179.dmg # AppOS Cryptex
+put 6 "$setup"
+sudo sgdisk -p "$dev" | tail -7
+REMOTE

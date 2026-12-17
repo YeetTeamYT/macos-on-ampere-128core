@@ -1,0 +1,10 @@
+--- !tapi-tbd
+# SPDX-License-Identifier: MIT
+# The libSystem functions our macOS tools call, so they link without Apple's SDK.
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ ___stack_chk_fail, ___stack_chk_guard, _dlerror, _dlopen, _dlsym, _mach_task_self_, _printf, _strcmp ]
+...
