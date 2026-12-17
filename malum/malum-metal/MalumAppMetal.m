@@ -29,6 +29,7 @@ extern uint32_t IOSurfaceGetPixelFormat(void *surface);
 
 @interface NSObject (MalumAppHints)
 + (id)numberWithUnsignedLong:(NSUInteger)v;
++ (id)numberWithBool:(BOOL)v;
 + (id)dictionary;
 + (id)dictionaryWithObject:(id)o forKey:(id)k;
 + (id)errorWithDomain:(id)domain code:(NSInteger)code userInfo:(id)info;
@@ -107,11 +108,11 @@ static uint32_t gAppNextId;
 static uint32_t app_id(void) { return __atomic_add_fetch(&gAppNextId, 1, __ATOMIC_RELAXED); }
 
 static void *app_surface(size_t rows, uint32_t *sid) {
-    static const char *const key[] = {"IOSurfaceWidth", "IOSurfaceHeight", "IOSurfaceBytesPerElement", "IOSurfaceBytesPerRow",
-                                      "IOSurfaceIsGlobal"};
-    const NSUInteger val[] = {MA_ROW / 4, rows, 4, MA_ROW, 1};
+    static const char *const key[] = {"IOSurfaceWidth", "IOSurfaceHeight", "IOSurfaceBytesPerElement", "IOSurfaceBytesPerRow"};
+    const NSUInteger val[] = {MA_ROW / 4, rows, 4, MA_ROW};
     id d = [objc_getClass("NSMutableDictionary") dictionary];
-    for (int i = 0; i < 5; i++) [d setObject:[objc_getClass("NSNumber") numberWithUnsignedLong:val[i]] forKey:app_str(key[i])];
+    for (int i = 0; i < 4; i++) [d setObject:[objc_getClass("NSNumber") numberWithUnsignedLong:val[i]] forKey:app_str(key[i])];
+    [d setObject:[objc_getClass("NSNumber") numberWithBool:YES] forKey:app_str("IOSurfaceIsGlobal")]; /* a number is ignored */
     void *s = IOSurfaceCreate(d);
     if (!s || IOSurfaceGetBytesPerRow(s) != MA_ROW) return NULL;
     *sid = IOSurfaceGetID(s);
