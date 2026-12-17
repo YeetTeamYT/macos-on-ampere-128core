@@ -8,8 +8,10 @@
 
 #include "nvme_bcm2712.hpp"
 #include "malum_platform.hpp"
+#ifndef TARGET_ALTRA
 #include "pcie_bcm2712.hpp"
 #include "led_bcm2712.hpp"
+#endif
 #include "vma2_kpi.hpp"
 
 namespace ravyn::nvme {
@@ -40,7 +42,9 @@ inline constexpr uint8_t kAdminSetFeatures = 0x09u;
 inline constexpr uint8_t kIoFlush = 0x00u;
 inline constexpr uint8_t kIoWrite = 0x01u;
 inline constexpr uint8_t kIoRead = 0x02u;
+#ifndef TARGET_ALTRA
 inline constexpr uint8_t kIoDsm = 0x09u;
+#endif
 
 inline constexpr uint32_t kAdminQDepth = 32u;
 inline constexpr uint32_t kIoQDepth = 64u;
@@ -49,9 +53,23 @@ inline constexpr uint32_t kMaxPrpListEntries = 512u;
 inline constexpr uint32_t kBlkInstanceSize = 0x400u;
 inline constexpr uint32_t kProvInstanceSize = 0x200u;
 
+#ifdef TARGET_ALTRA
+/* The only drive this driver may touch. docs/HARDWARE.md: macOS NVMe, serial, PCI address, MCFG and IORT. */
+inline constexpr char kAllowedSerial[] = "51IF300SFQH1";
+inline constexpr uint64_t kEcamBase = 0x3FFFF0000000ULL; /* segment 0 */
+inline constexpr uint64_t kSmmuBase = 0x3FFFE0000000ULL; /* segment 0 */
+inline constexpr uint32_t kRootPortCfg = 1u << 15;       /* 00:01.0 */
+inline constexpr uint32_t kEndpointCfg = 1u << 20;       /* 01:00.0 */
+inline constexpr uint32_t kRootPortId = 0xE1011DEFu;
+/* Arm SMMUv3 architecture specification (IHI 0070). */
+inline constexpr uint32_t kSmmuCr0 = 0x20u; /* bit 0: SMMUEN */
+inline constexpr uint32_t kSmmuGbpa = 0x44u;
+inline constexpr uint32_t kSmmuGbpaAbort = 1u << 20;
+#else
 inline constexpr uint32_t kPcieStatusPhylinkup = (1u << 4);
 inline constexpr uint32_t kPcieStatusDlActive = (1u << 5);
 inline constexpr uint32_t kPcieCapLinkStatusOff = 0xBCu;
+#endif
 
 struct alignas(64) NvmeSqe {
     uint8_t opc;
@@ -513,6 +531,9 @@ IOReturn blk_doLockUnlockMedia(void *, bool) noexcept {
     return kIOReturnSuccess;
 }
 IOReturn blk_doSynchronizeCache(void *) noexcept {
+#ifdef TARGET_ALTRA
+    return kIOReturnSuccess; /* read-only: nothing to flush */
+#endif
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
     platform::ScopedIoLock guard(g_nvme->lock);
     NvmeSqe fl{};
@@ -530,7 +551,11 @@ const char *blk_getRevision(void *) noexcept {
     return (g_nvme && g_nvme->info.firmware[0]) ? g_nvme->info.firmware : "1.4";
 }
 const char *blk_getInfo(void *) noexcept {
+#ifdef TARGET_ALTRA
+    return "Altra PCIe NVMe (read-only)";
+#else
     return "BCM2712 PCIe1 NVMe";
+#endif
 }
 IOReturn blk_reportBlockSize(void *, uint64_t *bs) noexcept {
     if (!bs || !g_nvme) return kIOReturnBadArgument;
@@ -565,7 +590,11 @@ IOReturn blk_reportRemovability(void *, bool *rm) noexcept {
     return kIOReturnSuccess;
 }
 IOReturn blk_reportWriteProtection(void *, bool *wp) noexcept {
+#ifdef TARGET_ALTRA
+    if (wp) *wp = true;
+#else
     if (wp) *wp = false;
+#endif
     return kIOReturnSuccess;
 }
 IOReturn blk_getWriteCache(void *, bool *en) noexcept {
@@ -584,10 +613,15 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
     if (!g_nvme || !g_nvme->online || !buffer) return kIOReturnBadArgument;
     const IODirection dir = kpi_IOMemoryDescriptor_getDirection(buffer);
     const bool is_write = (dir == kIODirectionOut);
+#ifdef TARGET_ALTRA
+    if (dir != kIODirectionIn) return kIOReturnLockedWrite;
+#endif
     const uint32_t max_blks_per_cmd = g_nvme->info.max_transfer_bytes / g_nvme->info.sector_bytes;
     if (max_blks_per_cmd == 0u) return kIOReturnIOError;
 
+#ifndef TARGET_ALTRA
     led::activity();
+#endif
     uint64_t done_blks = 0ULL;
     bool ok = true;
     {
@@ -627,6 +661,46 @@ void query_info(ControllerInfo &out) noexcept {
     mem_copy(&out, &g_nvme->info, sizeof(out));
 }
 
+#ifdef TARGET_ALTRA
+bool trim_range(uint64_t, uint32_t) noexcept {
+    return false; /* read-only */
+}
+
+/* Finds the macOS drive where firmware left it. Refuses if its DMA would be translated or blocked. */
+static bool find_endpoint(MmioRegion &cfg, uint64_t &bar0_pa) noexcept {
+    MmioRegion smmu{};
+    MmioRegion port{};
+    if (!smmu.map(kSmmuBase, 0x1000u) || !port.map(kEcamBase + kRootPortCfg, 0x1000u)) return false;
+    const uint32_t cr0 = smmu.rd32(kSmmuCr0);
+    const uint32_t gbpa = smmu.rd32(kSmmuGbpa);
+    klog("[ALTRA-NVME] SMMU CR0=0x%08x GBPA=0x%08x\n", cr0, gbpa);
+    if ((cr0 & 1u) != 0u || (gbpa & kSmmuGbpaAbort) != 0u) {
+        klog("[ALTRA-NVME] SMMU would translate or block DMA; not starting\n");
+        return false;
+    }
+    const uint32_t port_id = port.rd32(0x00u);
+    const uint32_t buses = port.rd32(0x18u);
+    if (port_id != kRootPortId || ((buses >> 8) & 0xFFu) != 1u) {
+        klog("[ALTRA-NVME] unexpected root port id=0x%08x buses=0x%08x\n", port_id, buses);
+        return false;
+    }
+    if (!cfg.map(kEcamBase + kEndpointCfg, 0x1000u)) return false;
+    const uint32_t id = cfg.rd32(0x00u);
+    const uint32_t cls = cfg.rd32(0x08u) >> 8;
+    bar0_pa = (static_cast<uint64_t>(cfg.rd32(0x14u)) << 32) | (cfg.rd32(0x10u) & ~0xFu);
+    klog("[ALTRA-NVME] 0000:01:00.0 id=0x%08x class=0x%06x BAR0=0x%llx\n", id, cls, bar0_pa);
+    if (cls != 0x010802u || bar0_pa == 0ULL) return false;
+    /* The upper half of this register is write-1-to-clear status: write zeros there. */
+    cfg.wr32(0x04u, (cfg.rd32(0x04u) & 0xFFFFu) | 0x0006u);
+    return true;
+}
+
+static bool is_allowed_drive(const char *serial) noexcept {
+    for (size_t i = 0; i < sizeof(kAllowedSerial); ++i)
+        if (serial[i] != kAllowedSerial[i]) return false;
+    return true;
+}
+#else
 bool trim_range(uint64_t start_lba, uint32_t block_count) noexcept {
     if (!g_nvme || !g_nvme->online || !g_nvme->info.supports_trim || block_count == 0u) return false;
     if (start_lba >= g_nvme->info.total_blocks || block_count > (g_nvme->info.total_blocks - start_lba)) {
@@ -649,11 +723,22 @@ bool trim_range(uint64_t start_lba, uint32_t block_count) noexcept {
     if (ok) ++g_nvme->trim_ops;
     return ok;
 }
+#endif
 
 bool register_nvme() noexcept {
     if (g_nvme && g_nvme->online) return true;
 
     MmioRegion rc{};
+#ifdef TARGET_ALTRA
+    uint64_t bar0_pa = 0ULL;
+    if (!find_endpoint(rc, bar0_pa)) return false;
+    const uint32_t id = rc.rd32(0x00u);
+    const uint32_t lnksta = rc.rd32(0x50u) >> 16; /* PCIe capability at 0x40 on this drive */
+    const uint8_t link_gen = static_cast<uint8_t>(lnksta & 0xFu);
+    const uint8_t link_width = static_cast<uint8_t>((lnksta >> 4) & 0x3Fu);
+    constexpr size_t kBar0Bytes = 0x4000u;
+#else
+    constexpr size_t kBar0Bytes = 0x10000u;
     if (!rc.map(platform::kPcie1RcBase, 0x10000u)) return false;
 
     const uint32_t pcie_st = rc.rd32(platform::kPcieMiscPcieStatus);
@@ -691,6 +776,7 @@ bool register_nvme() noexcept {
     const uint32_t bar0_hi = pcie::ep_rd32(rc, 0x14u);
     uint64_t bar0_pa = (static_cast<uint64_t>(bar0_hi) << 32) | bar0_lo;
     if (bar0_pa < platform::kPcie1MemBase) bar0_pa = platform::kPcie1MemBase | (bar0_pa & 0xFFFFFFFu);
+#endif
 
     auto *drv = static_cast<NvmeDriver *>(kpi_IOMallocData(sizeof(NvmeDriver)));
     if (!drv) return false;
@@ -702,7 +788,7 @@ bool register_nvme() noexcept {
     drv->info.vendor_id = static_cast<uint16_t>(id & 0xFFFFu);
     drv->info.device_id = static_cast<uint16_t>(id >> 16);
 
-    if (!drv->lock || !drv->bar0.map(bar0_pa, 0x10000u) || !drv->scratch_dma.alloc(4096u, 4096u) ||
+    if (!drv->lock || !drv->bar0.map(bar0_pa, kBar0Bytes) || !drv->scratch_dma.alloc(4096u, 4096u) ||
         !drv->prp_list_dma.alloc(kMaxPrpListEntries * sizeof(uint64_t), 4096u) ||
         !init_queue_pair(drv->admin_q, 0u, kAdminQDepth) || !init_queue_pair(drv->io_q, 1u, kIoQDepth)) {
         klog("[PI5-NVME] Failed to map BAR0 @ 0x%llx or allocate DMA rings\n", bar0_pa);
@@ -719,9 +805,23 @@ bool register_nvme() noexcept {
 
     if (!enable_controller_and_create_ioq(*drv) || !nvme_identify_and_smart(*drv)) {
         klog("[PI5-NVME] NVMe controller init/Identify failed\n");
+#ifdef TARGET_ALTRA
+        drv->bar0.wr32(kRegCc, 0u); /* stop DMA before freeing the queues */
+        (void)wait_csts_ready(*drv, false);
+#endif
         cleanup_driver(drv);
         return false;
     }
+#ifdef TARGET_ALTRA
+    if (!is_allowed_drive(drv->info.serial)) {
+        klog("[ALTRA-NVME] serial '%s' is not the macOS drive; leaving it alone\n", drv->info.serial);
+        drv->bar0.wr32(kRegCc, 0u);
+        (void)wait_csts_ready(*drv, false);
+        cleanup_driver(drv);
+        return false;
+    }
+    klog("[ALTRA-NVME] serial %s matches the macOS drive; read-only\n", drv->info.serial);
+#endif
 
     drv->online = true;
     drv->info.online = true;

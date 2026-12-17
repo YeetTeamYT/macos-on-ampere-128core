@@ -11,6 +11,7 @@ args=""
 (($# == 0)) || args="$(printf ' %q' "$@")"
 # shellcheck disable=SC2029  # tc and args expand locally on purpose.
 ssh "$ASTRA" "cd malum && python3 malum-xlate/malum_xlate.py && python3 malum-xlate/inject_el1_shim.py &&
+	python3 malum-kext/build_malum_kext.py --altra &&
 	python3 malum-xlate/pack_altra.py --trustcache $tc$args"
 mkdir -p "$REPO_DIR/build/efi"
 rsync -a "$ASTRA:malum/build/work/payload.bin" "$REPO_DIR/build/efi/"

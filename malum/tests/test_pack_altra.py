@@ -76,8 +76,8 @@ class TestLayout(unittest.TestCase):
         top_kd = struct.unpack_from("<Q", args, 32)[0]
         self.assertEqual(top_kd, pa.RD_PA + 0x800000)
         self.assertGreater(pa.REGION_PA + fields[5], top_kd)
-        self.assertIn(b" rd=disk1s1 -s x=1\0", args)
-        self.assertNotIn(b"rd=", pa.build_boot_args(1, ""))
+        self.assertIn(b" cpus=1 -s x=1\0", args)
+        self.assertNotIn(b" -s", pa.build_boot_args(1, ""))
 
     def test_trustcache_wrapping(self) -> None:
         tc = struct.pack("<I16sI", 2, bytes(16), 0)

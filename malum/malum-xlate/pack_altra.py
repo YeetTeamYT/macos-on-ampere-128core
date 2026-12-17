@@ -50,7 +50,10 @@ DT_PA = REGION_PA + 0x8200000
 BA_PA = REGION_PA + 0x8280000
 RD_PA = REGION_PA + 0x8400000
 # Volume UUID of the 26B131 restore ramdisk (141-12288-179.dmg).
-RD_VOLUME_UUID = b"D10C5F4D-49C2-499F-96A2-16C7463AC473\0"
+RD_VOLUME_UUID = "D10C5F4D-49C2-499F-96A2-16C7463AC473"
+# IOFindBSDRoot prefers this over rd=. Disk numbers depend on which other disks are found first.
+RD_ROOT_MATCH = ("<dict><key>IOProviderClass</key><string>AppleAPFSVolume</string><key>IOPropertyMatch</key>"
+                 f"<dict><key>UUID</key><string>{RD_VOLUME_UUID}</string></dict></dict>")
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
@@ -158,7 +161,8 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0) -> bytes:
     if rd_size:
         dt.put(chosen, "boot-ramdmg-size", struct.pack("<Q", rd_size))
         dt.put(chosen, "boot-ramdmg-extents", struct.pack("<QQ", RD_PA, rd_size))
-        dt.put(chosen, "apfs-preboot-uuid", RD_VOLUME_UUID)
+        dt.put(chosen, "apfs-preboot-uuid", RD_VOLUME_UUID.encode() + b"\0")
+        dt.put(chosen, "root-matching", RD_ROOT_MATCH.encode() + b"\0")
 
     for path in [p for p in dt.children["/device-tree/cpus"] if not p.endswith("/cpu0")]:
         dt.children["/device-tree/cpus"].remove(path)
@@ -189,7 +193,7 @@ def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0) -> bytes:
     struct.pack_into("<4Q", ba, 8, VIRT_BASE, PHYS_BASE, managed, top_of_kernel_data(rd_size))
     struct.pack_into("<6Q", ba, 40, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)  # RAM framebuffer, not displayed
     struct.pack_into("<QI", ba, 0x60, VIRT_BASE + (DT_PA - PHYS_BASE), dt_size)
-    root = "rd=disk1s1 -s" if rd_size else ""
+    root = "-s" if rd_size else ""
     cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus=1 {root} {extra_args}"
     cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
@@ -231,7 +235,7 @@ def build_handoff() -> bytes:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--kernelcache", type=Path, default=WORK / "vma2_arm64_e.img",
-                    help="output of inject_el1_shim.py, without the Pi 5 kexts")
+                    help="output of inject_el1_shim.py and build_malum_kext.py --altra")
     ap.add_argument("--devicetree", type=Path, default=DOWNLOADS / "DeviceTree.vma2macosap.bin")
     ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
     ap.add_argument("--with-ramdisk", action="store_true",

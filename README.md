@@ -75,7 +75,7 @@ Then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
 On **astra** (Linux), the loader builds natively:
 
 ```bash
-sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1
+sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1 clang lld llvm
 ```
 
 Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, then extract the kernelcache, DeviceTree and TrustCaches once from astra-jump:
