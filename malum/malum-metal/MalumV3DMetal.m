@@ -851,7 +851,7 @@ typedef struct {
 #if TARGET_ALTRA
     NSUInteger _boundOffs[16];
     void *_bytes[16]; /* of setBytes: */
-    uint32_t _bytesLen[16], _smp[16], _tgmem[8], _threads[3];
+    uint32_t _bytesLen[16], _smp[16], _tgmem[8], _threads[3], _imageblock;
 #endif
 }
 - (void)setComputePipelineState:(RavynV3DMTLComputePipelineState *)pso;
@@ -3256,12 +3256,15 @@ RAVYN_RESOLVE_FALLBACK
 - (void)setThreadgroupMemoryLength:(NSUInteger)len atIndex:(NSUInteger)idx {
     if (idx < 8) _tgmem[idx] = (uint32_t)len;
 }
+- (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h {
+    _imageblock = (uint32_t)(w & 0xffff) | (uint32_t)(h & 0xffff) << 16;
+}
 #else
 - (void)setSamplerState:(id)s atIndex:(NSUInteger)idx { (void)s; (void)idx; }
 - (void)setSamplerStates:(const id *)s withRange:(NSRange)r { (void)s; (void)r; }
 - (void)setThreadgroupMemoryLength:(NSUInteger)len atIndex:(NSUInteger)idx { (void)len; (void)idx; }
-#endif
 - (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h { (void)w; (void)h; }
+#endif
 - (void)useResource:(id)r usage:(NSUInteger)u { (void)r; (void)u; }
 - (void)useResources:(const id *)r count:(NSUInteger)c usage:(NSUInteger)u { (void)r; (void)c; (void)u; }
 - (void)useHeap:(id)h { (void)h; }
@@ -4942,6 +4945,7 @@ static int malum_gpu_compute_try(RavynV3DMTLComputeCommandEncoder *e, MTLSize gr
     m.size[2] = (uint32_t)tg.depth;
     memcpy(m.threads, e->_threads, sizeof m.threads);
     memcpy(m.tgmem, e->_tgmem, sizeof m.tgmem);
+    m.imageblock = e->_imageblock;
     memcpy(m.smp, e->_smp, sizeof m.smp);
     for (int i = 0; i < 16; i++) {
         RavynV3DMTLTexture *t = e->_boundTexs[i];

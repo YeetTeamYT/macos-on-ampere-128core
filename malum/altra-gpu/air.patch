@@ -1,3 +1,43 @@
+diff -ru a/air_intrinsics.c b/air_intrinsics.c
+--- a/air_intrinsics.c
++++ b/air_intrinsics.c
+@@ -2627,9 +2627,16 @@
+  * The group's width is the workgroup size the runtime compiles the kernel for, so it folds.
+  */
+ static nir_def *
++imageblock_size(struct air_ctx *c, unsigned axis)
++{
++   return nir_load_kernel_input(&c->b, 1, 32, nir_imm_int(&c->b, 4 * (AIR_IMAGEBLOCK_SIZE_WORD + axis)),
++                                .base = AIR_THREADGROUP_BASE_INPUT, .range = 4 * 34);
++}
++
++static nir_def *
+ imageblock_pixel_offset(struct air_ctx *c, nir_def *x, nir_def *y)
+ {
+-   nir_def *w = nir_channel(&c->b, nir_load_workgroup_size(&c->b), 0);
++   nir_def *w = imageblock_size(c, 0);
+    nir_def *pix = nir_iadd(&c->b, nir_imul(&c->b, y, w), x);
+    return nir_iadd_imm(&c->b, nir_imul_imm(&c->b, pix, c->info->imageblock_pixel_bytes),
+                        c->imageblock_base);
+@@ -2718,7 +2725,7 @@
+    /* a size left undefined is the whole block: the group's x by y (CMImaging's write) */
+    const struct air_constant *sk = air_value_as_constant(in->operands[5]);
+    if (sk && (sk->ckind == AIR_CONST_UNDEF || sk->ckind == AIR_CONST_POISON))
+-      size = nir_trim_vector(&c->b, nir_load_workgroup_size(&c->b), 2);
++      size = nir_vec2(&c->b, imageblock_size(c, 0), imageblock_size(c, 1));
+    struct air_level_place lp;
+    if (!level_place(c, in->operands[7], &lp))
+       return air_error(c, "intrinsic: air.%s to a mip level the shader computes", n->part[0]);
+@@ -3485,8 +3492,7 @@
+    if (!strcmp(n.part[0], "get_imageblock_width") || !strcmp(n.part[0], "get_imageblock_height")) {
+       if (c->nir->info.stage != MESA_SHADER_COMPUTE)
+          return air_error(c, "intrinsic: air.%s outside a kernel", n.part[0]);
+-      nir_def *size = nir_channel(&c->b, nir_load_workgroup_size(&c->b),
+-                                  !strcmp(n.part[0], "get_imageblock_height"));
++      nir_def *size = imageblock_size(c, !strcmp(n.part[0], "get_imageblock_height"));
+       air_set(c, &in->base, air_val_ssa(c, nir_u2uN(&c->b, size, air_nir_bit_size(c, in->base.type))));
+       return true;
+    }
 diff -ru a/air_metal.c b/air_metal.c
 --- a/air_metal.c
 +++ b/air_metal.c
@@ -18,7 +58,45 @@ diff -ru a/air_metal.c b/air_metal.c
  };
  
  /* the format a texture is read and drawn in: a view's own, or the resource's */
-@@ -1146,6 +1149,70 @@
+@@ -351,6 +354,8 @@
+     */
+    void *cso;
+    unsigned cso_block[3];
++   unsigned imageblock[2];        /* -setImageblockWidth:height:, 0 for the group's size */
++   unsigned cso_imageblock[2];
+    unsigned cso_tg_len[32];       /* the lengths its threadgroup bases were folded from */
+    bool cso_guarded;              /* ... and whether it is the partial-group variant */
+ 
+@@ -956,6 +961,7 @@
+  * (a cost or a sweep), every buffer then starting where the first does. */
+ struct threadgroup_bases {
+    unsigned base[32];
++   unsigned imageblock[2];
+ };
+ 
+ static bool
+@@ -968,15 +974,16 @@
+       return false;
+    unsigned k = nir_src_as_uint(intr->src[0]) / 4;
+    b->cursor = nir_before_instr(&intr->instr);
+-   nir_def_replace(&intr->def, nir_imm_int(b, k < 32 && tb ? tb->base[k] : 0));
++   nir_def_replace(&intr->def, nir_imm_int(b, !tb ? 0 : k < 32 ? tb->base[k] : k < 34 ? tb->imageblock[k - 32] : 0));
+    return true;
+ }
+ 
+ static void
+-fold_threadgroup_bases(nir_shader *nir, const unsigned len[32], unsigned imageblock_bytes)
++fold_threadgroup_bases(nir_shader *nir, const unsigned len[32], unsigned pixel_bytes, const unsigned imageblock[2])
+ {
+-   /* (an explicit imageblock comes first, its size the group's: nir_air.h) */
+-   struct threadgroup_bases tb = { { ALIGN_POT(imageblock_bytes, 16) } };
++   /* (an explicit imageblock comes first) */
++   struct threadgroup_bases tb = { .base = { ALIGN_POT(pixel_bytes * imageblock[0] * imageblock[1], 16) },
++                                   .imageblock = { imageblock[0], imageblock[1] } };
+    for (unsigned k = 1; k < 32; k++)
+       tb.base[k] = tb.base[k - 1] + ALIGN_POT(len ? len[k - 1] : 0, 16);
+    NIR_PASS(_, nir, nir_shader_intrinsics_pass, fold_threadgroup_base,
+@@ -1146,6 +1153,70 @@
     return true;
  }
  
@@ -89,7 +167,16 @@ diff -ru a/air_metal.c b/air_metal.c
  /* which attachments a fragment stage reads with a framebuffer fetch, one bit each */
  static unsigned
  fbfetch_mask(nir_shader *nir)
-@@ -1318,7 +1385,10 @@
+@@ -1199,7 +1270,7 @@
+    if (nir->info.stage == MESA_SHADER_FRAGMENT)
+       NIR_PASS(_, nir, nir_lower_is_helper_invocation);
+    /* (a compile that gave no lengths: compute_state_for folds the real ones first) */
+-   fold_threadgroup_bases(nir, NULL, 0);
++   fold_threadgroup_bases(nir, NULL, 0, (const unsigned[2]){ 1, 1 });
+    fold_grid_threads(nir, -1);
+    fold_buffer_ids(nir, NULL);
+    NIR_PASS(_, nir, nir_shader_intrinsics_pass, fold_tess_level_instr,
+@@ -1318,7 +1389,10 @@
        NIR_PASS(_, nir, nir_lower_io, nir_var_shader_in | nir_var_shader_out,
                 type_size_vec4, nir_lower_io_use_interpolated_input_intrinsics);
     if (screen->finalize_nir && strncmp(screen->get_name(screen), "llvmpipe", 8) == 0) {
@@ -100,7 +187,7 @@ diff -ru a/air_metal.c b/air_metal.c
        /* llvmpipe compiles the bound samplers' states into the shader variant, for the
         * samplers info.samplers_used names; one it does not name samples with defaults
         * (repeat), which was every constexpr sampler of the frontend's (glassref, 28 Oct).
-@@ -1668,6 +1738,10 @@
+@@ -1668,6 +1742,10 @@
        goto fail;
     }
  
@@ -111,7 +198,7 @@ diff -ru a/air_metal.c b/air_metal.c
     device->nir_options = device->screen->nir_options[MESA_SHADER_COMPUTE];
     if (!device->nir_options) {
        say(why, why_size, "%s takes no NIR, so no Metal shader can be given to it",
-@@ -2769,6 +2843,24 @@
+@@ -2769,6 +2847,24 @@
     return t;
  }
  
@@ -136,7 +223,7 @@ diff -ru a/air_metal.c b/air_metal.c
  void
  rwa_texture_destroy(struct rwa_texture *texture)
  {
-@@ -2933,6 +3025,7 @@
+@@ -2933,6 +3029,7 @@
                           "into it", texture->format_name, texture->res->nr_samples);
        return -1;
     }
@@ -144,7 +231,7 @@ diff -ru a/air_metal.c b/air_metal.c
     if (!texture_box(texture, level, layer, origin, size, &box, why, why_size) ||
         !caller_stride(texture, &box, stride, &row, why, why_size))
        return -1;
-@@ -2990,6 +3083,7 @@
+@@ -2990,6 +3087,7 @@
            texture->res->nr_samples);
        return -1;
     }
@@ -152,7 +239,34 @@ diff -ru a/air_metal.c b/air_metal.c
     if (!texture_box(texture, level, layer, origin, size, &box, why, why_size) ||
         !caller_stride(texture, &box, stride, &row, why, why_size))
        return -1;
-@@ -4989,14 +5083,13 @@
+@@ -4308,6 +4406,7 @@
+    if (compute->cso && compute->cso_block[0] == block[0] &&
+        compute->cso_block[1] == block[1] && compute->cso_block[2] == block[2] &&
+        compute->cso_guarded == guarded &&
++       !memcmp(compute->cso_imageblock, compute->imageblock, sizeof(compute->imageblock)) &&
+        (!compute->info.compares_buffers ||
+         !memcmp(compute->cso_buffer_ids, compute->buffer_ids, sizeof(compute->buffer_ids))) &&
+        (!bases || !memcmp(compute->cso_tg_len, compute->threadgroup_len,
+@@ -4328,8 +4427,8 @@
+    cs->info.workgroup_size[1] = block[1];
+    cs->info.workgroup_size[2] = block[2];
+    cs->info.workgroup_size_variable = false;
+-   fold_threadgroup_bases(cs, compute->threadgroup_len,
+-                          compute->info.imageblock_pixel_bytes * block[0] * block[1]);
++   fold_threadgroup_bases(cs, compute->threadgroup_len, compute->info.imageblock_pixel_bytes,
++                          compute->imageblock[0] ? compute->imageblock : block);
+    fold_grid_threads(cs, grid_slot);
+    fold_buffer_ids(cs, compute->buffer_ids);
+    if (guarded)
+@@ -4375,6 +4474,7 @@
+    compute->cso_block[0] = block[0];
+    compute->cso_block[1] = block[1];
+    compute->cso_block[2] = block[2];
++   memcpy(compute->cso_imageblock, compute->imageblock, sizeof(compute->imageblock));
+    memcpy(compute->cso_tg_len, compute->threadgroup_len, sizeof(compute->threadgroup_len));
+    compute->cso_guarded = guarded;
+    memcpy(compute->cso_buffer_ids, compute->buffer_ids, sizeof(compute->buffer_ids));
+@@ -4989,14 +5089,13 @@
        if (r->level_bias) {
           int64_t at_bias = (int64_t)*level + r->level_bias;
           if (at_bias < 0) {
@@ -170,7 +284,7 @@ diff -ru a/air_metal.c b/air_metal.c
     if (*level > t->res->last_level) {
        say(why, why_size, "%s writes image %u at mip level %u, and the %s bound there has %u",
            name, r->index, *level, t->format_name, t->res->last_level + 1);
-@@ -5045,7 +5138,7 @@
+@@ -5045,7 +5144,7 @@
        struct pipe_constant_buffer cdata = {
           .user_buffer = info->constant_data, .buffer_size = info->constant_data_size,
        };
@@ -179,7 +293,7 @@ diff -ru a/air_metal.c b/air_metal.c
     }
  
     for (unsigned i = 0; i < info->num_resources; i++) {
-@@ -5215,7 +5308,7 @@
+@@ -5215,7 +5314,7 @@
              cb.buffer_offset = 0;
              cb.buffer_size = (unsigned)want;
           }
@@ -188,7 +302,7 @@ diff -ru a/air_metal.c b/air_metal.c
           break;
        }
  
-@@ -5231,6 +5324,8 @@
+@@ -5231,6 +5330,8 @@
           if (!t->view) {
              struct pipe_sampler_view tmpl = { 0 };
              u_sampler_view_default_template(&tmpl, t->res, TEXFMT(t));
@@ -197,7 +311,7 @@ diff -ru a/air_metal.c b/air_metal.c
              t->view = pipe->create_sampler_view(pipe, t->res, &tmpl);
              if (!t->view) {
                 say(why, why_size, "%s would not make a sampler view of the %s bound at "
-@@ -5248,6 +5343,10 @@
+@@ -5248,6 +5349,10 @@
           if (t && image_view_level(r, bindings, table, table_count, t, name, &level, why,
                                     why_size) != 0)
              return -1;
@@ -208,7 +322,7 @@ diff -ru a/air_metal.c b/air_metal.c
           images[r->index] = (struct pipe_image_view){
              .resource = t->res,
              .format = TEXFMT(t),
-@@ -5465,7 +5564,7 @@
+@@ -5465,7 +5570,7 @@
           continue;
        fb.cbufs[i].texture = color[i]->res;
        fb.cbufs[i].format = TEXFMT(color[i]);
@@ -217,7 +331,7 @@ diff -ru a/air_metal.c b/air_metal.c
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = color_layer ? color_layer[i] : 0;
     }
     if (depth) {
-@@ -5523,6 +5622,8 @@
+@@ -5523,6 +5628,8 @@
     enum pipe_format sf = src->res->format, df = dst->res->format;
     struct pipe_box box;
  
@@ -226,7 +340,7 @@ diff -ru a/air_metal.c b/air_metal.c
     if (src_level > src->res->last_level || dst_level > dst->res->last_level) {
        say(why, why_size, "a copy from level %u of %u to level %u of %u", src_level,
            src->res->last_level + 1, dst_level, dst->res->last_level + 1);
-@@ -5596,6 +5697,7 @@
+@@ -5596,6 +5703,7 @@
     struct pipe_box box;
     unsigned depth = MAX2(size[2], 1u);
  
@@ -234,7 +348,32 @@ diff -ru a/air_metal.c b/air_metal.c
     u_box_3d(origin[0], origin[1], layer_or_z(texture, slice, origin[2]), size[0], size[1], depth,
              &box);
     if (!buffer->map || offset + bytes_per_image * (depth - 1) + bytes_per_row * size[1] >
-@@ -5819,7 +5921,7 @@
+@@ -5656,6 +5764,13 @@
+ }
+ 
+ void
++rwa_imageblock_size(struct rwa_compute *compute, unsigned width, unsigned height)
++{
++   compute->imageblock[0] = height ? width : 0;
++   compute->imageblock[1] = width ? height : 0;
++}
++
++void
+ rwa_threadgroup_memory_at(struct rwa_compute *compute, unsigned index, unsigned bytes)
+ {
+    if (index < 32)
+@@ -5729,8 +5844,8 @@
+    }
+    /* every buffer up to the last the kernel takes, each rounded up as its base was, after
+     * an explicit imageblock of a pixel per thread of the group's x by y */
+-   variable_shared = ALIGN_POT(compute->info.imageblock_pixel_bytes * group_size[0] *
+-                               group_size[1], 16);
++   const unsigned *ib = compute->imageblock[0] ? compute->imageblock : group_size;
++   variable_shared = ALIGN_POT(compute->info.imageblock_pixel_bytes * ib[0] * ib[1], 16);
+    for (unsigned k = 0; k < 32; k++)
+       if (compute->info.threadgroup_buffers >> k)
+          variable_shared += ALIGN_POT(compute->threadgroup_len[k], 16);
+@@ -5819,7 +5934,7 @@
        struct pipe_constant_buffer cb = {
           .user_buffer = compute->grid_words, .buffer_size = 16,
        };
@@ -243,7 +382,7 @@ diff -ru a/air_metal.c b/air_metal.c
                                  &cb);
     }
  
-@@ -7458,6 +7560,8 @@
+@@ -7458,6 +7573,8 @@
  
     /* (after the lookup: the stage as this library hands it over is the key, and finalising it --
      * a function of that and of the screen alone -- is part of what a hit saves) */
@@ -252,7 +391,7 @@ diff -ru a/air_metal.c b/air_metal.c
     finalize_for_gallium(clone, device->screen);
     /* softpipe runs TGSI, whose register numbers are 16 bits: nir_to_tgsi numbers every element
      * of a local array as a register of its own before it allocates them, and past 32767 the
-@@ -9523,6 +9627,7 @@
+@@ -9523,6 +9640,7 @@
        fb.cbufs[i].texture = draw->color[i]->res;
        fb.cbufs[i].format = TEXFMT(draw->color[i]);
        fb.cbufs[i].level = draw->color_level ? draw->color_level[i] : 0;
@@ -260,7 +399,7 @@ diff -ru a/air_metal.c b/air_metal.c
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = draw->color_layer ? draw->color_layer[i] : 0;
     }
     if (draw->depth) {
-@@ -9674,6 +9779,7 @@
+@@ -9674,6 +9792,7 @@
           continue;
        struct pipe_resource *src = draw->color[i]->res;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -268,7 +407,7 @@ diff -ru a/air_metal.c b/air_metal.c
        unsigned layer = draw->color_layer ? draw->color_layer[i] : 0;
        struct pipe_resource tmpl = {
           .target = PIPE_TEXTURE_2D, .format = src->format,
-@@ -9766,6 +9872,7 @@
+@@ -9766,6 +9885,7 @@
        if (!fetch_views[i] || !((draw->clear_colors ? draw->clear_mask : draw->clear_color ? ~0u : 0) & (1u << i)))
           continue;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -276,7 +415,7 @@ diff -ru a/air_metal.c b/air_metal.c
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
-@@ -9851,7 +9958,9 @@
+@@ -9851,7 +9971,9 @@
      * a context still holding a surface of a freed resource is the same trap as a bound
      * sampler state (rwa_sampler_destroy).
      */
@@ -300,6 +439,15 @@ diff -ru a/air_metal.h b/air_metal.h
  struct rwa_texture *rwa_texture_from_surface(struct rwa_device *device,
  					     const struct rwa_texture_shape *shape,
  					     int surface_id, unsigned offset,
+@@ -615,6 +618,8 @@
+ /* ... and at any index: a kernel's buffer n starts where buffers 0..n-1 end, each rounded up
+  * to 16 bytes, so the lengths of all of them are what its code is compiled with. */
+ void rwa_threadgroup_memory_at(struct rwa_compute *compute, unsigned index, unsigned bytes);
++/* The imageblock of the dispatches that follow (Metal's -setImageblockWidth:height:); 0, 0: one pixel per thread. */
++void rwa_imageblock_size(struct rwa_compute *compute, unsigned width, unsigned height);
+ /* The threads the dispatches that follow ask for, Metal's -dispatchThreads: -- NULL or zeros
+  * for whole groups. When the groups given do not divide them, the last groups are partial: the
+  * kernel runs behind `thread_position_in_grid < threads`, and [[threads_per_grid]] is the
 diff -ru a/air_to_nir.c b/air_to_nir.c
 --- a/air_to_nir.c
 +++ b/air_to_nir.c
@@ -335,7 +483,16 @@ diff -ru a/air_to_nir.c b/air_to_nir.c
 diff -ru a/nir_air.h b/nir_air.h
 --- a/nir_air.h
 +++ b/nir_air.h
-@@ -373,6 +373,9 @@
+@@ -173,6 +173,8 @@
+ };
+ 
+ #define AIR_THREADGROUP_BASE_INPUT 0x7a00
++/* Words 32 and 33 at that base: the width and height of the kernel's imageblock. */
++#define AIR_IMAGEBLOCK_SIZE_WORD 32
+ /* The threads a dispatch asked for, a uvec3 (Metal's [[threads_per_grid]]): a kernel input at
+  * this .base, which a runtime replaces -- with the groups times their size for a dispatch of
+  * whole groups, or with the count it was given for one that is not (Metal's
+@@ -373,6 +375,9 @@
  unsigned air_module_function_constants(void *mem_ctx, const void *bitcode, size_t size,
                                         struct air_constant_value **out);
  

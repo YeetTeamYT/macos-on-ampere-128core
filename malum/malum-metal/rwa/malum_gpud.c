@@ -1183,6 +1183,7 @@ static void on_compute(const struct mg_compute *m, const uint8_t *data) {
         smp[i] = sampler_for(m->smp[i]);
     for (unsigned i = 0; i < 8; i++)
         if (m->tgmem[i]) rwa_threadgroup_memory_at(k->c, i, m->tgmem[i]);
+    rwa_imageblock_size(k->c, m->imageblock & 0xffff, m->imageblock >> 16);
     rwa_grid_threads(k->c, m->threads[0] ? m->threads : NULL);
     struct rwa_bindings b = {.buffers = buf, .buffer_count = 16, .textures = tex, .texture_count = 16,
                              .samplers = smp, .sampler_count = 16};

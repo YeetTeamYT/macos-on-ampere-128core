@@ -104,7 +104,7 @@ struct mg_compute {
     uint32_t tgmem[8];   /* threadgroup memory lengths */
     uint32_t buf_len[16];
     uint32_t smp[16]; /* MG_SAMPLER() */
-    uint32_t pad;
+    uint32_t imageblock; /* width | height << 16; 0: one pixel per thread */
     uint64_t tex[16];
 };
 struct mg_copy {
