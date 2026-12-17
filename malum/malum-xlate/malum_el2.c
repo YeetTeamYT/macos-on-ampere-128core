@@ -29,16 +29,27 @@ static struct malum_handoff g_handoff; /* copied from x0 by el2_main() */
 #ifdef TARGET_ALTRA
 #define KERNEL_ENTRY_PA g_handoff.kernel_entry_pa
 #define BOOT_ARGS_PA g_handoff.boot_args_pa
-/* XNU identifies CPUs and GIC redistributors by MPIDR_EL1[15:0], which is not unique on Altra
- * (cores differ in Aff2), so only the boot CPU can run until that is patched. */
-#define MAX_CPUS 1
+/* XNU identifies CPUs by MPIDR_EL1[15:0], which repeats on Altra (cores differ in Aff2). A CPU's ID here, and in
+ * the VMPIDR_EL2 and DeviceTree XNU sees, is the index of its GIC redistributor. */
+#define MAX_CPUS 128
+#define GICR_FRAME_SIZE 0x20000ULL
+static uint32_t g_cpu_affinity[MAX_CPUS]; /* GICR_TYPER[63:32]: Aff3.Aff2.Aff1.Aff0 */
+static uint64_t g_cpu_count;
+static uint64_t g_ram_start, g_ram_end;
+#define XNU_RAM_START g_ram_start
+#define XNU_RAM_END g_ram_end
 #else
 #define KERNEL_ENTRY_PA (0x43004000ULL + (0x09ed0480ULL - 0x07004000ULL))
 #define BOOT_ARGS_PA    0x48280000ULL
 #define RAMDISK_PA 0x48400000ULL       /* malum_pack.py RD_PA */
 #define RAMDISK_STAGE_PA 0x08000000ULL /* malum_pack.py INITRD_STAGE_PA */
+#define XNU_RAM_START 0x40000000ULL
+#define XNU_RAM_END 0x200000000ULL
 #define MAX_CPUS        4
 #endif
+
+/* Physical address of an unslid kernelcache address */
+#define XNU_PA(va) (KERNEL_ENTRY_PA + ((va) - 0xfffffe0009ed0480ULL))
 
 #define HCR_IMO   (1ULL << 4)
 #define HCR_VI    (1ULL << 7)
@@ -233,7 +244,7 @@ static void el2_setup_cpu(uint64_t cpu_id) {
     __asm__ volatile("isb");
 }
 
-#ifdef TARGET_PI5
+#if defined(TARGET_PI5) || defined(TARGET_ALTRA)
 /* Clean physical address range [pa, pa+len) from CPU0's PIPT L1/L2/L3 caches to PoC
  * so secondary Cortex-A76 cores starting with SCTLR_EL1.M=0 (non-cacheable) see
  * CPU0's ResetHandlerData, CpuDataEntries, cpu_data_t, const_boot_args, and cpu_ttep! */
@@ -248,10 +259,10 @@ static void el2_clean_poc_range(uint64_t pa, uint64_t len) {
 }
 
 static void el2_flush_xnu_smp_handoff(void) {
-    const uint64_t reset_data_pa = 0x43890000ULL;
-    const uint64_t boot_args_pa  = 0x438a4c40ULL;
-    const uint64_t boot_pt_pa    = 0x438a8000ULL;
-    const uint64_t cpu_ttep_pa   = 0x43930000ULL;
+    const uint64_t reset_data_pa = XNU_PA(0xfffffe0007890000ULL);
+    const uint64_t boot_args_pa  = XNU_PA(0xfffffe00078a4c40ULL);
+    const uint64_t boot_pt_pa    = XNU_PA(0xfffffe00078a8000ULL);
+    const uint64_t cpu_ttep_pa   = XNU_PA(0xfffffe0007930000ULL);
 
     el2_clean_poc_range(reset_data_pa, 0x100ULL);
     el2_clean_poc_range(boot_args_pa,  0x1000ULL);
@@ -259,11 +270,11 @@ static void el2_flush_xnu_smp_handoff(void) {
     el2_clean_poc_range(cpu_ttep_pa,   0x100ULL);
 
     uint64_t entries_pa = *(volatile uint64_t *)(reset_data_pa + 8ULL);
-    if (entries_pa >= 0x40000000ULL && entries_pa < 0x200000000ULL) {
+    if (entries_pa >= XNU_RAM_START && entries_pa < XNU_RAM_END) {
         el2_clean_poc_range(entries_pa, 0x200ULL);
         for (uint32_t i = 0; i < 32u; ++i) {
             uint64_t cd_pa = *(volatile uint64_t *)(entries_pa + (uint64_t)i * 16ULL);
-            if (cd_pa >= 0x40000000ULL && cd_pa < 0x200000000ULL) {
+            if (cd_pa >= XNU_RAM_START && cd_pa < XNU_RAM_END) {
                 el2_clean_poc_range(cd_pa, 0x1000ULL);
             }
         }
@@ -271,6 +282,10 @@ static void el2_flush_xnu_smp_handoff(void) {
 }
 #endif
 
+#ifdef TARGET_ALTRA
+/* Hidden, so its address is PC-relative: the stub does not run where it is linked. */
+__attribute__((visibility("hidden")))
+#endif
 extern void el2_secondary_trampoline(void);
 
 static inline uint64_t psci_smc4(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
@@ -287,6 +302,8 @@ void el2_handle_unhandled(TrapFrame *tf);
 #ifdef TARGET_ALTRA
 static void el2_vgic_irq(TrapFrame *tf);
 static void el2_vgic_sgi(uint64_t val);
+static void el2_vgic_start(void);
+static uint64_t el2_mpidr(uint64_t cpu);
 /* ESR_EL2.ISS for "msr icc_sgi1r_el1, xN", without the register number */
 #define ISS_MSR_ICC_SGI1R ((3u << 20) | (5u << 17) | (12u << 10) | (11u << 1))
 #endif
@@ -354,7 +371,11 @@ void el2_handle_sync(TrapFrame *tf) {
             uart_puts("[EL2 SMP] PSCI_CPU_ON cpu="); uart_hex(target);
             uart_puts(" entry="); uart_hex(entry);
             uart_puts(" ctx="); uart_hex(ctx); uart_puts("\n");
+#ifdef TARGET_ALTRA
+            if (target < g_cpu_count && target != el2_current_cpu()) {
+#else
             if (target > 0 && target < MAX_CPUS) {
+#endif
                 g_cpu_ctx[target] = ctx;
                 __asm__ volatile("dmb ishst" ::: "memory");
                 g_cpu_entry[target] = entry;
@@ -365,6 +386,9 @@ void el2_handle_sync(TrapFrame *tf) {
 #ifdef TARGET_PI5
                 el2_flush_xnu_smp_handoff();
                 uint64_t psci_mpidr = target << 8; /* BCM2712 Cortex-A76 uses Aff1 = core ID */
+#elif defined(TARGET_ALTRA)
+                el2_flush_xnu_smp_handoff();
+                uint64_t psci_mpidr = el2_mpidr(target);
 #else
                 uint64_t psci_mpidr = target;
 #endif
@@ -495,6 +519,9 @@ void el2_secondary_main(uint64_t cpu_id) {
     uint64_t entry = g_cpu_entry[cpu_id];
     uint64_t ctx   = g_cpu_ctx[cpu_id];
     el2_setup_cpu(cpu_id);
+#ifdef TARGET_ALTRA
+    el2_vgic_start();
+#endif
     uart_puts("[EL2 SMP] Secondary CPU online -> EL1 cpu="); uart_hex(cpu_id); uart_puts("\n");
     enter_el1_kernel(entry, ctx);
 }
@@ -583,13 +610,36 @@ static inline void gic_deactivate(uint64_t intid) {
     __asm__ volatile("msr S3_0_C12_C11_1, %0\nisb" ::"r"(intid)); /* ICC_DIR_EL1 */
 }
 
+static inline uint64_t gicr_frame(uint64_t cpu) {
+    return g_handoff.gicr_pa + cpu * GICR_FRAME_SIZE;
+}
+
+static uint64_t el2_mpidr(uint64_t cpu) {
+    uint64_t aff = g_cpu_affinity[cpu];
+    return (aff & 0xffffffULL) | ((aff >> 24) << 32);
+}
+
+/* Records every redistributor's affinity and returns this CPU's index. */
+static uint64_t el2_find_cpus(void) {
+    uint64_t mpidr = 0, self = MAX_CPUS;
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
+    for (uint64_t i = 0; i < MAX_CPUS && i < g_handoff.gicr_size / GICR_FRAME_SIZE; ++i) {
+        uint64_t typer = *(volatile uint64_t *)(uintptr_t)(gicr_frame(i) + 8); /* GICR_TYPER */
+        g_cpu_affinity[i] = (uint32_t)(typer >> 32);
+        g_cpu_count = i + 1;
+        if (el2_mpidr(i) == (mpidr & 0xff00ffffffULL)) self = i;
+        if (typer & (1ULL << 4)) break; /* Last */
+    }
+    return self;
+}
+
 static void el2_vgic_start(void) {
-    const uint64_t sgi = g_handoff.gicr_pa + 0x10000;
+    const uint64_t gicr = gicr_frame(el2_current_cpu()), sgi = gicr + 0x10000;
     uint64_t v = 0;
 
     *mmio32(g_handoff.gicd_pa) |= (1u << 4) | (1u << 1); /* GICD_CTLR: ARE_NS, EnableGrp1A */
-    *mmio32(g_handoff.gicr_pa + 0x14) &= ~(1u << 1);     /* GICR_WAKER.ProcessorSleep */
-    while (*mmio32(g_handoff.gicr_pa + 0x14) & (1u << 2)) {
+    *mmio32(gicr + 0x14) &= ~(1u << 1);                  /* GICR_WAKER.ProcessorSleep */
+    while (*mmio32(gicr + 0x14) & (1u << 2)) {
     }
     *mmio32(sgi + 0x180) = 0xffffffffu; /* GICR_ICENABLER0: XNU enables what it wants */
     for (uint32_t i = 0; i < 8u; ++i)
@@ -637,14 +687,22 @@ static void el2_vgic_inject(uint64_t intid) {
     if (intid < 16u) gic_deactivate(intid);
 }
 
-/* XNU's SGIs trap while IMO is set. Only the boot CPU runs, so only an SGI to itself matters. */
+/* XNU's SGIs trap while IMO is set. Its target is RS * 16 plus a bit of the target list, which is our CPU ID. */
 static void el2_vgic_sgi(uint64_t val) {
-    uint64_t mpidr = 0;
-    if ((val & (1ULL << 40)) || !(val & 1u)) return; /* IRM: everyone else; or not in the target list */
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    val = (val & (0xfULL << 24)) | 1u | ((mpidr >> 8 & 0xffu) << 16) | ((mpidr >> 16 & 0xffu) << 32) |
-          ((mpidr >> 32 & 0xffu) << 48);
-    __asm__ volatile("msr S3_0_C12_C11_5, %0\nisb" ::"r"(val)); /* ICC_SGI1R_EL1 */
+    if (val & (1ULL << 40)) { /* IRM: every other CPU. XNU's sendIPI never sets it. */
+        uart_puts("[ALTRA-EL2] vgic: dropped a broadcast SGI\n");
+        return;
+    }
+    __asm__ volatile("dsb ishst" ::: "memory");
+    for (uint64_t bit = 0; bit < 16u; ++bit) {
+        uint64_t cpu = ((val >> 44) & 0xfu) * 16u + bit;
+        if (!(val & (1ULL << bit)) || cpu >= g_cpu_count) continue;
+        uint64_t aff = g_cpu_affinity[cpu];
+        uint64_t sgi = (val & (0xfULL << 24)) | (1ULL << (aff & 0xfu)) | ((aff >> 8 & 0xffu) << 16) |
+                       ((aff >> 16 & 0xffu) << 32) | ((aff >> 4 & 0xfu) << 44) | ((aff >> 24) << 48);
+        __asm__ volatile("msr S3_0_C12_C11_5, %0" ::"r"(sgi)); /* ICC_SGI1R_EL1 */
+    }
+    __asm__ volatile("isb");
 }
 
 #ifdef MALUM_EL2_WATCH
@@ -671,7 +729,7 @@ static void el2_watch_arm(void) {
 }
 
 static void el2_watch_start(void) {
-    const uint64_t sgi = g_handoff.gicr_pa + 0x10000;
+    const uint64_t gicr = gicr_frame(el2_current_cpu()), sgi = gicr + 0x10000;
 
     *mmio32(sgi + 0x100) = 1u << WATCH_INTID; /* GICR_ISENABLER0 */
 
@@ -691,7 +749,7 @@ static void el2_watch_start(void) {
     __asm__ volatile("mrs %0, cnthp_ctl_el2" : "=r"(v));
     el2_print_reg("  CNTHP_CTL_EL2", v);
     el2_print_reg("  GICD_CTLR", *mmio32(g_handoff.gicd_pa));
-    el2_print_reg("  GICR_WAKER", *mmio32(g_handoff.gicr_pa + 0x14));
+    el2_print_reg("  GICR_WAKER", *mmio32(gicr + 0x14));
     el2_print_reg("  GICR_IGROUPR0", *mmio32(sgi + 0x080));
     el2_print_reg("  GICR_ISENABLER0", *mmio32(sgi + 0x100));
     el2_print_reg("  GICR_ISPENDR0", *mmio32(sgi + 0x200));
@@ -817,7 +875,20 @@ void el2_main(void) {
     uart_puts(" CNTFRQ="); uart_hex(cntfrq); uart_puts("\n");
 #endif
 
+#ifdef TARGET_ALTRA
+    const uint64_t self = el2_find_cpus();
+    el2_print_reg("redistributors", g_cpu_count);
+    el2_print_reg("boot CPU's redistributor", self);
+    if (self == MAX_CPUS) {
+        for (;;)
+            __asm__ volatile("wfe");
+    }
+    g_ram_start = *(volatile uint64_t *)(uintptr_t)(BOOT_ARGS_PA + 16); /* boot_args.physBase, memSize */
+    g_ram_end = g_ram_start + *(volatile uint64_t *)(uintptr_t)(BOOT_ARGS_PA + 24);
+    el2_setup_cpu(self);
+#else
     el2_setup_cpu(0);
+#endif
 #ifdef MALUM_EL2_RAMDISK_CHECK
     el2_check_ramdisk();
 #endif

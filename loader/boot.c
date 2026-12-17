@@ -9,6 +9,7 @@
 
 #define PAGE 4096
 #define GICR_TYPER 0x8
+#define GICR_FRAME_SIZE 0x20000ULL
 #define MPIDR_AFFINITY 0xff00ffffffULL
 
 extern void enter_stub(u64 stub, u64 handoff) __attribute__((noreturn));
@@ -68,11 +69,11 @@ static int board_matches(const struct malum_payload *p)
 	ok &= check("GICD", gicd, p->board_gicd_pa);
 	ok &= check("MPIDR", mpidr, p->board_mpidr);
 	ok &= check("CNTFRQ", sysreg(CNTFRQ_EL0), p->board_cntfrq_hz);
-	if (p->board_gicr_pa < gicr || p->board_gicr_pa >= gicr + gicr_len) {
-		print("GICR %x is outside the MADT range\n", p->board_gicr_pa);
+	ok &= check("GICR", gicr, p->board_gicr_pa);
+	ok &= check("GICR size", gicr_len, p->board_gicr_size);
+	if (!ok || p->board_boot_frame >= gicr_len / GICR_FRAME_SIZE)
 		return 0;
-	}
-	typer = *(volatile u64 *)(p->board_gicr_pa + GICR_TYPER);
+	typer = *(volatile u64 *)(gicr + p->board_boot_frame * GICR_FRAME_SIZE + GICR_TYPER);
 	/* TYPER[63:32] is Aff3..Aff0; MPIDR keeps Aff3 in bits 39:32. */
 	affinity = (typer >> 32 & 0xffffff) | (typer >> 56) << 32;
 	ok &= check("GICR affinity", affinity, mpidr);
