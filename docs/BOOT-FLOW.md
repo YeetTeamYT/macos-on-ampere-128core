@@ -5,8 +5,8 @@ UEFI firmware
   └─ BootNext → EFI/malum/MalumAmpere.efi        (this repo, loader/)
        1. read the header of EFI/malum/payload.bin; if there is no payload, print the inventory instead
        2. refuse to boot unless ACPI and the CPU match the payload's board values
-       3. reserve the payload's memory region and read each segment to its physical address
-       4. ExitBootServices(), clean the caches, MMU off
+       3. reserve the memory the payload fills and read each segment to its physical address
+       4. check that the rest of XNU's memory becomes free, ExitBootServices(), clean the caches, MMU off
        5. jump to the EL2 stub at EL2, x0 = handoff struct
   └─ Malum EL2 stub (TARGET_ALTRA)                (this repo, malum/malum-xlate/malum_el2.c)
        HCR_EL2.VM=0, print the registers, set up the virtual GIC interface, drop to EL1
