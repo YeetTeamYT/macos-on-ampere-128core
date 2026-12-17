@@ -13,7 +13,7 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 
 | Component | License | Use | Status |
 |---|---|---|---|
-| [Project Malum](third_party/ProjectMalum) | MIT (© cam396) | Submodule, separate work | OK |
+| [Project Malum](https://github.com/Cam396/ProjectMalum) | MIT (© 2026 cam396) | Files copied into [malum/](malum/README.md) with its license; submodule for reference only | OK |
 | Malum's `patches/` (ravynOS/XNU, hfsprogs) | APSL-2.0 | Not used here | ⚠️ APSL-2.0 is GPL-incompatible: never copy into GPL files |
 | Malum's `patches/` (QEMU) | GPL-2.0(-or-later) | Not used here | Don't copy GPL-2.0-only code |
 | Malum's EFI loader patch (ravynOS/EDK2) | BSD-2-Clause-Patent | Possible reference for the loader | OK with GPLv3 |
