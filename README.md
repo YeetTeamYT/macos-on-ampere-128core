@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** the loader boots and prints the board inventory (M1). macOS does not boot yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** the loader starts Malum's EL2 stub, which enters XNU (M2). XNU prints nothing yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
@@ -50,7 +50,7 @@ git clone --recurse-submodules https://github.com/geerlingguy/macos-on-ampere.gi
 On **astra-jump** (Pi OS Trixie 64-bit):
 
 ```bash
-sudo apt update && sudo apt install -y git tmux ipmitool sshpass rsync shellcheck gh && \
+sudo apt update && sudo apt install -y git tmux ipmitool sshpass rsync shellcheck gh gcc clang lld llvm clang-format && \
 curl -fsSL https://claude.ai/install.sh | bash && \
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
@@ -74,7 +74,14 @@ Then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
 On **astra** (Linux), the loader builds natively:
 
 ```bash
-sudo apt install -y build-essential gnu-efi efibootmgr
+sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1
+```
+
+Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, then extract the kernelcache, DeviceTree and TrustCaches once from astra-jump:
+
+```bash
+source harness/lib.sh && rsync -a --exclude .git --exclude build third_party/ProjectMalum/ "$ASTRA:ProjectMalum/" && \
+ssh "$ASTRA" 'cd ProjectMalum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw'
 ```
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
@@ -95,8 +102,11 @@ If boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional:
 
 ```bash
 harness/astra-build                     # build the loader on the Astra → build/efi/
+harness/astra-pack [XNU_BOOT_ARGS]      # translate the kernel and pack payload.bin → build/efi/
 harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
 ```
+
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. Without a `payload.bin`, the loader prints the board inventory.
 
 Each run writes `logs/NAME-YYYYMMDD-HHMMSS.log`. Pieces: `astra-power`, `astra-console-log`, `astra-console-send`, `astra-boot`, `astra-wait-linux`. Results go in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
 

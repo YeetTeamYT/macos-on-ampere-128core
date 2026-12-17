@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # vma2 kernelcache notes (26B131)
 
-Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `UniversalMac_27.2.1_26B131_Restore.ipsw`. Nothing here has been booted on the Astra yet. Addresses are unslid kernel virtual addresses; file offset = address - `0xfffffe0007004000`.
+Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `UniversalMac_27.2.1_26B131_Restore.ipsw`. Only the address patch has been booted on the Astra. Addresses are unslid kernel virtual addresses; file offset = address - `0xfffffe0007004000`.
 
 ## Physical address size: needs a patch
 
@@ -17,6 +17,8 @@ The CPU supports 48 bits (`ID_AA64MMFR0_EL1.PARange` = 5). XNU reads that regist
 
 The two data words matter because the kernel compares `TCR_EL1` with a stored value on address space switches and reloads it if they differ. A scan of all of `__TEXT_EXEC` and every aligned data word found no other copies.
 
+Booted in `m2-stub1-20261216-181316`: XNU issued an `hvc` from a kernel virtual address, so its MMU was on with its code above `0x80000000000`. Device mappings are still untested.
+
 Other possible limits checked:
 
 - The early page table code masks block addresses to 48 bits.
@@ -28,6 +30,10 @@ Not ruled out: limits in tables or shifts this scan doesn't recognize, and drive
 ## CPU limit: 32 at most
 
 `cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`.
+
+## CPU identity: boot CPU only, for now
+
+The kernel matches the running CPU to its DeviceTree entry on `MPIDR_EL1[15:0]` (for example at `0xfffffe000a0ab028`), the reset path uses only bits 7:0 (`0xfffffe0009ed0410`), and the GIC driver matches redistributors on 16 bits (`0xfffffe000a7f7b24`). Altra cores differ in Aff2 (bits 23:16), so those bits repeat. `VMPIDR_EL2` can give each core a unique ID, but the redistributors report their real affinity, so `cpus=` above 1 needs a patch there too.
 
 ## Drivers
 

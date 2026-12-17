@@ -19,10 +19,9 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 ## M2 — EL2 handoff
 
-- [ ] Malum `--board altra` target: EL2 stub takes UART/GIC/entry/boot_args addresses from the loader instead of Pi constants; Pi output unchanged.
-- [ ] Loader allocates kernel/TrustCache/DT/boot_args from the memory map, `ExitBootServices()`, enters the stub at EL2.
-
-- [ ] Kernel patch for the Altra target: raise XNU's physical address limit from 40 to 48 bits ([docs/KERNEL.md](docs/KERNEL.md)).
+- [x] Malum `--board altra` target: EL2 stub takes UART/GIC/entry/boot_args addresses from the loader instead of Pi constants; Pi output unchanged.
+- [x] Loader allocates kernel/TrustCache/DT/boot_args from the memory map, `ExitBootServices()`, enters the stub at EL2.
+- [x] Kernel patch for the Altra target: raise XNU's physical address limit from 40 to 48 bits ([docs/KERNEL.md](docs/KERNEL.md)).
 
 **Done when:** EL2 stub banner and register dump on SOL.
 
@@ -30,6 +29,7 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 - [ ] Apple DT built from ACPI: GICv3, PL011, timer frequency, one contiguous DRAM range, 4 CPUs.
 - [ ] XNU prints its early log on SOL with `cpus=1`, then `cpus=4`.
+- [ ] Unique CPU IDs for XNU: it uses `MPIDR_EL1[15:0]`, which repeats on Altra ([docs/KERNEL.md](docs/KERNEL.md)).
 
 **Done when:** XNU reaches "waiting for root device".
 
