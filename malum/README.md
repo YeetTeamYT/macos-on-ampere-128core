@@ -12,6 +12,7 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, for one drive serial, and takes OSKext's lock before registering classes; Pi 5 objects stay byte-identical |
 | `malum-kext/build_malum_kext.py` | Modified: `--altra` added |
 | `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions added |
+| `altra-setup/` | New: setup of the full system on the NVMe. The steps follow Malum's `build_nvme_image.py`; setting the xART role from Linux is [pectin](https://github.com/Cosmo/pectin)'s idea (MIT) |
 | Everything else except this README | Unmodified |
 
 To see our changes to Malum's files, with the submodule checked out:

@@ -48,8 +48,11 @@ say "creating the iSC container"
 before=$(echo /dev/disk*)
 newfs_apfs -v iSCPreboot -R b /dev/disk0s3
 isc=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do # the new container's device appears a moment later
-  for d in /dev/disk*; do case " $before " in *" $d "*) ;; *s[0-9]*) ;; *) isc=$d ;; esac; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do # newfs_apfs may return before the new container's device appears
+  for d in /dev/disk*; do
+    case "$d" in *s[0-9]*) continue ;; esac
+    case " $before " in *" $d "*) ;; *) isc=$d ;; esac
+  done
   [ -z "$isc" ] || break
   sleep 1
 done
