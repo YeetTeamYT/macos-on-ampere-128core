@@ -18,13 +18,13 @@ import pack_altra as pa  # noqa: E402
 
 
 def fake_kernelcache() -> bytearray:
-    kc = bytearray(pa.PA48_PATCHES[0][0] - pa.VMA2_VIRT_BASE + 4)
-    for va, fmt, old, _ in pa.PA48_PATCHES:
+    kc = bytearray(max(va for va, *_ in pa.KERNEL_PATCHES) - pa.VMA2_VIRT_BASE + 8)
+    for va, fmt, old, _ in pa.KERNEL_PATCHES:
         struct.pack_into(fmt, kc, va - pa.VMA2_VIRT_BASE, old)
     return kc
 
 
-class TestPa48(unittest.TestCase):
+class TestKernelPatches(unittest.TestCase):
     def test_only_ips_changes(self) -> None:
         for _, fmt, old, new in pa.PA48_PATCHES:
             if fmt == "<Q":
@@ -36,18 +36,18 @@ class TestPa48(unittest.TestCase):
                 self.assertEqual(((old >> 5) & 0xFFFF, (new >> 5) & 0xFFFF), (0x22, 0x25))
 
     def test_patches_every_site(self) -> None:
-        out = pa.patch_pa48(bytes(fake_kernelcache()))
-        for va, fmt, _, new in pa.PA48_PATCHES:
+        out = pa.patch_kernel(bytes(fake_kernelcache()))
+        for va, fmt, _, new in pa.KERNEL_PATCHES:
             self.assertEqual(struct.unpack_from(fmt, out, va - pa.VMA2_VIRT_BASE)[0], new)
 
     def test_rejects_unexpected_or_short_input(self) -> None:
-        for va, _, _, _ in pa.PA48_PATCHES:
+        for va, _, _, _ in pa.KERNEL_PATCHES:
             kc = fake_kernelcache()
             kc[va - pa.VMA2_VIRT_BASE] ^= 1
             with self.assertRaises(ValueError):
-                pa.patch_pa48(bytes(kc))
+                pa.patch_kernel(bytes(kc))
         with self.assertRaises(ValueError):
-            pa.patch_pa48(bytes(64))
+            pa.patch_kernel(bytes(64))
 
 
 class TestLayout(unittest.TestCase):

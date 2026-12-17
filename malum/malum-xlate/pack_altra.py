@@ -75,11 +75,18 @@ PA48_PATCHES = (
     (0xFFFFFE00078A4778, "<Q", 0x000800226511A511, 0x000800256511A511),
 )
 
+# Altra's console is an SBSA Generic UART (ACPI ARMH0011), which has no UARTCR or UARTLCR_H. XNU's PL011 init
+# does nothing but write those two, so return from it at once; firmware has already configured the port.
+UART_PATCHES = (
+    (0xFFFFFE000A7F9A24, "<I", 0x90002428, 0xD65F03C0),  # adrp x8, ... -> ret
+)
+KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES
 
-def patch_pa48(kc: bytes) -> bytes:
-    """Return kc with 48-bit physical addresses enabled. Raises without a partial result on a mismatch."""
+
+def patch_kernel(kc: bytes) -> bytes:
+    """Return kc with KERNEL_PATCHES applied. Raises without a partial result on a mismatch."""
     out = bytearray(kc)
-    for va, fmt, old, new in PA48_PATCHES:
+    for va, fmt, old, new in KERNEL_PATCHES:
         off = va - VMA2_VIRT_BASE
         if off + struct.calcsize(fmt) > len(kc):
             raise ValueError(f"kernelcache too small for the patch at {va:#x}")
@@ -218,7 +225,7 @@ def main() -> None:
         (HANDOFF_PA, build_handoff()),
         (EL2_PA, build_stub(args.out.parent, args.watch)),
         (PHYS_BASE, tc),
-        (KC_PA, patch_pa48(args.kernelcache.read_bytes())),
+        (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
         (BA_PA, build_boot_args(len(dt), args.extra_args)),
     ])
