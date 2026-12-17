@@ -1,3 +1,4 @@
+SPDX-License-Identifier: MIT
 diff --git a/meson.build b/meson.build
 index 7b656caccd8..dea233b700e 100644
 --- a/meson.build

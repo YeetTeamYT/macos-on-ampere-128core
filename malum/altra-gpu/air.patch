@@ -1,3 +1,4 @@
+SPDX-License-Identifier: MIT
 diff -ru a/air_intrinsics.c b/air_intrinsics.c
 --- a/air_intrinsics.c
 +++ b/air_intrinsics.c

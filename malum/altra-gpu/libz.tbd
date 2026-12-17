@@ -1,4 +1,5 @@
 --- !tapi-tbd
+# SPDX-License-Identifier: MIT
 tbd-version: 4
 targets: [ arm64-macos ]
 install-name: "/usr/lib/libz.1.dylib"
