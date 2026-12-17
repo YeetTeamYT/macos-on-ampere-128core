@@ -130,7 +130,7 @@ static int header_ok(const struct malum_payload *p)
 	if (p->magic != MALUM_PAYLOAD_MAGIC || p->version != MALUM_FORMAT_VERSION ||
 	    !p->segment_count || p->segment_count > MALUM_MAX_SEGMENTS)
 		return 0;
-	if ((base | len) % PAGE || !len || base + len < base || p->clean_size > len)
+	if ((base | len) % PAGE || !len || base + len < base || p->clean_size % PAGE || p->clean_size > len)
 		return 0;
 	for (u32 i = 0; i < p->segment_count; i++)
 		if (!inside(p->segments[i].pa, p->segments[i].size, base, p->clean_size))
@@ -149,7 +149,26 @@ static void clean_to_poc(u64 base, u64 size)
 	__asm__ volatile("dsb sy");
 }
 
-static EFI_STATUS exit_boot_services(EFI_HANDLE image)
+/* Will all of [base, base + len) be free once boot services are gone? Descriptors don't overlap. */
+static int free_after_exit(const u8 *map, u64 size, u64 dsize, u64 base, u64 len)
+{
+	u64 found = 0;
+
+	for (u64 off = 0; off + dsize <= size; off += dsize) {
+		const EFI_MEMORY_DESCRIPTOR *d = (const void *)(map + off);
+		u64 start = d->PhysicalStart, end = start + d->NumberOfPages * PAGE;
+
+		if (!ram_usable(d->Type, 1))
+			continue;
+		start = start > base ? start : base;
+		end = end < base + len ? end : base + len;
+		if (start < end)
+			found += end - start;
+	}
+	return found == len;
+}
+
+static EFI_STATUS exit_boot_services(EFI_HANDLE image, u64 base, u64 len)
 {
 	static u8 map[64 * 1024] __attribute__((aligned(16)));
 	EFI_STATUS s = EFI_ABORTED;
@@ -162,6 +181,8 @@ static EFI_STATUS exit_boot_services(EFI_HANDLE image)
 		s = bs->GetMemoryMap(&size, (void *)map, &key, &dsize, &dver);
 		if (EFI_ERROR(s))
 			return s;
+		if (!free_after_exit(map, size, dsize, base, len))
+			return EFI_NOT_FOUND;
 		s = bs->ExitBootServices(image, key);
 	}
 	return s;
@@ -195,9 +216,10 @@ EFI_STATUS boot_payload(EFI_HANDLE image)
 	print("board matches the payload\n");
 
 	region = p.region_pa;
-	s = bs->AllocatePages(AllocateAddress, EfiLoaderData, p.region_size / PAGE, &region);
+	/* UEFI may still use the rest; exit_boot_services() checks that it becomes free. */
+	s = bs->AllocatePages(AllocateAddress, EfiLoaderData, p.clean_size / PAGE, &region);
 	if (EFI_ERROR(s)) {
-		print("cannot reserve %x +%x\n", p.region_pa, p.region_size);
+		print("cannot reserve %x +%x\n", p.region_pa, p.clean_size);
 		goto close;
 	}
 	for (u32 i = 0; i < p.segment_count; i++) {
@@ -206,7 +228,7 @@ EFI_STATUS boot_payload(EFI_HANDLE image)
 		print("segment %x +%x\n", g->pa, g->size);
 		s = read_at(f, g->file_offset, (void *)g->pa, g->size);
 		if (EFI_ERROR(s)) {
-			bs->FreePages(region, p.region_size / PAGE);
+			bs->FreePages(region, p.clean_size / PAGE);
 			goto close;
 		}
 	}
@@ -214,9 +236,12 @@ EFI_STATUS boot_payload(EFI_HANDLE image)
 
 	print("HCR_EL2 %x SCTLR_EL2 %x\n", sysreg(HCR_EL2), sysreg(SCTLR_EL2));
 	print("leaving UEFI, stub %x handoff %x\n", p.stub_pa, p.handoff_pa);
-	s = exit_boot_services(image);
-	if (EFI_ERROR(s))
+	s = exit_boot_services(image, p.region_pa, p.region_size);
+	if (EFI_ERROR(s)) {
+		if (s == EFI_NOT_FOUND)
+			print("%x +%x is not all free RAM\n", p.region_pa, p.region_size);
 		return s;
+	}
 
 	__asm__ volatile("msr daifset, #0xf");
 	clean_to_poc(p.region_pa, p.clean_size);

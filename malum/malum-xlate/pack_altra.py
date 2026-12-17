@@ -57,7 +57,7 @@ RD_VOLUME_UUID = "D10C5F4D-49C2-499F-96A2-16C7463AC473"
 BASE_VOLUME_UUID = "F8F791DE-D5B6-45E2-8E34-CA058F274722"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
-MAX_RAM_GIB = 251  # free from REGION_PA up while UEFI still runs (M1 inventory)
+MAX_RAM_GIB = 508  # from REGION_PA to the end of RAM (M1 inventory)
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
 
 RTC_IO_OFFSET = ARM_IO_SIZE  # child address of the RTC page, just past the device window

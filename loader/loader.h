@@ -34,4 +34,11 @@ void inventory(void);
 /* Boots \EFI\malum\payload.bin. Returns only if there is none (EFI_NOT_FOUND) or on failure. */
 EFI_STATUS boot_payload(EFI_HANDLE image);
 
+/* RAM that is free now, or after ExitBootServices() if `later`. */
+static inline int ram_usable(u32 type, int later)
+{
+	return type == EfiConventionalMemory ||
+	       (later && type >= EfiLoaderCode && type <= EfiBootServicesData);
+}
+
 #endif
