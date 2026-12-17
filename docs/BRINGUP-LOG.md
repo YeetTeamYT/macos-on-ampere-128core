@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m3-vgic1-20261216-202610` | c8e4b1a | M3 | **First XNU console output** (`Darwin Kernel Version 27.2.0`). Learned: Group 0 GIC access was the hang. Panics on an SError (`esr=0xbe000411`) when `AppleVirtualPlatform` reads a hypervisor device at `0x30010000`. Power cycle, Linux back | Make its three fixed-address mappings fail cleanly |
 | 2026-12-16 | `m3-watch4-20261216-201355` | 65f29c2 | M3 | Hung. Learned: with the UART patch XNU gets through `serial_init`; output stops while it maps the GIC, just before it writes Group 0 registers (`ICC_BPR0_EL1`, `ICC_IGRPEN0_EL1`), which firmware at EL3 may own here. The sampler depends on the GIC too, so it can't prove the CPU stalled. Power cycle, Linux back | Give XNU the virtual GIC interface from EL2 |
 | 2026-12-16 | `m3-sbsa-uart1-20261216-200458` | 1b3a3a5 | M3 | Hung, still silent after the same `hvc`. Learned: XNU's PL011 setup is not the only problem. Power cycle, Linux back | Sample every 2 µs, and reset from EL2 to tell a dead UART from a stalled CPU |
 | 2026-12-16 | `m3-watch3-20261216-195134` | 0aa675a | M3 | Hung (3rd in a row): 100 µs samples follow XNU through early startup, then all output stops during a DeviceTree lookup, shortly before `serial_init`. Power cycle, Linux back | Skip XNU's PL011 setup; needs the owner's OK to boot again |

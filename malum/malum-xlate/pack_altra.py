@@ -80,7 +80,15 @@ PA48_PATCHES = (
 UART_PATCHES = (
     (0xFFFFFE000A7F9A24, "<I", 0x90002428, 0xD65F03C0),  # adrp x8, ... -> ret
 )
-KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES
+# AppleVirtualPlatform maps devices Apple's hypervisor puts at fixed low addresses. Altra has nothing there, so
+# touching them raises an SError. Each function returns 0 when its mapping fails; make it do that at once.
+RETURN_ZERO = 0xD65F03C0_D2800000  # mov x0, #0; ret
+PLATFORM_PATCHES = (
+    (0xFFFFFE0008AA9518, "<Q", 0xD10203FF_D503237F, RETURN_ZERO),  # host interface at 0x30010000
+    (0xFFFFFE0008AB806C, "<Q", 0xD10183FF_D503237F, RETURN_ZERO),  # device at 0x4ffff8
+    (0xFFFFFE0008AB821C, "<Q", 0xD10283FF_D503237F, RETURN_ZERO),  # registers from 0x400000
+)
+KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES
 
 
 def patch_kernel(kc: bytes) -> bytes:

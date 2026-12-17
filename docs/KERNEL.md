@@ -27,9 +27,17 @@ Other possible limits checked:
 
 Not ruled out: limits in tables or shifts this scan doesn't recognize, and drivers that assume 40-bit DMA.
 
-## Console: PL011 setup must be skipped (not booted yet)
+## Console: PL011 setup must be skipped
 
-XNU's PL011 init (`0xfffffe000a7f9a24`) writes only UARTCR (`0x30`) and UARTLCR_H (`0x2c`). The Astra's console is an SBSA UART, which has neither register. In `m3-watch3-20261216-195134` all output stopped shortly before this code was due to run, so these writes are the suspected cause of the hang. `pack_altra.py` replaces the function's first instruction (`90002428`) with `ret`. The EL2 stub prints through the same UART, so that log can't tell a dead UART from a stalled CPU.
+XNU's PL011 init (`0xfffffe000a7f9a24`) writes only UARTCR (`0x30`) and UARTLCR_H (`0x2c`). The Astra's console is an SBSA UART, which has neither register. `pack_altra.py` makes the function return at once. Output then continued past this point (`m3-watch4-20261216-201355`).
+
+## Interrupts: Group 0 goes through EL2
+
+XNU takes its timer as a GIC Group 0 FIQ and writes `ICC_BPR0_EL1` and `ICC_IGRPEN0_EL1`. On Altra, Group 0 belongs to the EL3 firmware, and XNU stopped there. The EL2 stub sets `HCR_EL2.IMO` and `FMO`, so XNU uses the CPU's virtual GIC interface, and passes each physical interrupt on through a list register. With that, XNU printed its first console output (`m3-vgic1-20261216-202610`).
+
+## Hypervisor devices at fixed addresses
+
+`AppleVirtualPlatform` maps `0x30010000`, `0x4ffff8` and registers from `0x400000`, where Apple's hypervisor puts devices. On Altra the first read raised an SError. `pack_altra.py` makes all three functions return their "mapping failed" value.
 
 ## CPU limit: 32 at most
 
