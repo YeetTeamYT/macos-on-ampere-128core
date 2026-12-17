@@ -74,13 +74,23 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [x] Boot framebuffer from GOP (ASPEED VGA) in `boot_args`. `astra-pack --screen` puts the console on it ([screenshot](docs/images/vga-console.png)).
 - [x] WindowServer, Finder and Dock on the VGA, drawn on the CPU by Malum's Metal plug-in (`astra-pack --desktop`). It recognizes WindowServer's shaders by name and size and guesses the rest, so windows and menus land in the wrong place and old pixels stay.
 - [x] Draw correctly: run WindowServer's own shaders with Malum's Metal-over-Gallium daemon, on Gallium **llvmpipe** (multithreaded software rasterizer) instead of V3D ([malum/altra-gpu](malum/altra-gpu/README.md)).
-- [ ] Metal for apps, through the same daemon. CoreImage needs it: without it, Finder's folder icons are blank. [pectin](https://github.com/Cosmo/pectin) (MIT) gives every app a device, reports only what works, and compiles apps' own shaders, including the ones CoreImage stitches together.
 - [x] USB keyboard and mouse.
 - [x] Screenshots of the Astra's VGA: `harness/astra-screenshot`, from the BMC's remote screen. A GL.iNet Comet Pro (PiKVM API, through a VGA-to-HDMI converter) would also do.
 
 **Done when:** Finder and Dock visible on the Astra's VGA, screenshot in the bring-up log. Met (`desktop7-20261217-070244`); windows, toolbars and glass are drawn right since `gpu12-20261217-145516`.
 
-## M9 — Generalize
+## M9 — Metal for apps
+
+Apps get no Metal device today. macOS 27's CoreImage has no other way to draw, so Finder's folder and document icons are blank.
+
+- [ ] Let many processes use the renderer, sandboxed ones included, without one app's fault reaching another or WindowServer.
+- [ ] Give apps real Metal libraries and functions: precompiled ones, and those CoreImage stitches together at run time. [pectin](https://github.com/Cosmo/pectin) (MIT) has both.
+- [ ] Render, compute, blit and read-back for apps, with the result where the CPU sees it.
+- [ ] Report only the features that work, as pectin does, so apps don't pick missing ones.
+
+**Done when:** Finder shows its folder and document icons, and a CoreImage filter run by an app returns the right pixels.
+
+## M10 — Generalize
 
 - [ ] Remove what is specific to this machine where possible: the macOS drive's model and serial, PCIe addresses, the memory map, and GIC, UART and SMMU addresses. Read them from ACPI and UEFI at boot, or from one per-machine config file.
 - [ ] Keep the drive safety checks: the macOS drive is still chosen explicitly, never guessed.
@@ -88,7 +98,7 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 **Done when:** no machine-specific address or serial is compiled in, and the Astra still passes its earlier acceptance checks.
 
-## M10 — Upstream to Project Malum
+## M11 — Upstream to Project Malum
 
 - [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
 - [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
@@ -101,7 +111,7 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 **Done when:** each useful general change is merged upstream, or the reason it isn't is recorded.
 
-## M11 — GPU acceleration (after the software-rendered desktop works)
+## M12 — GPU acceleration (after the software-rendered desktop works)
 
 - [ ] Pick a PCIe GPU with an open Linux driver, and confirm it initializes on the Astra under Linux first. Likely candidate: an older AMD card, because Mesa can compile its shaders from NIR, which Malum's Metal shader path already produces. Available AMD cards (owner): RX 460 4GB, RX 550 2GB, RX 580, RX 6700 XT, RX 7600, RX 7900 XT, Pro W7700, RX 9070 XT, AI Pro R9700, and the much older HD 5450, HD 7470 and R5 230. Start with the RX 460 (owner's choice).
 - [ ] Check licenses before reading or porting code: Mesa and much of `amdgpu` are MIT, but Linux code under GPL-2.0-only is off limits ([LICENSING.md](LICENSING.md)). GPU firmware is downloaded, never committed.
