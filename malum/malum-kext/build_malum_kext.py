@@ -76,9 +76,9 @@ def main() -> None:
     ap.add_argument("--apple-usb", action="store_true",
                     help="Hand the RP1 xHCI controllers to Apple's USB stack (docs/APPLE-USB-STACK.md); "
                          "the boot image also needs apple_usb_dt.py")
-    ap.add_argument("--altra", action="store_true", help="Ampere Altra: only the NVMe driver")
+    ap.add_argument("--altra", action="store_true", help="Ampere Altra: only the NVMe driver and Apple's USB stack")
     args = ap.parse_args()
-    sources = ["nvme_bcm2712.cpp", "malum_pi5_entry.cpp"] if args.altra else SOURCES
+    sources = ["nvme_bcm2712.cpp", "usb_altra.cpp", "malum_pi5_entry.cpp"] if args.altra else SOURCES
 
     if args.synthetic_kpi and not args.compile_only:
         raise SystemExit(
@@ -243,7 +243,7 @@ SECTIONS {{
         raise RuntimeError(f"Unexpected instruction at {HOOK_BL_VA:#x}: {cur_insn:#010x}")
     struct.pack_into("<I", kc, hook_off, new_insn)
 
-    if args.apple_usb:
+    if args.apple_usb or args.altra:
         import apple_usb_patches
         import gen_vma2_kpi
 
@@ -251,7 +251,7 @@ SECTIONS {{
         kc_syms, _ = gen_vma2_kpi.load_symbols(args.kc_ref)
         set_spec = gen_vma2_kpi.find_iodmacommand_set_specification(ref, kc_syms)
         for line in apple_usb_patches.apply(kc, ref, kc_syms, set_spec, syms,
-                                            KEXT_RX_VA, KEXT_RX_VA + KEXT_RX_MAX):
+                                            KEXT_RX_VA, KEXT_RX_VA + KEXT_RX_MAX, args.altra):
             print(f"[PI5-KEXT] apple-usb {line}")
         layout = {"msi_frame_va": hex(syms["ravyn_apple_usb_msi_frame"])}
         (build / "apple_usb.json").write_text(json.dumps(layout, indent=2) + "\n")
