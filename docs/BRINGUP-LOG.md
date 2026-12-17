@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m4-input3-20261216-210627` | 1cc7bb1 (payload f8542e5) | M4 | **Pass**: shell again, and commands of up to 108 characters arrive whole (`hw.tbfrequency: 25000000`, `hw.optional.arm.FEAT_LSE: 1`). Learned: typing in chunks of 8 fixes the lost input; the ramdisk has `ioreg`, `fdisk` and `asr`. Unattended recovery to Linux. 8 of 25 debugging boots used | M5 |
 | 2026-12-16 | `m4-shell2-20261216-205942` | f145bc9 | M4 | **Pass**, same payload: shell again, `hw.memsize: 7444889600`, root on `disk1s1`. Learned: typed lines are cut at 32 characters, the size of the UART's receive FIFO. Unattended recovery to Linux | Type in small chunks |
 | 2026-12-16 | `m4-ramdisk1-20261216-205332` | f8542e5 | M4 | **Pass: root shell** (`localhost:/ root#`) 33 s after entry, from the restore ramdisk. `uname -a` prints `Darwin Kernel Version 27.2.0 ... RELEASE_ARM64_VMAPPLE arm64`, `hw.ncpu: 1`. Learned: the EL1 shim runs Apple's arm64e programs unchanged on Neoverse N1, and console input works. Unattended recovery to Linux | Repeat it |
 | 2026-12-16 | `m3-root-wait2-20261216-204122` | 28bd0f2 | M3 | **Pass**, same payload: same root device wait, 30 s after entry, no panic, unattended recovery to Linux. Learned: the result repeats. 5 of 25 debugging boots used | M4; more CPUs moved to M6 |
