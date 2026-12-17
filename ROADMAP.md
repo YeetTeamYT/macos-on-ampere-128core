@@ -78,7 +78,7 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [x] USB keyboard and mouse.
 - [x] Screenshots of the Astra's VGA: `harness/astra-screenshot`, from the BMC's remote screen. A GL.iNet Comet Pro (PiKVM API, through a VGA-to-HDMI converter) would also do.
 
-**Done when:** Finder and Dock visible on the Astra's VGA, screenshot in the bring-up log. Met (`desktop7-20261217-070244`); windows, toolbars and glass are drawn right since `gpu8-20261217-114424`.
+**Done when:** Finder and Dock visible on the Astra's VGA, screenshot in the bring-up log. Met (`desktop7-20261217-070244`); windows, toolbars and glass are drawn right since `gpu12-20261217-145516`.
 
 ## M9 — Generalize
 
@@ -93,6 +93,11 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
 - [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
 - [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
+- [ ] Candidates so far, none tested on a Pi 5:
+  - ProjectMalum: `-ffixed-x18` for kernel code; the GPU daemon cuts manifest lines at 48 words; it skips pipelines without a label; compute kernels, mip levels and image block sizes.
+  - pectin: `-ffixed-x18` too, if its kernel code turns out to use x18. Its renderer is a separate design and already passes image block sizes on.
+  - DarwinTV: image block sizes and 16-bit images in the AIR front end.
+  - Mesa: llvmpipe changes the shader that variants share, so the disk cache misses; it waits before a fragment shader samples an earlier pass.
 
 **Done when:** each useful general change is merged upstream, or the reason it isn't is recorded.
 
