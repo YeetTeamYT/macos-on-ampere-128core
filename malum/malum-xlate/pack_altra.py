@@ -291,8 +291,8 @@ def main() -> None:
                       help="boot single-user from the Base System on the NVMe (harness/astra-install)")
     root.add_argument("--with-ramdisk", action="store_true",
                       help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
-    ap.add_argument("--cpus", type=int, default=1, help=f"1 to {XNU_MAX_CPUS}")
-    ap.add_argument("--ram", type=int, metavar="GIB", help=f"8 to {MAX_RAM_GIB}; default 7")
+    ap.add_argument("--cpus", type=int, default=XNU_MAX_CPUS, help="1 to %(default)s, the default")
+    ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")
     ap.add_argument("--screen", action="store_true",
                     help="console on the UEFI screen; typing still comes from serial")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
@@ -301,7 +301,7 @@ def main() -> None:
                          "only after 200 seconds")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
-    mem_size = ram_size(args.ram) if args.ram else MEM_SIZE
+    mem_size = ram_size(args.ram)
 
     tc = external_trustcache(args.trustcache.read_bytes())
     rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
