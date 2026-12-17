@@ -118,14 +118,16 @@ Host astra-macos
   User root
 ```
 
-For the desktop on the BMC's VGA, pack with `--desktop`, boot, then set up an account once over SSH and boot again:
+For the desktop on the BMC's VGA, build the software renderer ([malum/altra-gpu](malum/altra-gpu/README.md)), pack with `--desktop` and boot. Then set up an account once over SSH and boot again:
 
 ```bash
+ssh "$ASTRA_USER@$ASTRA_HOST" sudo apt install -y meson ninja-build cmake pkg-config flex bison python3-mako python3-yaml python3-packaging zlib1g-dev libexpat1-dev llvm-21-dev libelf-dev
+harness/astra-gpu
 harness/astra-pack --desktop
 harness/astra-desktop
 ```
 
-`astra-desktop` makes an administrator called `astra` with a random password, kept in `~/.config/astra-macos-user` on astra-jump, and **macOS logs it in without asking**. Run it again whenever the Metal plug-in changes: macOS only loads the exact build that `astra-pack --desktop` trusted.
+`astra-desktop` makes an administrator called `astra` with a random password, kept in `~/.config/astra-macos-user` on astra-jump, and **macOS logs it in without asking**. Run it again whenever the Metal plug-in or the renderer changes: macOS only loads the exact builds that `astra-pack --desktop` trusted, and the screen stays black with an older plug-in. The renderer logs to `/var/log/malum_gpud.log`.
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 

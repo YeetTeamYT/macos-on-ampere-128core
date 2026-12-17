@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-gpu
+# Builds the software renderer for macOS on the Astra (about 5 minutes the first time) and copies it to build/.
+source "$(dirname "$0")/lib.sh"
+rsync -a --delete --exclude build "$REPO_DIR/malum/" "$ASTRA:malum/"
+ssh "$ASTRA" malum/altra-gpu/build.sh malum-gpu
+mkdir -p "$REPO_DIR/build"
+rsync -a "$ASTRA:malum-gpu/malum_gpud" "$REPO_DIR/build/"
+sha256sum "$REPO_DIR/build/malum_gpud"
