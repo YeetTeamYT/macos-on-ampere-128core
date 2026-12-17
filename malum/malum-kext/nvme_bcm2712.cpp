@@ -536,9 +536,6 @@ IOReturn blk_doLockUnlockMedia(void *, bool) noexcept {
     return kIOReturnSuccess;
 }
 IOReturn blk_doSynchronizeCache(void *) noexcept {
-#ifdef TARGET_ALTRA
-    return kIOReturnSuccess; /* read-only: nothing to flush */
-#endif
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
     platform::ScopedIoLock guard(g_nvme->lock);
     NvmeSqe fl{};
@@ -557,7 +554,7 @@ const char *blk_getRevision(void *) noexcept {
 }
 const char *blk_getInfo(void *) noexcept {
 #ifdef TARGET_ALTRA
-    return "Altra PCIe NVMe (read-only)";
+    return "Altra PCIe NVMe";
 #else
     return "BCM2712 PCIe1 NVMe";
 #endif
@@ -595,11 +592,7 @@ IOReturn blk_reportRemovability(void *, bool *rm) noexcept {
     return kIOReturnSuccess;
 }
 IOReturn blk_reportWriteProtection(void *, bool *wp) noexcept {
-#ifdef TARGET_ALTRA
-    if (wp) *wp = true;
-#else
     if (wp) *wp = false;
-#endif
     return kIOReturnSuccess;
 }
 IOReturn blk_getWriteCache(void *, bool *en) noexcept {
@@ -619,7 +612,7 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
     const IODirection dir = kpi_IOMemoryDescriptor_getDirection(buffer);
     const bool is_write = (dir == kIODirectionOut);
 #ifdef TARGET_ALTRA
-    if (dir != kIODirectionIn) return kIOReturnLockedWrite;
+    if (dir != kIODirectionIn && dir != kIODirectionOut) return kIOReturnBadArgument;
 #endif
     const uint32_t max_blks_per_cmd = g_nvme->info.max_transfer_bytes / g_nvme->info.sector_bytes;
     if (max_blks_per_cmd == 0u) return kIOReturnIOError;
@@ -668,7 +661,7 @@ void query_info(ControllerInfo &out) noexcept {
 
 #ifdef TARGET_ALTRA
 bool trim_range(uint64_t, uint32_t) noexcept {
-    return false; /* read-only */
+    return false; /* not supported yet */
 }
 
 /* Finds the macOS drive where firmware left it. Refuses if its DMA would be translated or blocked. */
@@ -825,7 +818,7 @@ bool register_nvme() noexcept {
         cleanup_driver(drv);
         return false;
     }
-    klog("[ALTRA-NVME] serial %s matches the macOS drive; read-only\n", drv->info.serial);
+    klog("[ALTRA-NVME] serial %s matches the macOS drive\n", drv->info.serial);
 #endif
 
     drv->online = true;

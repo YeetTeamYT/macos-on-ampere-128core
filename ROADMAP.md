@@ -59,7 +59,8 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 ## M7 — Multi-user
 
-- [ ] NVMe writes, and interrupts instead of polling.
+- [x] NVMe writes.
+- [ ] NVMe interrupts instead of polling.
 - [ ] The full macOS system volume with its Cryptex, Preboot and Data volumes.
 - [ ] Emulated SIMD instructions (FJCVTZS, SHA-3) must use the thread's saved registers, not the live ones; add FRINT32Z/FRINT64Z. Check against [pectin](https://github.com/Cosmo/pectin) (MIT).
 - [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.

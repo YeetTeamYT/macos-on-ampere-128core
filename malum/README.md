@@ -9,7 +9,7 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 |---|---|
 | `malum-xlate/malum_el2.c`, `malum-xlate/malum_el2.S` | Modified: `TARGET_ALTRA` added; Pi 5 and QEMU builds stay byte-identical |
 | `malum-xlate/malum_handoff.h`, `malum-xlate/pack_altra.py`, `tests/test_pack_altra.py` | New |
-| `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, read-only and for one drive serial, and takes OSKext's lock before registering classes; Pi 5 objects stay byte-identical |
+| `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, for one drive serial, and takes OSKext's lock before registering classes; Pi 5 objects stay byte-identical |
 | `malum-kext/build_malum_kext.py` | Modified: `--altra` added |
 | `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions added |
 | Everything else except this README | Unmodified |
