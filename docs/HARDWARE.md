@@ -15,7 +15,7 @@ Fill in from measurements (M0) and the EFI inventory (M1). Mark each value with 
 | BMC console account | Must be created as Administrator | Owner |
 | Board, UEFI | ALTRAD8UD2-1L2Q, BIOS 2.01.SYS01 (11/22/2024) | Linux kernel log (DMI) |
 | UEFI mode | "MFG mode" | Owner |
-| Display | UEFI draws to the BMC's VGA (KVM); Linux switches to the RTX 4080 | Owner |
+| Display | UEFI and macOS draw to the BMC's VGA (KVM); Linux switches to the RTX 4080 | Owner |
 | Secure Boot | Disabled | Owner, `mokutil --sb-state` |
 | Linux | Ubuntu 26.04 on the Kingston NVMe, LVM root | Owner, `lsblk` |
 | Linux NVMe (never write) | KINGSTON SKC3000S1024G, serial `50026B7686D50F6C` | `lsblk` |

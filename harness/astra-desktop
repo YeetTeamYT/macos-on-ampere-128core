@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-desktop
+# Sets up the installed macOS, booted and reachable as astra-macos, for astra-pack --desktop: an administrator who is
+# logged in automatically, and the Metal plug-in that astra-pack --desktop built. Safe to run again.
+# The account is in ~/.config/astra-macos-user as NAME:PASSWORD; the script makes one if there is none.
+source "$(dirname "$0")/lib.sh"
+mac="${MACOS_HOST:-root@astra-macos}"
+account="$HOME/.config/astra-macos-user"
+bundle="$REPO_DIR/build/RavynV3DMetal.bundle"
+[[ -d "$bundle" ]] || { echo "run astra-pack --desktop first" >&2; exit 1; }
+if [[ ! -s "$account" ]]; then
+  mkdir -p "${account%/*}"
+  (umask 077; echo "astra:$(head -c 64 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 20)" > "$account")
+  echo "made an account for macOS in $account"
+fi
+user="$(cut -d: -f1 "$account")"
+[[ "$user" =~ ^[a-z][a-z0-9]*$ ]] || { echo "bad account name in $account" >&2; exit 1; }
+
+tar c -C "$REPO_DIR/build" RavynV3DMetal.bundle | ssh "$mac" 'mkdir -p /Library/GPUBundles && cd /Library/GPUBundles &&
+  rm -rf RavynV3DMetal.bundle && tar x && chown -R 0:0 RavynV3DMetal.bundle'
+
+scp -q "$REPO_DIR/malum/altra-setup/desktop.sh" "$mac:/var/root/desktop.sh"
+# The password's hash for the account, and the password as loginwindow wants it. Both go through the pipe, not through
+# arguments that other processes can read.
+# shellcheck disable=SC2029  # user expands locally on purpose.
+python3 - "$account" <<'PY' | ssh "$mac" "bash /var/root/desktop.sh $user"
+import base64, hashlib, os, plistlib, sys
+
+password = open(sys.argv[1]).read().strip().split(":", 1)[1].encode()
+salt, rounds = os.urandom(32), 60000
+entropy = hashlib.pbkdf2_hmac("sha512", password, salt, rounds, 128)
+record = {"SALTED-SHA512-PBKDF2": {"entropy": entropy, "iterations": rounds, "salt": salt}}
+print(base64.b64encode(plistlib.dumps(record, fmt=plistlib.FMT_BINARY)).decode())
+key = bytes.fromhex("7d895223d2bcddeaa3b91f")  # kcpassword is only obscured, with this well-known key
+padded = password + bytes(12 - len(password) % 12)
+print(base64.b64encode(bytes(b ^ key[i % len(key)] for i, b in enumerate(padded))).decode())
+PY
+sleep 3
+# shellcheck disable=SC2029  # user expands locally on purpose.
+cut -d: -f2- "$account" | ssh "$mac" "IFS= read -r p; dscl . -authonly $user \"\$p\"" || { echo "the password does not work" >&2; exit 1; }
+echo "$user is set up; it is logged in automatically at the next boot of astra-pack --desktop"

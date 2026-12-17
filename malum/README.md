@@ -12,9 +12,11 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, for one drive serial, and takes OSKext's lock before registering classes; Pi 5 objects stay byte-identical |
 | `malum-kext/build_malum_kext.py` | Modified: `--altra` added, which also reserves x18 |
 | `malum-kext/apple_usb_patches.py` | Modified: `altra` option, which skips the Pi 5's DMA and cache hooks |
+| `malum-kext/iomfb_pi5.cpp` | Modified: no Pi firmware calls with `TARGET_ALTRA`; Pi 5 object stays byte-identical |
+| `malum-kext/graphics_altra.cpp` | New: RAM screen copied to the VGA, and the accelerator for the Metal plug-in. Follows Malum's `display_bcm2712.cpp` and `malum_v3d_service.cpp` |
 | `malum-kext/usb_altra.cpp` | New: the Astra's USB controller for Apple's driver. The method is Malum's `docs/APPLE-USB-STACK.md` |
 | `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions added |
-| `altra-setup/` | New: setup of the full system on the NVMe, and `usb_ethernet.c`, a user-space driver for the AX88179 (register facts from FreeBSD's `if_axge.c`, BSD-2-Clause). The steps follow Malum's `build_nvme_image.py`; setting the xART role from Linux is [pectin](https://github.com/Cosmo/pectin)'s idea (MIT) |
+| `altra-setup/` | New: setup of the full system on the NVMe, and `usb_ethernet.c`, a user-space driver for the AX88179 (register facts from FreeBSD's `if_axge.c`, BSD-2-Clause). The steps follow Malum's `build_nvme_image.py`; `desktop.sh` makes an account that logs in automatically; setting the xART role from Linux is [pectin](https://github.com/Cosmo/pectin)'s idea (MIT) |
 | Everything else except this README | Unmodified |
 
 To see our changes to Malum's files, with the submodule checked out:

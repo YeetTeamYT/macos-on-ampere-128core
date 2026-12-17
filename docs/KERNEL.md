@@ -70,10 +70,20 @@ The loader copies UEFI's graphics mode (GOP) into `boot_args.Video`; on the Astr
 
 `OSMetaClass::postModLoad` (`0xfffffe000a659fbc`) looks up the kext while it still holds the lock `preModLoad` took, and the lookup (`0xfffffe000a683380`) takes OSKext's lock (`0xfffffe000ac7cb08`). Kext loading takes the two in the other order. Our NVMe driver registers its classes while other kexts load, so with several CPUs three of five boots hung right after its "Online!" line. It now takes OSKext's lock first. [pectin](https://github.com/Cosmo/pectin) found this on the Pi 5.
 
+## x18 belongs to XNU
+
+XNU's exception code sets x18 to 0 (`0xfffffe0009ece53c`), so any interrupt or page fault can change it. Code in the kernel must be compiled with `-ffixed-x18`. Without it, our display driver lost a loop counter and panicked (`desktop2-20261217-060551`, `desktop3-20261217-061622`).
+
+## Displays: counted in the device tree
+
+`IOMobileFramebuffer.framework` waits for as many displays as `arm-io` has children with `device_type` `display-subsystem` or `ext-display-subsystem`. With none, WindowServer runs without a display even though our framebuffer service is there. `pack_altra.py --desktop` adds one, as Malum does for the Pi 5.
+
 ## Drivers
 
 - **GIC:** `AppleARMGICv3` matches `ARM,gicv3`.
 - **PCIe:** `AppleVirtualPlatformPCIE` matches `pcie,vmapple1`.
 - **USB:** Apple's own stack (`AppleUSBXHCIPCI`) runs the Astra's controller, with Malum's method: the `pcie,vmapple1` bridge gets an emulated config space with one function (`malum-kext/usb_altra.cpp`). `AppleVirtualPlatformPCIEMSIController` panics without an MSI frame, so it gets a page that looks like one. No interrupt from the controller reaches XNU, so the kext raises INTID 148 every millisecond.
 - **USB Ethernet:** no driver for the AX88179. `altra-setup/usb_ethernet.c` drives it from user space through IOUSBHost, and passes frames to a virtual interface pair (`feth0`, `feth1`) through BPF. macOS doesn't count `feth0` as a network service, so the driver itself asks for DHCP, and asks again when macOS drops the address.
+- **Display:** `malum-kext/iomfb_pi5.cpp` (Malum) speaks WindowServer's protocol, as a subclass of Apple's `IOMobileFramebufferLegacy`. On the Astra it draws into RAM, and `graphics_altra.cpp` copies the pixels that changed to the VGA.
+- **GPU:** none. `graphics_altra.cpp` publishes an accelerator whose only job is to make Metal load Malum's plug-in, which draws on the CPU.
 - **NVMe:** no driver personality matches an NVMe device or PCI class `0x0108`. We build Malum's `malum-kext/nvme_bcm2712.cpp` for Altra. It is injected into unused kext space and started from `bsd_init`, just before XNU looks for its root device. It polls, and starts only if the SMMU passes DMA through and the drive has the macOS drive's serial.

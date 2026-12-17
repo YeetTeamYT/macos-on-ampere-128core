@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Usage: build-tools.sh OUT_DIR
-# Builds our macOS command-line tools on Linux. ld64.lld signs them ad hoc; pack_altra.py trusts their hashes.
+# Builds our macOS command-line tools and Malum's Metal plug-in on Linux. ld64.lld signs them ad hoc; pack_altra.py trusts their hashes.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:?usage: $0 OUT_DIR}"
@@ -11,3 +11,4 @@ for src in "$here/../malum-xlate/apfs_grow.c" "$here/usb_ethernet.c"; do
   clang --target=arm64-apple-macos27 -ffreestanding -fblocks -O2 -Wall -Wextra -c "$src" -o "$out/$tool.o"
   "$ld" -arch arm64 -platform_version macos 27.0 27.0 -adhoc_codesign -o "$out/$tool" "$out/$tool.o" "$here/libSystem.tbd"
 done
+MALUM_OUT_DIR="$out" python3 "$here/../malum-metal/build_malum_metal.py"

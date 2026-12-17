@@ -11,9 +11,10 @@
  */
 
 #ifdef TARGET_ALTRA
-/* Altra build: only the NVMe driver, always on. */
+/* Altra build: the NVMe driver, always on, and the desktop's display with boot-arg altra_desktop=1. */
 #include "nvme_bcm2712.hpp"
 #include "vma2_kpi.hpp"
+void altra_start_graphics() noexcept; /* graphics_altra.cpp */
 #else
 #include "apple_usb.hpp"
 #include "display_bcm2712.hpp"
@@ -103,6 +104,8 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
         s_initialized = true;
 #ifdef TARGET_ALTRA
         if (!ravyn::nvme::register_nvme()) ravyn::klog("[ALTRA-NVME] no NVMe disk\n");
+        int desktop = 0;
+        if (kpi_PE_parse_boot_argn("altra_desktop", &desktop, sizeof(desktop)) && desktop == 1) altra_start_graphics();
 #else
         int is_pi5 = 0;
         if (kpi_PE_parse_boot_argn("ravyn_pi5", &is_pi5, sizeof(is_pi5)) && is_pi5 == 1) {

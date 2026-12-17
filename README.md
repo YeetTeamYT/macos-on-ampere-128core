@@ -118,6 +118,15 @@ Host astra-macos
   User root
 ```
 
+For the desktop on the BMC's VGA, pack with `--desktop`, boot, then set up an account once over SSH and boot again:
+
+```bash
+harness/astra-pack --desktop
+harness/astra-desktop
+```
+
+`astra-desktop` makes an administrator called `astra` with a random password, kept in `~/.config/astra-macos-user` on astra-jump, and **macOS logs it in without asking**. Run it again whenever the Metal plug-in changes: macOS only loads the exact build that `astra-pack --desktop` trusted.
+
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 
 ```bash
