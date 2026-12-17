@@ -27,6 +27,10 @@ Other possible limits checked:
 
 Not ruled out: limits in tables or shifts this scan doesn't recognize, and drivers that assume 40-bit DMA.
 
+## Console: PL011 setup must be skipped (not booted yet)
+
+XNU's PL011 init (`0xfffffe000a7f9a24`) writes only UARTCR (`0x30`) and UARTLCR_H (`0x2c`). The Astra's console is an SBSA UART, which has neither register. In `m3-watch3-20261216-195134` all output stopped shortly before this code was due to run, so these writes are the suspected cause of the hang. `pack_altra.py` replaces the function's first instruction (`90002428`) with `ret`. The EL2 stub prints through the same UART, so that log can't tell a dead UART from a stalled CPU.
+
 ## CPU limit: 32 at most
 
 `cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`.
