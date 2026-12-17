@@ -77,6 +77,8 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(top_kd, pa.RD_PA + 0x800000)
         self.assertGreater(pa.REGION_PA + fields[5], top_kd)
         self.assertIn(b" cpus=1 -s x=1\0", args)
+        self.assertIn(b" serial=3 ", args)
+        self.assertIn(b" serial=2 ", pa.build_boot_args(1, "", screen=True))
         self.assertNotIn(b" -s", pa.build_boot_args(1, ""))
         self.assertIn(b"<string>X</string></dict></dict>\0", pa.root_match("X"))
 
@@ -107,7 +109,8 @@ class TestStub(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             src, obj = Path(td) / "t.c", Path(td) / "t.o"
             checks = [("struct malum_payload", "segments", pa.HEADER.size),
-                      ("struct malum_payload", "board_cntfrq_hz", pa.HEADER.size - 8),
+                      ("struct malum_payload", "board_cntfrq_hz", pa.HEADER.size - 16),
+                      ("struct malum_payload", "video_pa", pa.HEADER.size - 8),
                       ("struct malum_handoff", "gicr_size", len(pa.build_handoff()) - 8)]
             src.write_text('#include "malum_handoff.h"\n' + "".join(
                 f"_Static_assert(__builtin_offsetof({t}, {m}) == {o}, \"{m}\");\n" for t, m, o in checks)

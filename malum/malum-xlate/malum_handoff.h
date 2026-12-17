@@ -9,7 +9,7 @@
 
 #define MALUM_PAYLOAD_MAGIC 0x444c59504d4c414dULL /* "MALMPYLD" */
 #define MALUM_HANDOFF_MAGIC 0x46444e484d4c414dULL /* "MALMHNDF" */
-#define MALUM_FORMAT_VERSION 3u
+#define MALUM_FORMAT_VERSION 4u
 #define MALUM_MAX_SEGMENTS 8u
 
 struct malum_segment {
@@ -36,7 +36,18 @@ struct malum_payload {
     uint64_t board_boot_frame; /* index of the boot CPU's redistributor */
     uint64_t board_mpidr;   /* boot CPU, affinity bits only */
     uint64_t board_cntfrq_hz;
+    uint64_t video_pa; /* struct malum_video for the loader to fill in if UEFI has a screen */
     struct malum_segment segments[MALUM_MAX_SEGMENTS];
+};
+
+/* XNU's boot_args.Video */
+struct malum_video {
+    uint64_t base;
+    uint64_t display;
+    uint64_t row_bytes;
+    uint64_t width;
+    uint64_t height;
+    uint64_t depth;
 };
 
 struct malum_handoff {
@@ -51,7 +62,7 @@ struct malum_handoff {
     uint64_t gicr_size;
 };
 
-_Static_assert(sizeof(struct malum_payload) == 304, "payload header layout");
+_Static_assert(sizeof(struct malum_payload) == 312, "payload header layout");
 _Static_assert(sizeof(struct malum_handoff) == 64, "handoff layout");
 
 #endif

@@ -57,6 +57,7 @@ RD_VOLUME_UUID = "D10C5F4D-49C2-499F-96A2-16C7463AC473"
 BASE_VOLUME_UUID = "F8F791DE-D5B6-45E2-8E34-CA058F274722"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
+BA_VIDEO = 40  # offset of boot_args.Video
 MAX_RAM_GIB = 508  # from REGION_PA to the end of RAM (M1 inventory)
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
 
@@ -65,9 +66,9 @@ RTC_SIZE = 0x4000
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 MAX_SEGMENTS = 8
-HEADER = struct.Struct("<QII12Q")
+HEADER = struct.Struct("<QII13Q")
 SEGMENT = struct.Struct("<3Q")
 HEADER_SIZE = HEADER.size + MAX_SEGMENTS * SEGMENT.size
 ALIGN = 4096
@@ -100,7 +101,11 @@ GICR_PATCHES = (
     (0xFFFFFE000A7F7B3C, "<I", 0x9100214B, 0x14000015),  # add x11, x10, #8 -> b (frame found)
     (0xFFFFFE0007FAFCCC, "<I", 0xD360BF36, 0xD351FF16),  # AppleARMGICv3: ubfx x22, x25, #32, #16 -> lsr x22, x24, #17
 )
-KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES
+SCREEN_PATCHES = (
+    # initialize_screen maps the framebuffer write-combining, which loses pixels over this PCIe bus; use device memory.
+    (0xFFFFFE000A0783E4, "<I", 0x528000C2, 0x528000E2),  # mov w2, #6 -> mov w2, #7
+)
+KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES + SCREEN_PATCHES
 XNU_MAX_CPUS = 32  # entries in the kernel's CPU table, docs/KERNEL.md
 
 
@@ -224,15 +229,18 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
 
 
 def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: str = "",
-                    cpus: int = 1, mem_size: int = MEM_SIZE) -> bytes:
+                    cpus: int = 1, mem_size: int = MEM_SIZE, screen: bool = False) -> bytes:
     managed = mem_size - FB_SIZE
     ba = bytearray(0x1000)
     struct.pack_into("<HH", ba, 0, 2, 2)
     struct.pack_into("<4Q", ba, 8, VIRT_BASE, PHYS_BASE, managed, top_of_kernel_data(rd_size))
-    struct.pack_into("<6Q", ba, 40, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)  # RAM framebuffer, not displayed
+    # Not displayed; the loader replaces it with the UEFI screen if there is one.
+    struct.pack_into("<6Q", ba, BA_VIDEO, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)
     struct.pack_into("<QI", ba, 0x60, VIRT_BASE + (DT_PA - PHYS_BASE), dt_size)
     root = "-s" if root_uuid else ""
-    cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus={cpus} {root} {extra_args}"
+    # Bit 0 sends the console to the UART instead of the screen; bit 1 reads typing from the UART.
+    serial = 2 if screen else 3
+    cmdline = f"debug=0x14e serial={serial} -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus={cpus} {root} {extra_args}"
     cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
     if len(encoded) > 1023:
@@ -257,7 +265,7 @@ def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0, mem_size: 
         end = pa + len(data)
     header = HEADER.pack(PAYLOAD_MAGIC, FORMAT_VERSION, len(segments), REGION_PA, region_size, clean_size,
                          EL2_PA, HANDOFF_PA, UART_PA, GICD_PA, GICR_PA, GICR_SIZE, BOOT_FRAME, BOOT_MPIDR,
-                         CNTFRQ_HZ)
+                         CNTFRQ_HZ, BA_PA + BA_VIDEO)
     table, body = bytearray(), bytearray()
     for pa, data in segments:
         body += bytes(-len(body) % ALIGN)
@@ -285,6 +293,8 @@ def main() -> None:
                       help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
     ap.add_argument("--cpus", type=int, default=1, help=f"1 to {XNU_MAX_CPUS}")
     ap.add_argument("--ram", type=int, metavar="GIB", help=f"8 to {MAX_RAM_GIB}; default 7")
+    ap.add_argument("--screen", action="store_true",
+                    help="console on the UEFI screen; typing still comes from serial")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
@@ -305,7 +315,7 @@ def main() -> None:
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
         (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid, args.cpus,
-                                mem_size)),
+                                mem_size, args.screen)),
     ]
     payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd), mem_size)
     tmp = args.out.with_name(args.out.name + ".tmp")

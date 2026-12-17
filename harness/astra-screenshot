@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-screenshot OUT.png
+# Saves what the Astra's VGA shows, through the BMC. Needs python3-websocket and python3-pil.
+source "$(dirname "$0")/lib.sh"
+out="${1:?usage: $0 OUT.png}"
+export BMC_HOST BMC_USER IPMI_PASSWORD
+exec timeout 60 python3 "$HARNESS_DIR/bmc_screenshot.py" "$out"
