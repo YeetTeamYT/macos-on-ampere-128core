@@ -31,6 +31,8 @@ NVMe device names (`nvme0n1`, `nvme1n1`) are not stable identifiers; use serials
 - [x] Console baud: 115200 (ACPI SPCR, from the Linux kernel log).
 - [ ] BMC SSH key login supported?
 - [x] Power control: IPMI over LAN works at OPERATOR privilege. Redfish untested.
+- [x] The BMC can report "on" while the board has no main power; `chassis power cycle` then does nothing. Seen once (2026-12-16, after `m6-smp8w`): console silent, no network, 12 V and 5 V sensors at 0. Off, 30 s, on brought it back (`recover-power-20261216-231040`), and 12 V read 11.9 V. `astra-cycle` now does this if Linux stays away. Other BMC sensors are known to be unreliable (owner).
+- [ ] What caused it? Suspect: the stub's PSCI reset and the harness's power cycle came together. The multi-CPU debug build no longer resets.
 - [x] UEFI boot entry ID to use for `BootNext`: `0001` (`Malum`), not in `BootOrder`. `Boot0003` is the EFI Shell.
 - [x] Second NVMe for macOS: Toshiba, serial `51IF300SFQH1`.
 

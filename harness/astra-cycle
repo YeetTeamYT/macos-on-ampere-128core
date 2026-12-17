@@ -15,6 +15,12 @@ rc=0
 wait "$log_pid" || rc=$?
 old_boot="$(astra_boot_id)"
 "$HARNESS_DIR/astra-power" cycle
-"$HARNESS_DIR/astra-wait-linux" 600 "$old_boot"
+if ! "$HARNESS_DIR/astra-wait-linux" 600 "$old_boot"; then
+  # A cycle does nothing if the BMC says "on" while main power is off.
+  "$HARNESS_DIR/astra-power" off
+  sleep 30
+  "$HARNESS_DIR/astra-power" on
+  "$HARNESS_DIR/astra-wait-linux" 600 "$old_boot"
+fi
 echo "cycle $name: console result $rc"
 exit "$rc"

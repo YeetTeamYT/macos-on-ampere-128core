@@ -914,8 +914,8 @@ static void el2_watchdog_main(uint64_t self) {
             }
         }
     }
-    uart_puts("[ALTRA-EL2] watch: done, resetting\n");
-    psci_smc4(0x84000009ULL, 0ULL, 0ULL, 0ULL);
+    /* No reset: the harness power-cycles now, and doing both at once may have left the board without main power. */
+    uart_puts("[ALTRA-EL2] watch: done\n");
     for (;;)
         __asm__ volatile("wfe");
 }

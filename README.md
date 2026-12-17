@@ -112,7 +112,7 @@ If boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional:
 ```bash
 harness/astra-build                     # build the loader on the Astra → build/efi/
 harness/astra-pack [OPTIONS]            # translate the kernel and pack payload.bin → build/efi/
-harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux
+harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux (off/on if it stays away)
 ```
 
 `ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is, first many times a millisecond and then every 5 s, then reset the machine. Without a `payload.bin`, the loader prints the board inventory.
