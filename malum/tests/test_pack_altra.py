@@ -117,6 +117,16 @@ class TestStub(unittest.TestCase):
             subprocess.run(["aarch64-linux-gnu-gcc", "-ffreestanding", "-I", str(XLATE), "-c", str(src),
                             "-o", str(obj)], check=True)
 
+    def test_ram_size(self) -> None:
+        mem = pa.ram_size(250)
+        fields = pa.HEADER.unpack_from(pa.pack_payload([(pa.RD_PA, b"x")], 1, mem))
+        self.assertEqual(fields[4], 250 << 30)
+        args = pa.build_boot_args(1, "", mem_size=mem)
+        self.assertEqual(struct.unpack_from("<Q", args, 24)[0], mem - pa.FB_SIZE)
+        for gib in (7, pa.MAX_RAM_GIB + 1):
+            with self.assertRaises(ValueError):
+                pa.ram_size(gib)
+
     def test_watch_build(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             normal, watch = pa.build_stub(Path(td)), pa.build_stub(Path(td), watch=True)

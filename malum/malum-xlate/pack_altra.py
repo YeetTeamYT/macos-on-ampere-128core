@@ -57,6 +57,7 @@ RD_VOLUME_UUID = "D10C5F4D-49C2-499F-96A2-16C7463AC473"
 BASE_VOLUME_UUID = "F8F791DE-D5B6-45E2-8E34-CA058F274722"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
+MAX_RAM_GIB = 251  # free from REGION_PA up while UEFI still runs (M1 inventory)
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
 
 RTC_IO_OFFSET = ARM_IO_SIZE  # child address of the RTC page, just past the device window
@@ -150,6 +151,13 @@ def root_match(volume_uuid: str) -> bytes:
             f"<dict><key>UUID</key><string>{volume_uuid}</string></dict></dict>").encode() + b"\0"
 
 
+def ram_size(gib: int) -> int:
+    """XNU's memory when the loader reserves gib GiB; the first 47 MiB hold the stub and other data."""
+    if not 8 <= gib <= MAX_RAM_GIB:
+        raise ValueError(f"ram must be 8 to {MAX_RAM_GIB} GiB")
+    return REGION_PA + (gib << 30) - PHYS_BASE
+
+
 def cpu_ids(cpus: int) -> list[int]:
     """Redistributor indices of the CPUs XNU may start, boot CPU first."""
     if not 1 <= cpus <= XNU_MAX_CPUS:
@@ -157,10 +165,11 @@ def cpu_ids(cpus: int) -> list[int]:
     return [(BOOT_FRAME + i) % BOARD_CPUS for i in range(cpus)]
 
 
-def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "", cpus: int = 1) -> bytes:
+def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "", cpus: int = 1,
+                     mem_size: int = MEM_SIZE) -> bytes:
     dt = DeviceTree(stock)
     dt.resolve_placeholders()
-    managed = MEM_SIZE - FB_SIZE
+    managed = mem_size - FB_SIZE
     chosen, arm_io = "/device-tree/chosen", "/device-tree/arm-io"
 
     dt.set_u32("/device-tree", "clock-frequency", CNTFRQ_HZ)
@@ -215,8 +224,8 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
 
 
 def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: str = "",
-                    cpus: int = 1) -> bytes:
-    managed = MEM_SIZE - FB_SIZE
+                    cpus: int = 1, mem_size: int = MEM_SIZE) -> bytes:
+    managed = mem_size - FB_SIZE
     ba = bytearray(0x1000)
     struct.pack_into("<HH", ba, 0, 2, 2)
     struct.pack_into("<4Q", ba, 8, VIRT_BASE, PHYS_BASE, managed, top_of_kernel_data(rd_size))
@@ -233,9 +242,9 @@ def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: 
     return bytes(ba)
 
 
-def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0) -> bytes:
+def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0, mem_size: int = MEM_SIZE) -> bytes:
     """Serialize header and segments. segments holds (physical address, data)."""
-    region_size = PHYS_BASE + MEM_SIZE - REGION_PA
+    region_size = PHYS_BASE + mem_size - REGION_PA
     top_kd = top_of_kernel_data(rd_size)
     # XNU writes its first page tables just above top_kd with the MMU off, so no dirty cache line may remain there.
     clean_size = top_kd - REGION_PA + 0x400000
@@ -275,17 +284,19 @@ def main() -> None:
     root.add_argument("--with-ramdisk", action="store_true",
                       help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
     ap.add_argument("--cpus", type=int, default=1, help=f"1 to {XNU_MAX_CPUS}")
+    ap.add_argument("--ram", type=int, metavar="GIB", help=f"8 to {MAX_RAM_GIB}; default 7")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
                          "only after 200 seconds")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
+    mem_size = ram_size(args.ram) if args.ram else MEM_SIZE
 
     tc = external_trustcache(args.trustcache.read_bytes())
     rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
     root_uuid = RD_VOLUME_UUID if args.with_ramdisk else BASE_VOLUME_UUID if args.nvme_root else ""
-    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus)
+    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size)
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
@@ -293,13 +304,14 @@ def main() -> None:
         (PHYS_BASE, tc),
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
-        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid, args.cpus)),
+        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd), root_uuid, args.cpus,
+                                mem_size)),
     ]
-    payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd))
+    payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd), mem_size)
     tmp = args.out.with_name(args.out.name + ".tmp")
     tmp.write_bytes(payload)
     os.replace(tmp, args.out)
-    print(f"[ALTRA] {args.out}: {len(payload):,} B, XNU memory {PHYS_BASE:#x} +{MEM_SIZE - FB_SIZE:#x}")
+    print(f"[ALTRA] {args.out}: {len(payload):,} B, XNU memory {PHYS_BASE:#x} +{mem_size - FB_SIZE:#x}")
 
 
 if __name__ == "__main__":
