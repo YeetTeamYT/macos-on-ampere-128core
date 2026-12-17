@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** macOS boots on 32 CPUs, the most its kernel supports, from the NVMe to a single-user root shell on the serial console (M6). The NVMe is read-only so far; network and display don't work yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** macOS boots on 32 CPUs, the most its kernel supports, with 500 GiB of RAM, from the NVMe to a single-user root shell on the serial console (M6). The NVMe is read-only so far; network and display don't work yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
@@ -115,7 +115,7 @@ harness/astra-pack [OPTIONS]            # translate the kernel and pack payload.
 harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cycle → wait for Linux (off/on if it stays away)
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--cpus=N` starts 1 to 32 CPUs (default 1), `--ram=GIB` gives macOS 8 to 508 GiB (default 7), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--cpus=N` starts 1 to 32 CPUs (default 1), `--ram=GIB` gives macOS 8 to 508 GiB (default 7; stay at 256 or below for now, see [docs/HARDWARE.md](docs/HARDWARE.md#open-questions)), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
 
 To use the shell, start `astra-cycle` with a `DONE_REGEX` that matches your last command's output, and type with `harness/astra-console-send 'COMMAND'` once the prompt is in the log. The default pattern power-cycles as soon as the prompt appears.
 

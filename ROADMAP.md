@@ -53,9 +53,9 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [x] Unique CPU IDs for XNU: it uses `MPIDR_EL1[15:0]`, which repeats on Altra ([docs/KERNEL.md](docs/KERNEL.md)).
 - [x] EL2 stub support for more CPUs: a stack and startup path for each, and interrupts between them.
 - [x] `cpus` 1 → 4 → 8 → 16 → 32. The kernel's CPU table holds at most 32 ([docs/KERNEL.md](docs/KERNEL.md)); going further needs larger per-CPU arrays.
-- [ ] More RAM. Nearly all of it is one 508 GiB range, so one range is enough.
+- [x] More RAM: 500 GiB works (`--ram=500`). Nearly all of it is one 508 GiB range, so one range is enough.
 
-**Done when:** highest stable CPU count documented with logs.
+**Done when:** highest stable CPU count documented with logs. Met with 32, the kernel's limit (`m6-smp32-plain-20261216-235630`, `m6-ram500-steps-20261217-010015`).
 
 ## M7 — Multi-user
 

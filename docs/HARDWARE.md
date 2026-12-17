@@ -72,5 +72,7 @@ For M2:
 3. ~~XNU arm64 CPU-count ceiling in 26B131.~~ 32, and all 32 work ([KERNEL.md](KERNEL.md)).
 4. Is the GIC-400 WFI relay in Malum's EL2 stub needed on GICv3? Not so far: XNU reached its root device wait without it, with interrupts passed through the virtual GIC interface ([KERNEL.md](KERNEL.md)).
 5. Does vma2 XNU accept DRAM and device addresses above 8 TiB (`0x80000000000`)? Not as shipped: it sets a 40-bit limit. With a three-word patch to 48 bits it runs from DRAM there ([KERNEL.md](KERNEL.md)); its console and timer interrupts, through the UART and GIC at `0x100000000000` and up, work too.
+6. Is large memory fully usable? 500 GiB boots and 128 checked 1 GiB blocks were intact, but no run has held more than about 117 GiB of data at once. With 256 jobs on 32 CPUs, macOS was about 5 times slower than with 96 jobs on the same CPUs and memory (`m6-ram500-steps-20261217-010015`). Cause unknown; pipe buffers are the first suspect.
+7. Which CPUs share a quadrant of the chip, and how much does crossing one cost? Firmware reports one NUMA node (SRAT, `lscpu`), so neither Linux nor we know. XNU gets 32 consecutive redistributors starting at the boot CPU's. Measure core-to-core latency under Linux before choosing others.
 
 Answered: unsigned EFI apps boot (`m1-inventory1-20261216-174226`).
