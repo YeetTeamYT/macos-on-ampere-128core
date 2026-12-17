@@ -1373,7 +1373,11 @@ static uint8_t *app_code(const void *head, size_t headlen, size_t codeAt, id vs,
         id list = sets[k / 2] ? app_o(sets[k / 2], lists[k % 2]) : nil;
         for (NSUInteger i = 0; i < [list count]; i++) {
             id f = [list objectAtIndex:i], code = app_o(f, "bitcodeData");
-            if (!code) continue;
+            if (![code length]) {
+                snprintf(err, n, "linked function %s (%s) has no AIR", [[f name] UTF8String], object_getClassName(f));
+                free(b);
+                return NULL;
+            }
             struct ma_linked l = {(uint32_t)[code length], 0, {0}};
             snprintf(l.name, sizeof l.name, "%s", [[f name] UTF8String]);
             size_t to = headlen + ((at - headlen + 7) & ~7ul), need = to + sizeof l + l.len + 8;
