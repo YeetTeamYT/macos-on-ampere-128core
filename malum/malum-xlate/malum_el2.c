@@ -64,6 +64,13 @@ static uint64_t g_ram_start, g_ram_end;
 #define RAVYN_HVC_BREADCRUMB      0x77770003ULL
 #define RAVYN_HVC_TIMER_RELAY_ACK 0x77770007ULL
 
+#ifdef MALUM_EL2_WATCHDOG
+static volatile uint32_t g_watchdog_fired;
+#define WATCH_LIVE g_watchdog_fired /* until then, behave like a build without the sampler */
+#else
+#define WATCH_LIVE 1
+#endif
+
 static volatile uint64_t g_cpu_entry[MAX_CPUS];
 static volatile uint64_t g_cpu_ctx[MAX_CPUS];
 static volatile uint64_t g_relay_hcr[MAX_CPUS];
@@ -77,7 +84,7 @@ static inline void uart_putc(char c) {
     /* XNU shares this UART; if it stops draining, give up so the sampler and its final reset still run. */
     static uint32_t dead;
     for (uint32_t i = 0; !dead && (*fr & (1u << 5)); ++i)
-        dead = i > 10000000u;
+        dead = WATCH_LIVE && i > 10000000u;
     if (dead) return;
 #else
     while (*fr & (1u << 5)) {}
@@ -309,7 +316,9 @@ static void el2_vgic_irq(TrapFrame *tf);
 static void el2_vgic_sgi(uint64_t val);
 static void el2_vgic_start(void);
 static uint64_t el2_mpidr(uint64_t cpu);
-#ifdef MALUM_EL2_WATCH
+#ifdef MALUM_EL2_WATCHDOG
+static void el2_watchdog_main(uint64_t self);
+#elif defined(MALUM_EL2_WATCH)
 static void el2_watch_arm(void);
 #endif
 /* ESR_EL2.ISS for "msr icc_sgi1r_el1, xN", without the register number */
@@ -520,6 +529,9 @@ static void el2_check_ramdisk(void) {
 
 void el2_secondary_main(uint64_t cpu_id) {
     if (cpu_id >= MAX_CPUS) { for (;;) __asm__ volatile("wfe"); }
+#ifdef MALUM_EL2_WATCHDOG
+    if (cpu_id == g_cpu_count - 1u) el2_watchdog_main(cpu_id);
+#endif
     while (g_cpu_entry[cpu_id] == 0) {
         __asm__ volatile("wfe" ::: "memory");
     }
@@ -529,7 +541,7 @@ void el2_secondary_main(uint64_t cpu_id) {
     el2_setup_cpu(cpu_id);
 #ifdef TARGET_ALTRA
     el2_vgic_start();
-#ifdef MALUM_EL2_WATCH
+#if defined(MALUM_EL2_WATCH) && !defined(MALUM_EL2_WATCHDOG)
     *(volatile uint32_t *)(uintptr_t)(g_handoff.gicr_pa + cpu_id * GICR_FRAME_SIZE + 0x10100) = 1u << 26;
     el2_watch_arm();
 #endif
@@ -699,6 +711,13 @@ static void el2_vgic_inject(uint64_t intid) {
     if (intid < 16u) gic_deactivate(intid);
 }
 
+static void el2_send_sgi(uint64_t cpu, uint64_t intid) {
+    uint64_t aff = g_cpu_affinity[cpu];
+    uint64_t sgi = (intid << 24) | (1ULL << (aff & 0xfu)) | ((aff >> 8 & 0xffu) << 16) |
+                   ((aff >> 16 & 0xffu) << 32) | ((aff >> 4 & 0xfu) << 44) | ((aff >> 24) << 48);
+    __asm__ volatile("msr S3_0_C12_C11_5, %0" ::"r"(sgi)); /* ICC_SGI1R_EL1 */
+}
+
 /* XNU's SGIs trap while IMO is set. Its target is RS * 16 plus a bit of the target list, which is our CPU ID. */
 static void el2_vgic_sgi(uint64_t val) {
     if (val & (1ULL << 40)) { /* IRM: every other CPU. XNU's sendIPI never sets it. */
@@ -709,33 +728,33 @@ static void el2_vgic_sgi(uint64_t val) {
     for (uint64_t bit = 0; bit < 16u; ++bit) {
         uint64_t cpu = ((val >> 44) & 0xfu) * 16u + bit;
         if (!(val & (1ULL << bit)) || cpu >= g_cpu_count) continue;
-        uint64_t aff = g_cpu_affinity[cpu];
-        uint64_t sgi = (val & (0xfULL << 24)) | (1ULL << (aff & 0xfu)) | ((aff >> 8 & 0xffu) << 16) |
-                       ((aff >> 16 & 0xffu) << 32) | ((aff >> 4 & 0xfu) << 44) | ((aff >> 24) << 48);
-        __asm__ volatile("msr S3_0_C12_C11_5, %0" ::"r"(sgi)); /* ICC_SGI1R_EL1 */
+        el2_send_sgi(cpu, (val >> 24) & 0xfu);
     }
     __asm__ volatile("isb");
 }
 
 #ifdef MALUM_EL2_WATCH
 /* Debug build only: samples EL1 from the EL2 physical timer. */
+#ifdef MALUM_EL2_WATCHDOG
+#define WATCH_INTID 15u /* an SGI XNU does not use */
+#else
 #define WATCH_INTID 26u /* from the GTDT */
-#ifndef WATCH_SECONDS
+#endif
 #define WATCH_SECONDS 5u
-#endif
-#ifndef WATCH_SAMPLES
 #define WATCH_SAMPLES 6u
-#endif
 /* One-line samples first, close together, to catch the last code before a stall. */
-#ifndef WATCH_FAST_SAMPLES
+#ifdef MALUM_EL2_WATCHDOG
+#define WATCH_FAST_SAMPLES 0u
+#else
 #define WATCH_FAST_SAMPLES 10000u
 #endif
 #define WATCH_FAST_HZ 10000u
 #define WATCH_DENSE_HZ 500000u /* after XNU's first unknown HVC */
 #define WATCH_FRAMES 16
 
-static uint32_t g_watch_count[MAX_CPUS];
+static volatile uint32_t g_watch_count[MAX_CPUS];
 
+#ifndef MALUM_EL2_WATCHDOG
 static void el2_watch_arm(void) {
     uint64_t ticks = 0;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(ticks));
@@ -778,6 +797,7 @@ static void el2_watch_start(void) {
     el2_print_reg("  HCR_EL2", v);
     el2_watch_arm();
 }
+#endif
 
 /* Reads a kernel virtual address through EL1's page tables. EL2 runs uncached, so clean the line first. */
 static int el2_read_el1(uint64_t va, uint64_t *out) {
@@ -794,6 +814,7 @@ static int el2_read_el1(uint64_t va, uint64_t *out) {
 static void el2_watch_sample(TrapFrame *tf) {
     const uint64_t cpu = el2_current_cpu(), sgi = gicr_frame(cpu) + 0x10000;
     uint64_t v = 0, par = 0, fp = tf->x[29];
+#ifndef MALUM_EL2_WATCHDOG
     if (g_watch_count[cpu] + 1u <= WATCH_FAST_SAMPLES) {
         g_watch_count[cpu]++;
         __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
@@ -807,8 +828,9 @@ static void el2_watch_sample(TrapFrame *tf) {
         el2_watch_arm();
         return;
     }
+#endif
     __asm__ volatile("mrs %0, par_el1" : "=r"(par));
-    el2_print_reg("watch: sample", g_watch_count[cpu]++ - WATCH_FAST_SAMPLES);
+    el2_print_reg("watch: sample", g_watch_count[cpu] - WATCH_FAST_SAMPLES);
     el2_print_reg("  CPU", cpu);
     el2_print_reg("  GICR_ISENABLER0", *mmio32(sgi + 0x100));
     el2_print_reg("  GICR_ISPENDR0", *mmio32(sgi + 0x200));
@@ -819,6 +841,10 @@ static void el2_watch_sample(TrapFrame *tf) {
     el2_print_reg("  ICH_VMCR_EL2", v);
     __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(v));
     el2_print_reg("  CNTV_CTL_EL0", v);
+    __asm__ volatile("mrs %0, cntv_tval_el0" : "=r"(v));
+    el2_print_reg("  CNTV_TVAL_EL0", v);
+    __asm__ volatile("mrs %0, cntkctl_el1" : "=r"(v));
+    el2_print_reg("  CNTKCTL_EL1", v);
     el2_print_reg("  PC", tf->elr);
     el2_print_reg("  SPSR", tf->spsr);
     el2_print_reg("  LR", tf->x[30]);
@@ -840,12 +866,58 @@ static void el2_watch_sample(TrapFrame *tf) {
         fp = next;
     }
     __asm__ volatile("msr par_el1, %0" ::"r"(par));
+    g_watch_count[cpu]++;
+#ifndef MALUM_EL2_WATCHDOG
     if (g_watch_count[cpu] == WATCH_FAST_SAMPLES + WATCH_SAMPLES) {
         /* Also visible without the UART: firmware output means EL2 was still running. */
         uart_puts("[ALTRA-EL2] watch: done, resetting\n");
         psci_smc4(0x84000009ULL, 0ULL, 0ULL, 0ULL);
     }
     el2_watch_arm();
+#endif
+}
+#endif
+
+#ifdef MALUM_EL2_WATCHDOG
+#define WATCHDOG_SECONDS 200u /* longer than a healthy test run */
+#define WATCHDOG_ROUNDS 2u /* a second one shows whether the first one's interrupts ended the hang */
+
+static void el2_delay(uint64_t ticks) {
+    uint64_t start = 0, now = 0;
+    __asm__ volatile("isb\nmrs %0, cntpct_el0" : "=r"(start));
+    do {
+        __asm__ volatile("isb\nmrs %0, cntpct_el0" : "=r"(now));
+    } while (now - start < ticks);
+}
+
+/* Runs on a CPU XNU does not know about, so XNU's CPUs see nothing until it fires. */
+static void el2_watchdog_main(uint64_t self) {
+    uint64_t freq = 0;
+    el2_setup_cpu(self);
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    for (uint32_t round = 0; round < WATCHDOG_ROUNDS; ++round) {
+        el2_delay(freq * (round ? 45u : WATCHDOG_SECONDS));
+        g_watchdog_fired = 1u;
+        el2_print_reg("watchdog: round", round);
+        for (uint64_t cpu = 0; cpu < self; ++cpu) {
+            if (!g_cpu_entry[cpu]) continue;
+            const uint32_t before = g_watch_count[cpu];
+            *mmio32(gicr_frame(cpu) + 0x10100) = 1u << WATCH_INTID; /* GICR_ISENABLER0 */
+            __asm__ volatile("dsb sy");
+            el2_send_sgi(cpu, WATCH_INTID);
+            for (uint32_t ms = 0; g_watch_count[cpu] == before && ms < 2000u; ++ms)
+                el2_delay(freq / 1000u);
+            if (g_watch_count[cpu] == before) {
+                el2_print_reg("watchdog: no answer from CPU", cpu);
+                el2_print_reg("  GICR_ISPENDR0", *mmio32(gicr_frame(cpu) + 0x10200));
+                el2_print_reg("  GICR_ISACTIVER0", *mmio32(gicr_frame(cpu) + 0x10300));
+            }
+        }
+    }
+    uart_puts("[ALTRA-EL2] watch: done, resetting\n");
+    psci_smc4(0x84000009ULL, 0ULL, 0ULL, 0ULL);
+    for (;;)
+        __asm__ volatile("wfe");
 }
 #endif
 
@@ -929,7 +1001,11 @@ void el2_main(void) {
     el2_print_reg("kernel entry", KERNEL_ENTRY_PA);
     el2_print_reg("boot_args", BOOT_ARGS_PA);
     el2_vgic_start();
-#ifdef MALUM_EL2_WATCH
+#ifdef MALUM_EL2_WATCHDOG
+    g_cpu_entry[self] = KERNEL_ENTRY_PA; /* marks it as running */
+    el2_print_reg("watchdog: PSCI_CPU_ON", psci_smc4(0xc4000003ULL, el2_mpidr(g_cpu_count - 1u),
+                                                    (uint64_t)(uintptr_t)el2_secondary_trampoline, g_cpu_count - 1u));
+#elif defined(MALUM_EL2_WATCH)
     uart_puts("[ALTRA-EL2] debug build: sampling EL1\n");
     el2_watch_start();
 #endif

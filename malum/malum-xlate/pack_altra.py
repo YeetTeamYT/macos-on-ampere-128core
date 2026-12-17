@@ -120,8 +120,8 @@ def patch_kernel(kc: bytes) -> bytes:
 def build_stub(work: Path, watch: bool = False, cpus: int = 1) -> bytes:
     elf, binf = work / "malum_el2_altra.elf", work / "malum_el2_altra.bin"
     defs = ["-DMALUM_EL2_WATCH"] if watch else []
-    if watch and cpus > 1:  # leave every CPU alone for a minute, because an interrupt can hide a lost wakeup
-        defs += ["-DWATCH_FAST_SAMPLES=0u", "-DWATCH_SECONDS=60u", "-DWATCH_SAMPLES=2u"]
+    if watch and cpus > 1:  # sample from a spare CPU, because interrupts or timers on XNU's CPUs can hide a hang
+        defs += ["-DMALUM_EL2_WATCHDOG"]
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
          "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", *defs, "-Wl,--build-id=none",
@@ -277,7 +277,8 @@ def main() -> None:
     ap.add_argument("--cpus", type=int, default=1, help=f"1 to {XNU_MAX_CPUS}")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
-                    help="debug: the stub prints XNU's PC, fault registers and backtrace")
+                    help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
+                         "only after 200 seconds")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
 
