@@ -127,7 +127,8 @@ def main() -> None:
         "-Werror",
         f"-I{here}",
         f"-I{build}",
-        *(["-DTARGET_ALTRA"] if args.altra else []),
+        # XNU owns x18: it can change at any interrupt or page fault.
+        *(["-DTARGET_ALTRA", "-ffixed-x18"] if args.altra else []),
     ]
     for src_name in sources:
         obj = build / (Path(src_name).stem + ".o")
