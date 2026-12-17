@@ -1747,9 +1747,17 @@ static struct ma_stencil app_stencil(id s) {
         m.layout[i].step = (uint32_t)app_u(l, "stepFunction", 1);
         m.layout[i].rate = (uint32_t)app_u(l, "stepRate", 1);
     }
-    return app_pipeline(self, &m, sizeof m, offsetof(struct ma_render_pipe, code), &m.id, app_o(d, "vertexFunction"),
-                        app_o(d, "fragmentFunction"), app_o(d, "vertexLinkedFunctions"),
-                        app_o(d, "fragmentLinkedFunctions"), app_o(d, "label"), 0, 1, err);
+    id vl = app_o(d, "vertexLinkedFunctions"), fl = app_o(d, "fragmentLinkedFunctions");
+    id p = app_pipeline(self, &m, sizeof m, offsetof(struct ma_render_pipe, code), &m.id, app_o(d, "vertexFunction"),
+                        app_o(d, "fragmentFunction"), vl, fl, app_o(d, "label"), 0, 1, err);
+    /* where a missing linked function could have come from */
+    if (!p)
+        app_log("app: render pipeline had linked %d+%d, private %d+%d, preloaded %d+%d, vertex function %s",
+                (int)[app_o(vl, "functions") count], (int)[app_o(fl, "functions") count],
+                (int)[app_o(vl, "privateFunctions") count], (int)[app_o(fl, "privateFunctions") count],
+                (int)[app_o(d, "vertexPreloadedLibraries") count], (int)[app_o(d, "fragmentPreloadedLibraries") count],
+                object_getClassName(app_o(d, "vertexFunction")));
+    return p;
 }
 - (id)newRenderPipelineStateWithDescriptor:(id)d options:(NSUInteger)o reflection:(id *)r error:(NSError **)err {
     (void)o;
@@ -1767,8 +1775,9 @@ static void app_invoke3(id blk, id a1, id a2, id a3) {
     uintptr_t fn = b ? (uintptr_t)b->invoke & 0x00007FFFFFFFFFFFULL : 0;
     if (fn) ((void (*)(void *, id, id, id))fn)(b, a1, a2, a3);
 }
-#define APP_LATER2(decl, make) decl { [self later:^{ NSError *e = nil; id p = make; ravyn_invoke_block2(h, p, e); [p release]; }]; }
-#define APP_LATER3(decl, make) decl { (void)o; [self later:^{ NSError *e = nil; id p = make; app_invoke3(h, p, nil, e); [p release]; }]; }
+/* the handler may be a block on the caller's stack, which capturing as an object does not copy */
+#define APP_LATER2(decl, make) decl { id hc = [h copy]; [self later:^{ NSError *e = nil; id p = make; ravyn_invoke_block2(hc, p, e); [p release]; [hc release]; }]; }
+#define APP_LATER3(decl, make) decl { (void)o; id hc = [h copy]; [self later:^{ NSError *e = nil; id p = make; app_invoke3(hc, p, nil, e); [p release]; [hc release]; }]; }
 APP_LATER2(- (void)newComputePipelineStateWithFunction:(id)f completionHandler:(id)h, [self newComputePipelineStateWithFunction:f error:&e])
 APP_LATER2(- (void)newComputePipelineStateWithDescriptor:(id)d completionHandler:(id)h, [self newComputePipelineStateWithDescriptor:d error:&e])
 APP_LATER2(- (void)newRenderPipelineStateWithDescriptor:(id)d completionHandler:(id)h, [self newRenderPipelineStateWithDescriptor:d error:&e])
