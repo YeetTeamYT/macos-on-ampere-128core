@@ -39,7 +39,7 @@ if [ ! -d mesa ]; then
   mv mesa.new mesa
 fi
 
-includes="-I$metal/rwa -I$metal -Imesa/src/compiler/air"
+includes="-I$metal/rwa -I$metal -I$here/pectin -Imesa/src/compiler/air"
 for d in include src src/gallium/include src/gallium/auxiliary src/gallium/winsys/sw src/gallium/winsys \
          src/gallium/drivers src/compiler src/compiler/nir; do includes+=" -Imesa/$d"; done
 
@@ -51,7 +51,7 @@ compile() {
   for f in "$@"; do
     eval "$cc $defs -DTARGET_ALTRA=1 -DGALLIUM_LLVMPIPE -DGALLIUM_SOFTPIPE $includes -I$b/src -I$b/src/util \
       -I$b/src/compiler -I$b/src/compiler/nir -I$b/src/gallium/auxiliary -O2 -g -std=gnu11 -w -fno-math-errno \
-      -fno-trapping-math -fno-sanitize=all -c '$f' -o '$out/$(basename "$f" .c).o'"
+      -fno-trapping-math -fno-sanitize=all $llvm_headers -c '$f' -o '$out/$(basename "$f" .c).o'"
   done
 }
 
@@ -63,9 +63,11 @@ if [ "$mode" = host ]; then
   mkdir -p hostobj
   python3 "$here/test/linux_source.py" "$metal" hostobj
   includes="-Ihostobj $includes"
-  compile host clang hostobj mesa/src/compiler/air/air_metal.c hostobj/malum_gpud.c
+  llvm_headers=-I$(llvm-config-21 --includedir)
+  compile host clang hostobj mesa/src/compiler/air/air_metal.c hostobj/malum_gpud.c "$metal/rwa/malum_appd.c" \
+    "$here/pectin/air_stitch.c"
   # shellcheck disable=SC2046,SC2086
-  clang++ -rdynamic hostobj/malum_gpud.o hostobj/air_metal.o -Wl,--start-group $(printf 'host/%s ' $libs) \
+  clang++ -rdynamic hostobj/{malum_gpud,malum_appd,air_stitch,air_metal}.o -Wl,--start-group $(printf 'host/%s ' $libs) \
     -Wl,--end-group $(llvm-config-21 --libs) -lz -lexpat -ldl -lm -lpthread -o malum_gpud.linux
   ls -l malum_gpud.linux
   exit
@@ -149,7 +151,9 @@ I
 # shellcheck disable=SC2086
 ninja -C mac $libs > mac-build.log || { grep -m20 -E "error|FAILED" mac-build.log; exit 1; }
 mkdir -p macobj
-compile mac bin/mac-cc macobj mesa/src/compiler/air/air_metal.c "$metal/rwa/malum_gpud.c"
+llvm_headers="-I$W/llvm-project-$llvm.src/llvm/include -I$W/llvm/include"
+compile mac bin/mac-cc macobj mesa/src/compiler/air/air_metal.c "$metal"/rwa/malum_{gpud,appd}.c "$here/pectin/air_stitch.c"
 # shellcheck disable=SC2046,SC2086
-bin/mac-c++ macobj/malum_gpud.o macobj/air_metal.o $(printf 'mac/%s ' $libs) llvm/lib/*.a -Lzlib -lz -o malum_gpud
+bin/mac-c++ macobj/{malum_gpud,malum_appd,air_stitch,air_metal}.o $(printf 'mac/%s ' $libs) llvm/lib/*.a -Lzlib -lz \
+  "$here/IOSurface.tbd" "$here/CoreFoundation.tbd" -o malum_gpud
 ls -l malum_gpud

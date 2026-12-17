@@ -96,6 +96,20 @@ exports:
       - __NSConcreteGlobalBlock
       - __NSConcreteStackBlock
       - _bzero
+      - _realloc
+      - _kill
+      - _pthread_self
+      - _notify_register_check
+      - _notify_set_state
+      - _notify_get_state
+      - _notify_post
+      - _os_sync_wait_on_address_with_timeout
+      - _os_sync_wake_by_address_all
+      - _dispatch_async
+      - _dispatch_queue_create
+      - _dispatch_data_create
+      - __Block_object_assign
+      - __Block_object_dispose
 ...
 """,
     "libobjc.A.tbd": """--- !tapi-tbd
@@ -181,6 +195,7 @@ install-name: '/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurfa
 exports:
   - targets: [ arm64-macos, arm64e-macos ]
     symbols:
+      - _IOSurfaceCreate
       - _IOSurfaceGetID
       - _IOSurfaceGetSeed
       - _IOSurfaceLock

@@ -1536,7 +1536,13 @@ static int open_listener(void) {
     return keeper;
 }
 
+#if TARGET_ALTRA
+int malum_appd(int argc, char **argv);
+#endif
 int main(int argc, char **argv) {
+#if TARGET_ALTRA
+    if (argc > 1 && argv[1][0] == '-') return malum_appd(argc, argv);
+#endif
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc < 3) {
         fprintf(stderr, "usage: malum_gpud LIB.metallib MANIFEST\n");
