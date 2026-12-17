@@ -85,6 +85,16 @@ chmod 700 $v/data/private/var/root/.ssh
 chmod 600 $v/data/private/var/root/.ssh/authorized_keys
 echo 'UsePAM no' > $v/data/private/etc/ssh/sshd_config.d/000-malum.conf
 
+# A root shell on the serial console, for anyone with access to the port: there is no password.
+shell=$v/data/Library/LaunchDaemons/local.malum.console.plist
+plutil -create xml1 "$shell"
+plutil -insert Label -string local.malum.console "$shell"
+plutil -insert ProgramArguments -json '["/bin/sh","-i"]' "$shell"
+for k in StandardInPath StandardOutPath StandardErrorPath; do plutil -insert $k -string /dev/console "$shell"; done
+plutil -insert KeepAlive -bool true "$shell"
+chown 0:0 "$shell"
+chmod 644 "$shell"
+
 # launchd panics if this self-test fails, and it does: it hashes code pages that Malum translates. This breaks the
 # System volume's seal, which the translated kernel doesn't check.
 mount -uw $v/system
