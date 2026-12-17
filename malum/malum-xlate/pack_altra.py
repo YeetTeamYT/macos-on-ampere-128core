@@ -117,9 +117,11 @@ def patch_kernel(kc: bytes) -> bytes:
     return bytes(out)
 
 
-def build_stub(work: Path, watch: bool = False) -> bytes:
+def build_stub(work: Path, watch: bool = False, cpus: int = 1) -> bytes:
     elf, binf = work / "malum_el2_altra.elf", work / "malum_el2_altra.bin"
     defs = ["-DMALUM_EL2_WATCH"] if watch else []
+    if watch and cpus > 1:  # skip the dense early samples, which are for the boot CPU alone
+        defs += ["-DWATCH_FAST_SAMPLES=1u", "-DWATCH_SECONDS=20u"]
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
          "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", *defs, "-Wl,--build-id=none",
@@ -286,7 +288,7 @@ def main() -> None:
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
-        (EL2_PA, build_stub(args.out.parent, args.watch)),
+        (EL2_PA, build_stub(args.out.parent, args.watch, args.cpus)),
         (PHYS_BASE, tc),
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),

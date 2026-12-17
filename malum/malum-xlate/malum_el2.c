@@ -239,6 +239,11 @@ static void el2_setup_cpu(uint64_t cpu_id) {
         __asm__ volatile("msr S3_4_C12_C9_5, %0" :: "r"(0xfULL)); /* ICC_SRE_EL2 */
         __asm__ volatile("msr S3_4_C12_C11_0, %0" :: "r"(0ULL));  /* ICH_HCR_EL2 */
     }
+#ifdef TARGET_ALTRA
+    /* The VMID tags EL1 TLB entries even without stage 2. It is unknown after reset, and broadcast TLBIs only
+     * reach CPUs with the same one. */
+    __asm__ volatile("msr vttbr_el2, xzr\nisb\ntlbi alle1\ndsb nsh");
+#endif
     __asm__ volatile("msr sctlr_el1, %0" :: "r"(0x30d00800ULL));
     __asm__ volatile("msr cpacr_el1, %0" :: "r"(3ULL << 20));
     __asm__ volatile("isb");
@@ -304,6 +309,9 @@ static void el2_vgic_irq(TrapFrame *tf);
 static void el2_vgic_sgi(uint64_t val);
 static void el2_vgic_start(void);
 static uint64_t el2_mpidr(uint64_t cpu);
+#ifdef MALUM_EL2_WATCH
+static void el2_watch_arm(void);
+#endif
 /* ESR_EL2.ISS for "msr icc_sgi1r_el1, xN", without the register number */
 #define ISS_MSR_ICC_SGI1R ((3u << 20) | (5u << 17) | (12u << 10) | (11u << 1))
 #endif
@@ -521,6 +529,10 @@ void el2_secondary_main(uint64_t cpu_id) {
     el2_setup_cpu(cpu_id);
 #ifdef TARGET_ALTRA
     el2_vgic_start();
+#ifdef MALUM_EL2_WATCH
+    *(volatile uint32_t *)(uintptr_t)(g_handoff.gicr_pa + cpu_id * GICR_FRAME_SIZE + 0x10100) = 1u << 26;
+    el2_watch_arm();
+#endif
 #endif
     uart_puts("[EL2 SMP] Secondary CPU online -> EL1 cpu="); uart_hex(cpu_id); uart_puts("\n");
     enter_el1_kernel(entry, ctx);
@@ -708,20 +720,27 @@ static void el2_vgic_sgi(uint64_t val) {
 #ifdef MALUM_EL2_WATCH
 /* Debug build only: samples EL1 from the EL2 physical timer. */
 #define WATCH_INTID 26u /* from the GTDT */
+#ifndef WATCH_SECONDS
 #define WATCH_SECONDS 5u
+#endif
 #define WATCH_SAMPLES 6u
 /* One-line samples first, close together, to catch the last code before a stall. */
+#ifndef WATCH_FAST_SAMPLES
 #define WATCH_FAST_SAMPLES 10000u
+#endif
 #define WATCH_FAST_HZ 10000u
 #define WATCH_DENSE_HZ 500000u /* after XNU's first unknown HVC */
 #define WATCH_FRAMES 16
 
-static uint32_t g_watch_count;
+static uint32_t g_watch_count[MAX_CPUS];
 
 static void el2_watch_arm(void) {
     uint64_t ticks = 0;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(ticks));
-    if (g_watch_count >= WATCH_FAST_SAMPLES)
+    const uint64_t cpu = el2_current_cpu();
+    if (g_watch_count[cpu] == WATCH_FAST_SAMPLES)
+        ticks *= WATCH_SECONDS + cpu % 16u; /* CPUs take turns on the UART */
+    else if (g_watch_count[cpu] > WATCH_FAST_SAMPLES)
         ticks *= WATCH_SECONDS;
     else
         ticks /= g_hvc_logs ? WATCH_DENSE_HZ : WATCH_FAST_HZ;
@@ -771,9 +790,10 @@ static int el2_read_el1(uint64_t va, uint64_t *out) {
 }
 
 static void el2_watch_sample(TrapFrame *tf) {
+    const uint64_t cpu = el2_current_cpu(), sgi = gicr_frame(cpu) + 0x10000;
     uint64_t v = 0, par = 0, fp = tf->x[29];
-    if (g_watch_count < WATCH_FAST_SAMPLES) {
-        g_watch_count++;
+    if (g_watch_count[cpu] < WATCH_FAST_SAMPLES) {
+        g_watch_count[cpu]++;
         __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
         uart_puts("W ");
         uart_hex(tf->elr);
@@ -786,7 +806,17 @@ static void el2_watch_sample(TrapFrame *tf) {
         return;
     }
     __asm__ volatile("mrs %0, par_el1" : "=r"(par));
-    el2_print_reg("watch: sample", g_watch_count++ - WATCH_FAST_SAMPLES);
+    el2_print_reg("watch: sample", g_watch_count[cpu]++ - WATCH_FAST_SAMPLES);
+    el2_print_reg("  CPU", cpu);
+    el2_print_reg("  GICR_ISENABLER0", *mmio32(sgi + 0x100));
+    el2_print_reg("  GICR_ISPENDR0", *mmio32(sgi + 0x200));
+    el2_print_reg("  GICR_ISACTIVER0", *mmio32(sgi + 0x300));
+    for (uint32_t i = 0; i < 4u; ++i)
+        el2_print_reg("  list register", ich_lr_read(i));
+    __asm__ volatile("mrs %0, S3_4_C12_C11_7" : "=r"(v));
+    el2_print_reg("  ICH_VMCR_EL2", v);
+    __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(v));
+    el2_print_reg("  CNTV_CTL_EL0", v);
     el2_print_reg("  PC", tf->elr);
     el2_print_reg("  SPSR", tf->spsr);
     el2_print_reg("  LR", tf->x[30]);
@@ -808,7 +838,7 @@ static void el2_watch_sample(TrapFrame *tf) {
         fp = next;
     }
     __asm__ volatile("msr par_el1, %0" ::"r"(par));
-    if (g_watch_count == WATCH_FAST_SAMPLES + WATCH_SAMPLES) {
+    if (g_watch_count[cpu] == WATCH_FAST_SAMPLES + WATCH_SAMPLES) {
         /* Also visible without the UART: firmware output means EL2 was still running. */
         uart_puts("[ALTRA-EL2] watch: done, resetting\n");
         psci_smc4(0x84000009ULL, 0ULL, 0ULL, 0ULL);

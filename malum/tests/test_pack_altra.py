@@ -120,6 +120,7 @@ class TestStub(unittest.TestCase):
     def test_watch_build(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             normal, watch = pa.build_stub(Path(td)), pa.build_stub(Path(td), watch=True)
+            pa.build_stub(Path(td), watch=True, cpus=4)
         self.assertNotIn(b"watch: sample", normal)
         self.assertIn(b"watch: sample", watch)
         self.assertLess(len(watch), pa.PHYS_BASE - pa.EL2_PA)

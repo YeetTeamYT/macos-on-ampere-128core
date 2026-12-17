@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m6-smp4a-20261216-220300` | 6956fbc | M6 | Fail, hung: with `cpus=4` the three other CPUs start (`smc` returned 0) and enter XNU at EL1. The NVMe driver starts, then all output stops where one CPU waits about 28 s before mounting root. Learned: CPU IDs and `PSCI_CPU_ON` work. `VTTBR_EL2` was not set on the new CPUs. 1 of 25 | Set it, and sample every CPU |
 | 2026-12-16 | `m5-root3-20261216-214310` | 2e11569 (payload 5b18b88) | M5 | **Pass: single-user shell with its root on the NVMe**, no ramdisk. `/dev/disk1s1 on / (apfs, sealed, local, read-only, journaled)`, `SystemVersion.plist` says 27.2.1 (26B131), commands run. Unattended recovery to Linux. 12 of 25 debugging boots used | M6 |
 | 2026-12-16 | `m5-root2-20261216-213320` | 5b18b88 | M5 | **Root from NVMe**: XNU mounted `macOS Base System` from the Toshiba (`Got boot device = .../RavynPi5NVMe/.../macOS-Base@1/...`), mapped the dyld shared cache and reached a single-user prompt, `-sh-3.2#`, 33 s after entry. Learned: the Base System's prompt differs from the ramdisk's, so no commands were typed. Ended at the timeout, power cycle | Match both prompts and run commands |
 | 2026-12-16 | `m5-root1-20261216-212601` | 5b18b88 | M5 | No result: the drive was erased (`blkdiscard`) right after the install, so XNU waited for a volume that wasn't there. The driver came online as before. Ended early, power cycle, Linux back | Reinstall and repeat |

@@ -90,3 +90,12 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 - [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
 
 **Done when:** each useful general change is merged upstream, or the reason it isn't is recorded.
+
+## M11 — GPU acceleration (after the software-rendered desktop works)
+
+- [ ] Pick a PCIe GPU with an open Linux driver, and confirm it initializes on the Astra under Linux first. Likely candidate: an older AMD card, because Mesa can compile its shaders from NIR, which Malum's Metal shader path already produces.
+- [ ] Check licenses before reading or porting code: Mesa and much of `amdgpu` are MIT, but Linux code under GPL-2.0-only is off limits ([LICENSING.md](LICENSING.md)). GPU firmware is downloaded, never committed.
+- [ ] Kernel side: PCIe BARs, memory, command submission and interrupts. User side: a Metal driver on Mesa, starting from Malum's.
+- [ ] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first.
+
+**Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
