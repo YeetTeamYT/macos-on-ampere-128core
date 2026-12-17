@@ -723,7 +723,9 @@ static void el2_vgic_sgi(uint64_t val) {
 #ifndef WATCH_SECONDS
 #define WATCH_SECONDS 5u
 #endif
+#ifndef WATCH_SAMPLES
 #define WATCH_SAMPLES 6u
+#endif
 /* One-line samples first, close together, to catch the last code before a stall. */
 #ifndef WATCH_FAST_SAMPLES
 #define WATCH_FAST_SAMPLES 10000u
@@ -792,7 +794,7 @@ static int el2_read_el1(uint64_t va, uint64_t *out) {
 static void el2_watch_sample(TrapFrame *tf) {
     const uint64_t cpu = el2_current_cpu(), sgi = gicr_frame(cpu) + 0x10000;
     uint64_t v = 0, par = 0, fp = tf->x[29];
-    if (g_watch_count[cpu] < WATCH_FAST_SAMPLES) {
+    if (g_watch_count[cpu] + 1u <= WATCH_FAST_SAMPLES) {
         g_watch_count[cpu]++;
         __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
         uart_puts("W ");

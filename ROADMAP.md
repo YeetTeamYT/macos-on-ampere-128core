@@ -61,7 +61,10 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 - [ ] NVMe writes, and interrupts instead of polling.
 - [ ] The full macOS system volume with its Cryptex, Preboot and Data volumes.
-- [ ] launchd to login; `AppleUSBXHCIPCI` on real xHCI; USB Ethernet; sshd.
+- [ ] Emulated SIMD instructions (FJCVTZS, SHA-3) must use the thread's saved registers, not the live ones; add FRINT32Z/FRINT64Z. Check against [pectin](https://github.com/Cosmo/pectin) (MIT).
+- [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
+- [ ] launchd to login; `AppleUSBXHCIPCI` on real xHCI, starting from Malum's `docs/APPLE-USB-STACK.md`; USB Ethernet; sshd.
+- [ ] Check what assumes Apple's 24 MHz timebase: ours is 25 MHz and firmware sets it.
 
 **Done when:** `ssh root@astra-macos` works after an unattended boot.
 
@@ -95,7 +98,8 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 - [ ] Pick a PCIe GPU with an open Linux driver, and confirm it initializes on the Astra under Linux first. Likely candidate: an older AMD card, because Mesa can compile its shaders from NIR, which Malum's Metal shader path already produces. Available AMD cards (owner): RX 460 4GB, RX 550 2GB, RX 580, RX 6700 XT, RX 7600, RX 7900 XT, Pro W7700, RX 9070 XT, AI Pro R9700, and the much older HD 5450, HD 7470 and R5 230. Start with the RX 460 (owner's choice).
 - [ ] Check licenses before reading or porting code: Mesa and much of `amdgpu` are MIT, but Linux code under GPL-2.0-only is off limits ([LICENSING.md](LICENSING.md)). GPU firmware is downloaded, never committed.
-- [ ] Kernel side: PCIe BARs, memory, command submission and interrupts. User side: a Metal driver on Mesa, starting from Malum's.
+- [ ] Kernel side: PCIe BARs, memory, command submission and interrupts. User side: a Metal driver on Mesa, starting from Malum's or pectin's. pectin compiles apps' own shaders at run time and submits GPU work asynchronously; Malum's plug-in mostly uses built-in shaders.
+- [ ] Report only the Metal features that work, as pectin does, so apps don't pick missing ones.
 - [ ] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first.
 
 **Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
