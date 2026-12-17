@@ -4,6 +4,8 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-16 | `m4-shell2-20261216-205942` | f145bc9 | M4 | **Pass**, same payload: shell again, `hw.memsize: 7444889600`, root on `disk1s1`. Learned: typed lines are cut at 32 characters, the size of the UART's receive FIFO. Unattended recovery to Linux | Type in small chunks |
+| 2026-12-16 | `m4-ramdisk1-20261216-205332` | f8542e5 | M4 | **Pass: root shell** (`localhost:/ root#`) 33 s after entry, from the restore ramdisk. `uname -a` prints `Darwin Kernel Version 27.2.0 ... RELEASE_ARM64_VMAPPLE arm64`, `hw.ncpu: 1`. Learned: the EL1 shim runs Apple's arm64e programs unchanged on Neoverse N1, and console input works. Unattended recovery to Linux | Repeat it |
 | 2026-12-16 | `m3-root-wait2-20261216-204122` | 28bd0f2 | M3 | **Pass**, same payload: same root device wait, 30 s after entry, no panic, unattended recovery to Linux. Learned: the result repeats. 5 of 25 debugging boots used | M4; more CPUs moved to M6 |
 | 2026-12-16 | `m3-platform1-20261216-203247` | 28bd0f2 | M3 | **Pass: XNU waits for a root device** (`Waiting on <dict ... IOMedia ... Apple_HFS`) 30 s after entry with `cpus=1`; no panic. Learned: the fixed-address devices were the last blocker, and timers run. Capture ended at the timeout, power cycle, Linux back | Repeat it |
 | 2026-12-16 | `m3-vgic1-20261216-202610` | c8e4b1a | M3 | **First XNU console output** (`Darwin Kernel Version 27.2.0`). Learned: Group 0 GIC access was the hang. Panics on an SError (`esr=0xbe000411`) when `AppleVirtualPlatform` reads a hypervisor device at `0x30010000`. Power cycle, Linux back | Make its three fixed-address mappings fail cleanly |

@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** XNU boots on one CPU, prints its log on the serial console and waits for a root device (M3). There is no shell yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** macOS boots on one CPU from Apple's restore ramdisk to a single-user root shell on the serial console (M4). NVMe, network and display don't work yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
@@ -108,6 +108,8 @@ harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cyc
 ```
 
 `ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is, first many times a millisecond and then every 5 s, then reset the machine. Without a `payload.bin`, the loader prints the board inventory.
+
+To use the shell, start `astra-cycle` with a `DONE_REGEX` that matches your last command's output, and type with `harness/astra-console-send 'COMMAND'` once the prompt is in the log. The default pattern power-cycles as soon as the prompt appears.
 
 Each run writes `logs/NAME-YYYYMMDD-HHMMSS.log`. Pieces: `astra-power`, `astra-console-log`, `astra-console-send`, `astra-boot`, `astra-wait-linux`. Results go in [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
 

@@ -3,4 +3,14 @@
 # Usage: astra-console-send 'COMMAND'
 # Types one line into the host console; read the output from the running log.
 source "$(dirname "$0")/lib.sh"
-printf '%s\r' "${1?usage: $0 'COMMAND'}" | SSHPASS="$IPMI_PASSWORD" timeout 3 sshpass -e ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" >/dev/null || true
+line="${1?usage: $0 'COMMAND'}"$'\r'
+{
+  # Text sent while ssh connects would arrive in one burst.
+  sleep 3
+  # XNU polls the UART, and its receive FIFO drops everything past 32 characters.
+  for ((i = 0; i < ${#line}; i += 8)); do
+    printf '%s' "${line:i:8}"
+    sleep 0.1
+  done
+  sleep 1
+} | SSHPASS="$IPMI_PASSWORD" timeout 60 sshpass -e ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" >/dev/null || true
