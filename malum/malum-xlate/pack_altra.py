@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Pack a translated macOS 27.2.1 (26B131) vma2 kernelcache for an Ampere Altra booted through UEFI.
 
-Writes the payload described in malum_handoff.h: EL2 stub, handoff, TrustCache, kernelcache, DeviceTree
-and boot_args, each at a fixed physical address. The UEFI loader reserves the region, copies the segments
+Writes the payload described in malum_handoff.h: EL2 stub, handoff, TrustCache, kernelcache, DeviceTree,
+boot_args and optionally the restore ramdisk, each at a fixed physical address. The UEFI loader reserves the region, copies the segments
 and enters the stub.
 
 The board values below are from the System76 Thelio Astra's ACPI tables (MADT, SPCR) and CPU registers.
@@ -48,9 +48,9 @@ VIRT_BASE = 0xFFFFFE0006F04000
 KC_PA = PHYS_BASE + (VMA2_VIRT_BASE - VIRT_BASE)
 DT_PA = REGION_PA + 0x8200000
 BA_PA = REGION_PA + 0x8280000
-TOP_KD = REGION_PA + 0x8400000
-# XNU writes its first page tables just above TOP_KD with the MMU off, so no dirty cache line may remain there.
-CLEAN_SIZE = TOP_KD - REGION_PA + 0x400000
+RD_PA = REGION_PA + 0x8400000
+# Volume UUID of the 26B131 restore ramdisk (141-12288-179.dmg).
+RD_VOLUME_UUID = b"D10C5F4D-49C2-499F-96A2-16C7463AC473\0"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
@@ -125,7 +125,12 @@ def external_trustcache(raw: bytes) -> bytes:
     return struct.pack("<II", 1, 8) + tc
 
 
-def build_devicetree(stock: bytes, tc_size: int) -> bytes:
+def top_of_kernel_data(rd_size: int) -> int:
+    """XNU treats everything from here up as free memory, so it must lie above the ramdisk."""
+    return (RD_PA + rd_size + 0x3FFFFF) & ~0x3FFFFF
+
+
+def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0) -> bytes:
     dt = DeviceTree(stock)
     dt.resolve_placeholders()
     managed = MEM_SIZE - FB_SIZE
@@ -150,6 +155,10 @@ def build_devicetree(stock: bytes, tc_size: int) -> bytes:
     dt.set("/device-tree/memory", "reg", struct.pack("<QQ", PHYS_BASE, managed))
     dt.put(chosen + "/memory-map", "TrustCache", struct.pack("<QQ", PHYS_BASE, tc_size))
     dt.put(chosen + "/memory-map", "Framebuffer", struct.pack("<QQ", PHYS_BASE + managed, FB_SIZE))
+    if rd_size:
+        dt.put(chosen, "boot-ramdmg-size", struct.pack("<Q", rd_size))
+        dt.put(chosen, "boot-ramdmg-extents", struct.pack("<QQ", RD_PA, rd_size))
+        dt.put(chosen, "apfs-preboot-uuid", RD_VOLUME_UUID)
 
     for path in [p for p in dt.children["/device-tree/cpus"] if not p.endswith("/cpu0")]:
         dt.children["/device-tree/cpus"].remove(path)
@@ -173,14 +182,16 @@ def build_devicetree(stock: bytes, tc_size: int) -> bytes:
     return dt.serialize()
 
 
-def build_boot_args(dt_size: int, extra_args: str) -> bytes:
+def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0) -> bytes:
     managed = MEM_SIZE - FB_SIZE
     ba = bytearray(0x1000)
     struct.pack_into("<HH", ba, 0, 2, 2)
-    struct.pack_into("<4Q", ba, 8, VIRT_BASE, PHYS_BASE, managed, TOP_KD)
+    struct.pack_into("<4Q", ba, 8, VIRT_BASE, PHYS_BASE, managed, top_of_kernel_data(rd_size))
     struct.pack_into("<6Q", ba, 40, PHYS_BASE + managed, 1, 4096, 1024, 768, 32)  # RAM framebuffer, not displayed
     struct.pack_into("<QI", ba, 0x60, VIRT_BASE + (DT_PA - PHYS_BASE), dt_size)
-    cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus=1 {extra_args}".strip()
+    root = "rd=disk1s1 -s" if rd_size else ""
+    cmdline = f"debug=0x14e serial=3 -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus=1 {root} {extra_args}"
+    cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
     if len(encoded) > 1023:
         raise ValueError(f"boot-args are {len(encoded)} bytes; XNU's CommandLine holds at most 1023 + NUL")
@@ -189,17 +200,20 @@ def build_boot_args(dt_size: int, extra_args: str) -> bytes:
     return bytes(ba)
 
 
-def pack_payload(segments: list[tuple[int, bytes]]) -> bytes:
+def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0) -> bytes:
     """Serialize header and segments. segments holds (physical address, data)."""
     region_size = PHYS_BASE + MEM_SIZE - REGION_PA
+    top_kd = top_of_kernel_data(rd_size)
+    # XNU writes its first page tables just above top_kd with the MMU off, so no dirty cache line may remain there.
+    clean_size = top_kd - REGION_PA + 0x400000
     if not 0 < len(segments) <= MAX_SEGMENTS:
         raise ValueError(f"{len(segments)} segments; the format holds 1 to {MAX_SEGMENTS}")
     end = REGION_PA
     for pa, data in sorted(segments):
-        if pa < end or pa + len(data) > TOP_KD:
+        if pa < end or pa + len(data) > top_kd:
             raise ValueError(f"segment at {pa:#x} (+{len(data):#x}) overlaps its neighbor or the region end")
         end = pa + len(data)
-    header = HEADER.pack(PAYLOAD_MAGIC, FORMAT_VERSION, len(segments), REGION_PA, region_size, CLEAN_SIZE,
+    header = HEADER.pack(PAYLOAD_MAGIC, FORMAT_VERSION, len(segments), REGION_PA, region_size, clean_size,
                          EL2_PA, HANDOFF_PA, UART_PA, GICD_PA, GICR_PA, BOOT_MPIDR, CNTFRQ_HZ)
     table, body = bytearray(), bytearray()
     for pa, data in segments:
@@ -220,6 +234,8 @@ def main() -> None:
                     help="output of inject_el1_shim.py, without the Pi 5 kexts")
     ap.add_argument("--devicetree", type=Path, default=DOWNLOADS / "DeviceTree.vma2macosap.bin")
     ap.add_argument("--trustcache", type=Path, required=True, help="raw or IM4P TrustCache")
+    ap.add_argument("--with-ramdisk", action="store_true",
+                    help="boot single-user from WORK/ramdisk_gpt.raw (extract_ipsw.py --ramdisk)")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace")
@@ -227,16 +243,18 @@ def main() -> None:
     args = ap.parse_args()
 
     tc = external_trustcache(args.trustcache.read_bytes())
-    dt = build_devicetree(args.devicetree.read_bytes(), len(tc))
-    payload = pack_payload([
+    rd = (WORK / "ramdisk_gpt.raw").read_bytes() if args.with_ramdisk else b""
+    dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd))
+    segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
         (EL2_PA, build_stub(args.out.parent, args.watch)),
         (PHYS_BASE, tc),
         (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
         (DT_PA, dt),
-        (BA_PA, build_boot_args(len(dt), args.extra_args)),
-    ])
+        (BA_PA, build_boot_args(len(dt), args.extra_args, len(rd))),
+    ]
+    payload = pack_payload(segments + ([(RD_PA, rd)] if rd else []), len(rd))
     tmp = args.out.with_name(args.out.name + ".tmp")
     tmp.write_bytes(payload)
     os.replace(tmp, args.out)

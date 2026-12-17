@@ -36,9 +36,9 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 One CPU is enough up to M5. More CPUs come in M6, before the milestones that need them.
 
-- [ ] Restore ramdisk boots (`-s`, `--with-ramdisk`).
+- [x] Restore ramdisk boots (`-s`, `--with-ramdisk`).
 
-**Done when:** interactive `root#` on SOL; `uname -a` and `sysctl hw.ncpu` captured in the log.
+**Done when:** interactive `root#` on SOL; `uname -a` and `sysctl hw.ncpu` captured in the log. Met on one CPU (`m4-ramdisk1-20261216-205332`, `m4-shell2-20261216-205942`).
 
 ## M5 — NVMe root
 
