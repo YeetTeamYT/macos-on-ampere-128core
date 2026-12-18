@@ -28,7 +28,7 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 
 - **gnu-efi:** BSD-4-Clause (advertising clause) is GPL-incompatible. `MalumAmpere.efi` links only `crt0-efi-aarch64.o` (BSD-2-Clause or GPL-2.0+) and `reloc_aarch64.o` (BSD-3-Clause), with the BSD-3-Clause linker script. Don't link `libefi` or include `protocol/efidbg.h` (BSD-4-Clause) without rechecking gnu-efi's `debian/copyright`.
 - **Linux kernel:** GPL-2.0-only, incompatible with GPLv3 and MIT. Linux drivers (ACPI, GICv3/ITS, PCIe, NVMe, amdgpu) may be read for **register facts only**; write our own code. Malum already notes this in `pcie_bcm2712.*`.
-- **XNU / ravynOS / Apple open source:** APSL-2.0. Read for understanding; don't copy code into this repo.
+- **XNU / ravynOS / Apple open source:** APSL-2.0. Read for understanding; don't copy code into this repo. The kext's declarations of `SecureDTLookupEntry`, `SecureDTGetProperty`, `IORegistryEntry::fromPath` and `getProperty` (`malum/malum-kext/vma2_kpi.hpp`) are signatures, facts read from `pexpert/device_tree.h` and `IORegistryEntry.h`, written fresh.
 - **ACPICA:** dual BSD-3-Clause / GPL-2.0. If used, take it under BSD-3-Clause. A small parser of our own is simpler.
 - **Pectin (Cosmo/pectin):** MIT since at least commit b428f5c (2026-12-17). Its code may be copied with its notice; its `air_stitch.c` and `air_stitch.h` are copied unmodified, with its LICENSE, into `malum/altra-gpu/pectin/`; otherwise only ideas are used (the kext lock order in `malum/malum-kext/nvme_bcm2712.cpp`).
 - **Ampere documentation:** use only public documents. No NDA material in code, comments or docs.

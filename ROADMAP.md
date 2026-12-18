@@ -92,11 +92,11 @@ Apps get no Metal device today. macOS 27's CoreImage has no other way to draw, s
 
 ## M10 — Generalize
 
-- [ ] Remove what is specific to this machine where possible: the macOS drive's model and serial, PCIe addresses, the memory map, and GIC, UART and SMMU addresses. Read them from ACPI and UEFI at boot, or from one per-machine config file.
-- [ ] Keep the drive safety checks: the macOS drive is still chosen explicitly, never guessed.
-- [ ] List what another Ampere system needs, and what stays Altra-specific.
+- [x] Remove what is specific to this machine where possible: the macOS drive's model and serial, PCIe addresses, the memory map, and GIC, UART and SMMU addresses. Read them from ACPI and UEFI at boot, or from one per-machine config file.
+- [x] Keep the drive safety checks: the macOS drive is still chosen explicitly, never guessed.
+- [x] List what another Ampere system needs, and what stays Altra-specific.
 
-**Done when:** no machine-specific address or serial is compiled in, and the Astra still passes its earlier acceptance checks.
+**Done when:** no machine-specific address or serial is compiled in, and the Astra still passes its earlier acceptance checks. Met: values come from `machines/astra.conf` ([docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10)), and the desktop came up (`m10-gen2-20261218-012407`).
 
 ## M11 — Upstream to Project Malum and pectin
 

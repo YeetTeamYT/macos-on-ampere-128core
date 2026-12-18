@@ -78,6 +78,12 @@ On **astra** (Linux), the loader builds natively:
 sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1 python3-cryptography gdisk clang lld llvm
 ```
 
+Describe the machine once from astra-jump. `astra-machine` runs `machine_conf.py` as root on the machine's Linux, which reads the addresses from ACPI, sysfs and the kernel log, and writes `machines/NAME.conf`. Give it the serial of the NVMe that macOS may erase and the `lspci` address of the USB controller for macOS; it refuses a drive this Linux uses. Set `MACHINE=NAME` in `harness/altra.env` (default `astra`). Everything that boots macOS reads that file, and nothing machine-specific is compiled in:
+
+```bash
+harness/astra-machine astra 51IF300SFQH1 0003:04:00.0
+```
+
 Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, then extract the kernelcache, DeviceTree and TrustCaches once from astra-jump:
 
 ```bash
@@ -85,7 +91,7 @@ source harness/lib.sh && rsync -a --exclude build malum/ "$ASTRA:malum/" && \
 ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw --ramdisk'
 ```
 
-To boot from the NVMe, decrypt Apple's Base System (Apple's key server provides the key), then write it to the macOS drive. `astra-install` picks the drive by serial number and **erases it**:
+To boot from the NVMe, decrypt Apple's Base System (Apple's key server provides the key), then write it to the macOS drive. `astra-install` picks the drive by the serial in `machines/NAME.conf` and **erases it**:
 
 ```bash
 ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw --images --decrypt && \

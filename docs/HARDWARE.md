@@ -67,6 +67,24 @@ For M2:
 - The boot CPU's redistributor is not the first: Linux finds it at `0x1001005c0000`, index 36 (Aff2 × 2 + Aff1). Only that one is checked, so find each by matching `GICR_TYPER` affinity.
 - Nearly all DRAM, and every GIC, UART and ECAM address, needs 44-46 physical address bits.
 
+## Another Ampere system (M10)
+
+`harness/astra-machine` reads each machine's values from its own Linux into `machines/NAME.conf`: UART (SPCR), GIC distributor and redistributors (MADT), boot CPU and its redistributor index (MADT, kernel log), timer frequency (kernel log), RAM (`/proc/iomem`), ECAM and SMMU per PCI segment (MCFG, IORT), and the macOS NVMe and USB controller with their root port, IDs, BAR and interrupt (sysfs). The packer checks them and passes the drivers' share in the DeviceTree's `/chosen`. Nothing machine-specific is compiled in. The drive is still chosen by serial, and `machine_conf.py` refuses one that Linux uses.
+
+Another system needs Linux on its own drive, a second NVMe for macOS, and a USB controller macOS can have to itself, then `astra-machine`. It also needs what the code still assumes, which `machine_conf.py` or the packer checks and refuses otherwise:
+
+| Assumption | Where | Checked |
+|---|---|---|
+| GICv3 with one redistributor range, a frame per CPU | `pack_altra.py` | Yes |
+| UART and GIC within one 64 GiB aligned window | `pack_altra.py` (`ARM_IO_SIZE`) | Yes |
+| Each PCI segment's ECAM starts at bus 0 | `machine_conf.py` | Yes |
+| The NVMe's and USB controller's DMA passes their SMMUv3 untranslated | NVMe and USB drivers | Yes, at start |
+| USB BAR 1 MiB aligned | `pack_altra.py`, `usb_altra.cpp` | Yes |
+| Console is an SBSA Generic UART set up by firmware | `UART_PATCHES` | No |
+| A UEFI GOP framebuffer in 32-bit BGRX, for the screen | `loader/boot.c` | At boot |
+
+What stays specific to the kernel, not the machine: every `*_PATCHES` entry in `pack_altra.py` is an address in the 26B131 kernelcache, and the 32-CPU limit is its CPU table. A newer macOS needs these found again; another Ampere machine does not.
+
 ## Open questions
 
 1. ~~Does the vma2 kernelcache include a generic NVMe driver?~~ No ([KERNEL.md](KERNEL.md)).
