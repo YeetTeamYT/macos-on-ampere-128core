@@ -483,7 +483,30 @@ SPDX-License-Identifier: MIT
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
-@@ -9851,7 +10013,9 @@
+@@ -9778,9 +9940,8 @@
+        * buffer's base), and `index_bias` is the base vertex. Nothing below is
+        * conditional except what the index buffer itself provides.
+        *
+-       * primitive_restart stays off, and that is a decision: Metal has no restart index
+-       * anywhere in MTLRenderCommandEncoder, so 0xFFFF is an ordinary index and a strip
+-       * drawn with one would break into two primitives for nobody's reason.
++       * primitive_restart is on for indexed strips: Metal always restarts a strip at the
++       * index of all ones (0xFFFF, 0xFFFFFFFF), and RenderBox draws its path quads that way.
+        *
+        * take_index_buffer_ownership stays off as well: the reference belongs to the
+        * caller's rwa_buffer, which outlives this draw and may be drawn with again.
+@@ -9794,6 +9955,10 @@
+       };
+       if (index_size)
+          info.index.resource = draw->index_buffer->res;
++      if (index_size && (prim == MESA_PRIM_LINE_STRIP || prim == MESA_PRIM_TRIANGLE_STRIP)) {
++         info.primitive_restart = true;
++         info.restart_index = index_size == 2 ? 0xffffu : 0xffffffffu;
++      }
+       struct pipe_draw_start_count_bias sc = {
+          .start = index_size ? index_start : draw->vertex_start,
+          .count = draw->vertex_count,
+@@ -9851,7 +10016,9 @@
      * a context still holding a surface of a freed resource is the same trap as a bound
      * sampler state (rwa_sampler_destroy).
      */
