@@ -139,6 +139,11 @@ Not scheduled.
 - [ ] NVMe interrupts instead of polling.
 - [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
 
+### Safari and JavaScriptCore's JIT
+
+- [ ] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower.
+- [ ] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login.
+
 ### Upstream to Project Malum and pectin (was M12)
 
 The owner may make this repository public and let the Malum and pectin maintainers take what they want instead.
