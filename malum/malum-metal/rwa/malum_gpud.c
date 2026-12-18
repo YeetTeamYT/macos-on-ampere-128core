@@ -1215,8 +1215,10 @@ static void on_copy(const struct mg_copy *m) {
 #endif
 
 static uint8_t *fb_map;
+#if !TARGET_ALTRA
 static unsigned char *rb_buf;
 static size_t rb_cap;
+#endif
 
 static float half_to_f(uint16_t h) {
     unsigned e = (h >> 10) & 31, mnt = h & 1023;
@@ -1274,6 +1276,16 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         rep->status = 4;
         return;
     }
+#if TARGET_ALTRA
+    /* straight into the shared frame: a 16 MB half-float screen is a copy saved per frame */
+    unsigned f3[3] = {x, y, 0}, fs3[3] = {w, h, 1};
+    if (rwa_texture_read(e->t, 0, 0, f3, fs3, fb_map + (size_t)y * MG_FB_STRIDE + (size_t)x * e->bpp, MG_FB_STRIDE,
+                         why, sizeof why)) {
+        printf("present read: %s\n", why);
+        rep->status = 6;
+        return;
+    }
+#else
     size_t need = (size_t)w * h * e->bpp;
     if (need > rb_cap) {
         free(rb_buf);
@@ -1295,6 +1307,7 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     for (unsigned r = 0; r < h; r++)
         memcpy(fb_map + (size_t)(y + r) * MG_FB_STRIDE + (size_t)x * e->bpp, rb_buf + (size_t)r * w * e->bpp,
                (size_t)w * e->bpp);
+#endif
     rep->x = x;
     rep->y = y;
     rep->w = w;
@@ -1342,6 +1355,77 @@ static int read_full(int fd, void *buf, size_t n) {
 }
 
 #if TARGET_ALTRA
+/* XNU makes a FIFO out of a socket of 8 KB: WindowServer, writing a frame of 1.5 MB into it, waited on every draw being
+ * drawn. A thread keeps the FIFO empty into this ring, so the two run side by side. */
+#define RQ_SIZE (64u << 20)
+static uint8_t *rq_ring;
+static size_t rq_head, rq_tail; /* bytes ever read in, and ever taken out */
+static int rq_fd, rq_eof, rq_stop;
+static pthread_mutex_t rq_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t rq_cv = PTHREAD_COND_INITIALIZER;
+
+static void *rq_reader(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&rq_mu);
+        while (rq_head - rq_tail == RQ_SIZE && !rq_stop) pthread_cond_wait(&rq_cv, &rq_mu);
+        size_t off = rq_head % RQ_SIZE, n = RQ_SIZE - (rq_head - rq_tail);
+        int stop = rq_stop;
+        pthread_mutex_unlock(&rq_mu);
+        if (n > RQ_SIZE - off) n = RQ_SIZE - off;
+        if (stop) return NULL;
+        struct pollfd pf = {.fd = rq_fd, .events = POLLIN};
+        if (poll(&pf, 1, 100) == 0) continue; /* look at rq_stop now and then */
+        ssize_t r = read(rq_fd, rq_ring + off, n); /* the reader alone writes past rq_head */
+        if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        pthread_mutex_lock(&rq_mu);
+        if (r <= 0) rq_eof = 1;
+        else rq_head += (size_t)r;
+        pthread_cond_broadcast(&rq_cv);
+        pthread_mutex_unlock(&rq_mu);
+        if (r <= 0) return NULL;
+    }
+}
+
+static int rq_read(void *buf, size_t n) {
+    uint8_t *p = buf;
+    pthread_mutex_lock(&rq_mu);
+    while (n) {
+        while (rq_head == rq_tail && !rq_eof) pthread_cond_wait(&rq_cv, &rq_mu);
+        if (rq_head == rq_tail) break;
+        size_t off = rq_tail % RQ_SIZE, k = rq_head - rq_tail;
+        if (k > RQ_SIZE - off) k = RQ_SIZE - off;
+        if (k > n) k = n;
+        pthread_mutex_unlock(&rq_mu);
+        memcpy(p, rq_ring + off, k);
+        p += k;
+        n -= k;
+        pthread_mutex_lock(&rq_mu);
+        int was_full = rq_head - rq_tail == RQ_SIZE;
+        rq_tail += k;
+        if (was_full) pthread_cond_broadcast(&rq_cv);
+    }
+    pthread_mutex_unlock(&rq_mu);
+    return n ? -1 : 0;
+}
+
+static int rq_start(int fd, pthread_t *t) {
+    if (!rq_ring && !(rq_ring = malloc(RQ_SIZE))) return -1;
+    rq_fd = fd;
+    rq_head = rq_tail = 0;
+    rq_eof = rq_stop = 0;
+    return pthread_create(t, NULL, rq_reader, NULL);
+}
+
+static void rq_end(pthread_t t) {
+    pthread_mutex_lock(&rq_mu);
+    rq_stop = 1;
+    pthread_cond_broadcast(&rq_cv);
+    pthread_mutex_unlock(&rq_mu);
+    pthread_join(t, NULL);
+}
+#define read_full(fd, buf, n) rq_read(buf, n)
+
 /* MALUM_GPU_RECORD=FILE keeps the requests, for replay on Linux; stops at 8 GB */
 static FILE *rec_file;
 static long long rec_left = 8ll << 30;
@@ -1478,6 +1562,15 @@ static int locks_itself(uint32_t type) {
 static int serve(int rfd, int fd, int keeper) {
     static uint8_t *buf;
     static size_t cap;
+#if TARGET_ALTRA
+    (void)rfd; /* the reader thread has it */
+    pthread_mutex_lock(&rq_mu);
+    while (rq_head == rq_tail && !rq_eof) pthread_cond_wait(&rq_cv, &rq_mu);
+    int ready = rq_head != rq_tail;
+    pthread_mutex_unlock(&rq_mu);
+    close(keeper);
+    if (!ready) return 0;
+#else
     struct pollfd request = {.fd = rfd, .events = POLLIN};
     int ready;
     do {
@@ -1485,6 +1578,7 @@ static int serve(int rfd, int fd, int keeper) {
     } while (ready < 0 && errno == EINTR);
     close(keeper);
     if (ready < 0 || !(request.revents & POLLIN)) return 0;
+#endif
     int reset_pending = 0;
     for (;;) {
         struct mg_hdr h;
@@ -1647,7 +1741,17 @@ int main(int argc, char **argv) {
             return 1;
         }
         printf("client connected\n");
+#if TARGET_ALTRA
+        pthread_t reader;
+        if (rq_start(rq, &reader)) {
+            perror("request reader");
+            return 1;
+        }
         int broken = serve(rq, rp, keeper);
+        rq_end(reader);
+#else
+        int broken = serve(rq, rp, keeper);
+#endif
         close(rp);
         close(rq);
         if (broken) {

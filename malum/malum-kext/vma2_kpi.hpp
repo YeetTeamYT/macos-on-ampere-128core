@@ -307,6 +307,7 @@ uint32_t kpi_IOSurface_getHeight(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerRow(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerElement(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getPixelFormat(const ravyn::IOSurface *surf);
+uint32_t kpi_IOSurface_getUnlockSeed(const ravyn::IOSurface *surf);
 /* Returns a retained object (caller releases) or null. */
 ravyn::OSObject *kpi_IOSurface_copyValue(const ravyn::IOSurface *surf, const char *key, uint32_t *err);
 /* Fills an IOSurfaceColorAndSpatialKeysStruct (private layout); *size is in/out. */
