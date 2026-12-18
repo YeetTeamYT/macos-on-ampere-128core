@@ -28,8 +28,10 @@ Malum's daemon does the same on the Pi 5's GPU. With `TARGET_ALTRA=1` it uses ll
 malum/altra-gpu/build.sh WORKDIR host
 mkdir -p /tmp/gpu
 RWA_SOFTWARE=1 WORKDIR/malum_gpud.linux quartzcore.metallib pipelines.bin SkyLightShaders.air64.metallib mpsimage.metallib &
-INJECT=0 WARM=45 python3 malum/altra-gpu/test/replay.py FILE out 100
+INJECT=0 WARM=45 python3 malum/altra-gpu/test/replay_rec.py FILE out 100
 ```
+
+With `0` in place of `100` it keeps no frames and prints how long the daemon took, to time a change to it.
 
 Recordings show the screen's contents, and the libraries are Apple's: never commit either.
 

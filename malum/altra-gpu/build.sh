@@ -156,4 +156,7 @@ compile mac bin/mac-cc macobj mesa/src/compiler/air/air_metal.c "$metal"/rwa/mal
 # shellcheck disable=SC2046,SC2086
 bin/mac-c++ macobj/{malum_gpud,malum_appd,air_stitch,air_metal}.o $(printf 'mac/%s ' $libs) llvm/lib/*.a -Lzlib -lz \
   "$here/IOSurface.tbd" "$here/CoreFoundation.tbd" -o malum_gpud
+# llvmpipe names its shader cache after the binary's time: make that a function of what compiles shaders (Mesa,
+# its patch, LLVM), so a rebuild of our own code keeps the cache; the shaders' own keys cover the IR we feed it.
+touch -d "@$((0x$(cat "$here/mesa.patch" <(echo "$mesa_commit $llvm") | sha256sum | cut -c1-7)))" malum_gpud
 ls -l malum_gpud
