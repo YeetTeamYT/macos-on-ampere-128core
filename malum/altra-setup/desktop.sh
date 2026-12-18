@@ -27,4 +27,11 @@ for keyboard in 9-13188-0 11-13188-0 50504-1133-0 260-7531-0; do # product-vendo
 done
 pmset -a displaysleep 0 sleep 0 >/dev/null 2>&1 || true
 launchctl enable system/com.apple.WindowServer
+# Agents that retry forever without an Apple Account here, about 6 CPUs between them and 15% of the frame rate.
+# The user domain shares the GUI session's list and exists before a login. Undo with launchctl enable.
+uid=$(id -u "$user")
+for agent in com.apple.imagent com.apple.accessibility.axassetsd com.apple.intelligenceflowd; do
+  launchctl disable "user/$uid/$agent"
+  launchctl bootout "gui/$uid/$agent" 2>/dev/null || true
+done
 sync
