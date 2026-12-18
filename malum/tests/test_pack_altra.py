@@ -18,6 +18,8 @@ sys.path.insert(0, str(XLATE))
 os.environ.setdefault("MALUM_MACHINE", str(REPO_ROOT.parent / "machines" / "astra.conf"))
 
 import pack_altra as pa  # noqa: E402
+import xnu_cpus  # noqa: E402
+from appledt import DeviceTree  # noqa: E402
 
 
 def fake_kernelcache() -> bytearray:
@@ -70,6 +72,82 @@ class TestKernelPatches(unittest.TestCase):
                 pa.patch_kernel(bytes(kc))
         with self.assertRaises(ValueError):
             pa.patch_kernel(bytes(64))
+
+
+def adrp(pc: int, target: int, rd: int = 9) -> int:
+    imm = ((target & ~0xFFF) - (pc & ~0xFFF)) >> 12
+    return 0x90000000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7FFFF) << 5) | rd
+
+
+def page_of(insn: int, pc: int) -> int:
+    imm = ((insn >> 29) & 3) | (((insn >> 5) & 0x7FFFF) << 2)
+    return (pc & ~0xFFF) + ((imm - (1 << 21) if imm & (1 << 20) else imm) << 12)
+
+
+def fake_cpu_kernel() -> bytearray:
+    """Zeroed image with each moved site encoded as adrp x9 / add x9, x9, #lo naming its old address."""
+    base = xnu_cpus.BASE
+    kc = bytearray(xnu_cpus.POOL + xnu_cpus.POOL_SIZE - base)
+    for off, dist, name, at in xnu_cpus.SITES:
+        old = xnu_cpus.ARRAYS[name][0] + at
+        struct.pack_into("<I", kc, off, adrp(base + off, old))
+        if dist:
+            struct.pack_into("<I", kc, off + dist, 0x91000129 | ((old & 0xFFF) << 10))
+    for va, old, _ in xnu_cpus.CODE_PATCHES:
+        struct.pack_into("<I", kc, va - base, old)
+    struct.pack_into("<Q", kc, xnu_cpus.TOPOLOGY_CPUS - base,
+                     0x10000000000000 | (xnu_cpus.ARRAYS["topology_cpu_array"][0] - base))
+    return kc
+
+
+class TestCpus(unittest.TestCase):
+    def test_layout_fits_beside_the_halved_pool(self) -> None:
+        new = xnu_cpus.layout()
+        spans = sorted((at, at + xnu_cpus.ARRAYS[n][1] * xnu_cpus.CAPACITY) for n, at in new.items())
+        self.assertGreaterEqual(spans[0][0], xnu_cpus.FREE)
+        self.assertLessEqual(spans[-1][1], xnu_cpus.POOL + xnu_cpus.POOL_SIZE)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])))
+        self.assertEqual(new["lck_mcs_array"] & 0xFFF, 0)
+        self.assertLessEqual(pa.XNU_MAX_CPUS, xnu_cpus.CAPACITY)
+
+    def test_moves_every_site(self) -> None:
+        base, new = xnu_cpus.BASE, xnu_cpus.layout()
+        out = xnu_cpus.patch_cpus(bytes(fake_cpu_kernel()))
+        word = lambda off: struct.unpack_from("<I", out, off)[0]
+        for off, dist, name, at in xnu_cpus.SITES:
+            target = new[name] + at
+            self.assertEqual(page_of(word(off), base + off), target & ~0xFFF)
+            if dist:
+                self.assertEqual((word(off + dist) >> 10) & 0xFFF, target & 0xFFF)
+        ptr = struct.unpack_from("<Q", out, xnu_cpus.TOPOLOGY_CPUS - base)[0]
+        self.assertEqual(ptr, 0x10000000000000 | (new["topology_cpu_array"] - base))
+        for va, _, insn in xnu_cpus.CODE_PATCHES:
+            self.assertEqual(word(va - base), insn)
+
+    def test_rejects_a_changed_site(self) -> None:
+        site = xnu_cpus.SITES[0][0]  # the adrp's page, then the add's immediate, then a whole instruction
+        for off, bit in ((site, 0x20), (site + 5, 0x04), (xnu_cpus.CODE_PATCHES[0][0] - xnu_cpus.BASE, 0x20)):
+            kc = fake_cpu_kernel()
+            kc[off] ^= bit
+            with self.assertRaises(ValueError):
+                xnu_cpus.patch_cpus(bytes(kc))
+
+    def test_cpu_nodes(self) -> None:
+        def node(props: dict[str, bytes], kids: list[bytes] = []) -> bytes:
+            out = struct.pack("<2I", len(props), len(kids))
+            for k, v in props.items():
+                out += k.encode().ljust(32, b"\0") + struct.pack("<I", len(v)) + v + bytes(-len(v) & 3)
+            return out + b"".join(kids)
+        cpu0 = node({"name": b"cpu0\0", "cpu-id": bytes(4), "AAPL,phandle": struct.pack("<I", 7), "state": b"x\0"})
+        dt = DeviceTree(node({"name": b"device-tree\0", "AAPL,phandle": struct.pack("<I", 9)},
+                             [node({"name": b"cpus\0"}, [cpu0])]))
+        pa.add_cpu_nodes(dt, 3)
+        cpus = dt.children["/device-tree/cpus"]
+        self.assertEqual(cpus, [f"/device-tree/cpus/cpu{i}" for i in range(3)])
+        self.assertEqual([struct.unpack("<I", dt.get(c, "cpu-id"))[0] for c in cpus], [0, 1, 2])
+        self.assertEqual([struct.unpack("<I", dt.get(c, "AAPL,phandle"))[0] for c in cpus], [7, 10, 11])
+        self.assertEqual(dt.get(cpus[2], "name"), b"cpu2\0")
+        self.assertEqual(DeviceTree(dt.serialize()).children["/device-tree/cpus"], cpus)
 
 
 class TestLayout(unittest.TestCase):

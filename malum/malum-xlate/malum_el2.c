@@ -38,6 +38,7 @@ static uint64_t g_cpu_count;
 static uint64_t g_ram_start, g_ram_end;
 #define XNU_RAM_START g_ram_start
 #define XNU_RAM_END g_ram_end
+#define XNU_CPU_SLOTS 64u /* CpuDataEntries, moved and grown by xnu_cpus.py */
 #else
 #define KERNEL_ENTRY_PA (0x43004000ULL + (0x09ed0480ULL - 0x07004000ULL))
 #define BOOT_ARGS_PA    0x48280000ULL
@@ -46,6 +47,7 @@ static uint64_t g_ram_start, g_ram_end;
 #define XNU_RAM_START 0x40000000ULL
 #define XNU_RAM_END 0x200000000ULL
 #define MAX_CPUS        4
+#define XNU_CPU_SLOTS   32u
 #endif
 
 /* Physical address of an unslid kernelcache address */
@@ -283,8 +285,8 @@ static void el2_flush_xnu_smp_handoff(void) {
 
     uint64_t entries_pa = *(volatile uint64_t *)(reset_data_pa + 8ULL);
     if (entries_pa >= XNU_RAM_START && entries_pa < XNU_RAM_END) {
-        el2_clean_poc_range(entries_pa, 0x200ULL);
-        for (uint32_t i = 0; i < 32u; ++i) {
+        el2_clean_poc_range(entries_pa, XNU_CPU_SLOTS * 16ULL);
+        for (uint32_t i = 0; i < XNU_CPU_SLOTS; ++i) {
             uint64_t cd_pa = *(volatile uint64_t *)(entries_pa + (uint64_t)i * 16ULL);
             if (cd_pa >= XNU_RAM_START && cd_pa < XNU_RAM_END) {
                 el2_clean_poc_range(cd_pa, 0x1000ULL);

@@ -26,6 +26,7 @@ from appledt import DeviceTree, Property
 from extract_ipsw import unwrap_im4p
 from malum_xlate import VMA2_VIRT_BASE
 from nvram import NVRAMBootSpec, empty_bank
+import xnu_cpus
 
 SRC = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
@@ -157,12 +158,13 @@ SCREEN_PATCHES = (
     (0xFFFFFE000A0783E4, "<I", 0x528000C2, 0x528000E2),  # mov w2, #6 -> mov w2, #7
 )
 KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES + SCREEN_PATCHES
-XNU_MAX_CPUS = 32  # entries in the kernel's CPU table, docs/KERNEL.md
+STOCK_CPUS = 32  # the kernel's MAX_CPUS; more need xnu_cpus.patch_cpus
+XNU_MAX_CPUS = 48  # pmap's copy windows, 4 pages a CPU in 3 MiB, run out after 48; docs/KERNEL.md
 
 
-def patch_kernel(kc: bytes) -> bytes:
-    """Return kc with KERNEL_PATCHES applied. Raises without a partial result on a mismatch."""
-    out = bytearray(kc)
+def patch_kernel(kc: bytes, cpus: int = STOCK_CPUS) -> bytes:
+    """Return kc with KERNEL_PATCHES applied, and room for cpus. Raises without a partial result on a mismatch."""
+    out = bytearray(kc if cpus <= STOCK_CPUS else xnu_cpus.patch_cpus(kc))
     for va, fmt, old, new in KERNEL_PATCHES:
         off = va - VMA2_VIRT_BASE
         if off + struct.calcsize(fmt) > len(kc):
@@ -268,6 +270,23 @@ def cpu_ids(cpus: int) -> list[int]:
     return [(BOOT_FRAME + i) % BOARD_CPUS for i in range(cpus)]
 
 
+def add_cpu_nodes(dt: DeviceTree, cpus: int) -> None:
+    """Copy the stock tree's last CPU node until there are cpus of them, each with its own number and phandle."""
+    parent = "/device-tree/cpus"
+    model = dt.children[parent][-1]
+    phandle = max(struct.unpack_from("<I", p["AAPL,phandle"].value)[0] for p in dt.nodes.values()
+                  if "AAPL,phandle" in p)
+    for i in range(len(dt.children[parent]), cpus):
+        path = f"{parent}/cpu{i}"
+        dt.nodes[path] = {name: Property(name, p.value, p.placeholder) for name, p in dt.nodes[model].items()}
+        dt.children[path] = []
+        dt.children[parent].append(path)
+        dt.set(path, "name", f"cpu{i}".encode() + b"\0")
+        dt.set_u32(path, "cpu-id", i)
+        phandle += 1
+        dt.set_u32(path, "AAPL,phandle", phandle)
+
+
 def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int) -> None:
     """Make the stock PCI bridge node lead to the USB controller. The kext emulates its config space."""
     arm_io = "/device-tree/arm-io"
@@ -321,6 +340,7 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
         dt.put(chosen, "root-matching", root_match(root_uuid))
 
     ids = {f"/device-tree/cpus/cpu{i}": frame for i, frame in enumerate(cpu_ids(cpus))}
+    add_cpu_nodes(dt, cpus)
     for path in list(dt.children["/device-tree/cpus"]):
         if path not in ids:
             dt.children["/device-tree/cpus"].remove(path)
@@ -424,7 +444,7 @@ def main() -> None:
     root.add_argument("--macos", action="store_true",
                       help="boot the full system on the NVMe (harness/astra-install-macos)")
     ap.add_argument("--single-user", action="store_true", help="with --macos: stop at a root shell")
-    ap.add_argument("--cpus", type=int, default=XNU_MAX_CPUS, help="1 to %(default)s, the default")
+    ap.add_argument("--cpus", type=int, default=STOCK_CPUS, help=f"1 to {XNU_MAX_CPUS}; default %(default)s")
     ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")
     ap.add_argument("--screen", action="store_true",
                     help="console on the UEFI screen; typing still comes from serial")
@@ -456,7 +476,7 @@ def main() -> None:
         (HANDOFF_PA, build_handoff()),
         (EL2_PA, build_stub(args.out.parent, args.watch, args.cpus)),
         (PHYS_BASE, tc),
-        (KC_PA, patch_kernel(args.kernelcache.read_bytes())),
+        (KC_PA, patch_kernel(args.kernelcache.read_bytes(), args.cpus)),
         (DT_PA, dt),
         (BA_PA, build_boot_args(len(dt), extra_args, len(rd), root_uuid, args.cpus,
                                 mem_size, args.screen, args.single_user or not args.macos)),
