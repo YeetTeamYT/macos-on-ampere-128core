@@ -68,7 +68,9 @@ Plus one local, `kind_by_cpu[32]` in `recount_startup`. Two arrays of 32 are bou
 
 Two ADRPs are shared between `CpuDataEntries` and a neighbor, so they can't simply be repointed. Room for the grown arrays, 23 KiB at 48 CPUs or 31 KiB at 64: `internal_call_storage`, a pool of 768 thread calls (96 KiB, zero in the image, 7 references). Its start-up loop puts all 768 on a free list; stopping at 384 leaves the top 48 KiB unused.
 
-CPU-count constants (every 32 and 31 in the functions above, the topology and CPU start code): `ml_parse_cpu_topology` loads 32 as the default for `cpus=` (`0xfffffe00074e1f44` in the KDK), and `register_and_init_prng` passes 32 to corecrypto as the number of generators (`0xfffffe0007c7fd80`); corecrypto's context has no per-generator storage (`cckprng_ctx`, 0x1080 bytes). The rest are string lengths, priorities and flags.\n\nPlan: put the six arrays in the top half of `internal_call_storage`, retarget the 118 code references and the pointer in `pack_altra.py` (each patch checks the original word, as the others do), raise the two constants, and boot 33, then 40, then 48 CPUs. A boot where the EL2 stub makes the old arrays' pages fault on access would catch any reference this missed.
+CPU-count constants (every 32 and 31 in the functions above, the topology and CPU start code): `ml_parse_cpu_topology` loads 32 as the default for `cpus=` (`0xfffffe00074e1f44` in the KDK), and `register_and_init_prng` passes 32 to corecrypto as the number of generators (`0xfffffe0007c7fd80`); corecrypto's context has no per-generator storage (`cckprng_ctx`, 0x1080 bytes). The rest are string lengths, priorities and flags.
+
+Plan: put the six arrays in the top half of `internal_call_storage`, retarget the 118 code references and the pointer in `pack_altra.py` (each patch checks the original word, as the others do), raise the two constants, and boot 33, then 40, then 48 CPUs. A boot where the EL2 stub makes the old arrays' pages fault on access would catch any reference this missed.
 
 ## CPU identity: redistributor index
 
