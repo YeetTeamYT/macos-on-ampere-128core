@@ -35,7 +35,7 @@ for agent in com.apple.imagent com.apple.accessibility.axassetsd com.apple.intel
   launchctl bootout "gui/$uid/$agent" 2>/dev/null || true
 done
 # JavaScriptCore's JIT dies with SIGILL here, so WebKit's content processes (Safari) run it interpreted. launchd hands
-# __XPC_ variables to XPC services without the prefix. Takes effect for apps started after the login.
+# __XPC_ variables to XPC services without the prefix, for apps started after this agent runs at login.
 cat > /Library/LaunchAgents/local.malum-nojit.plist <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
