@@ -4,6 +4,7 @@ Newest first. One row per hardware run.
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-18 | `m11-m6-48-20261218-090339` | 357ff9e | M11 | **Pass, M6 test at 48 CPUs** (`--nvme-root --cpus=48`): `hw.activecpu: 48`; one shell loop 3.18 s, 48 at once 4.24 s; 48 jobs of 1 GiB in 78 s and 96 in 154 s (205 s at 32 CPUs), all 144 checksums the same; no panic. 5 of 25 | M11 done; desktop at 48 |
 | 2026-12-18 | `m11-cpus4-20261218-085300` | ac73435 | M11 | Pass, `--cpus 48`: login, `hw.ncpu: 48`, `hw.activecpu: 48`, no panic. 48 `yes` processes leave 0.32% idle; 48 parallel `shasum` jobs hash 1,325 framework files in 3.9 s. 48 is the ceiling: pmap's copy windows run out after it | Desktop at 48; M11 path 2 for the other 80 cores |
 | 2026-12-18 | `m11-cpus3-20261218-084356` | ac73435 | M11 | Pass, `--cpus 40`: login, `hw.ncpu: 40`, `hw.activecpu: 40`, no panic; 40 `yes` processes leave 0.0% idle | 48 CPUs |
 | 2026-12-18 | `m11-cpus2-20261218-083400` | ac73435 | M11 | Pass, `--cpus 33`: login, `hw.ncpu: 33`, `hw.activecpu: 33`, no panic. 33 `yes` processes leave 0.11% idle, so CPU 32 takes work. First boot of this kernel with more than 32 CPUs | 40 CPUs |
