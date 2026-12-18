@@ -60,10 +60,8 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 ## M7 — Multi-user
 
 - [x] NVMe writes.
-- [ ] NVMe interrupts instead of polling.
 - [x] The full macOS system volume with its Cryptex, Preboot and Data volumes.
 - [ ] Emulated SIMD instructions (FJCVTZS, SHA-3) must use the thread's saved registers, not the live ones; add FRINT32Z/FRINT64Z. Check against [pectin](https://github.com/Cosmo/pectin) (MIT).
-- [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
 - [x] launchd to login; `AppleUSBXHCIPCI` on real xHCI, starting from Malum's `docs/APPLE-USB-STACK.md`; USB Ethernet; sshd.
 - [ ] Check what assumes Apple's 24 MHz timebase: ours is 25 MHz and firmware sets it.
 
@@ -109,23 +107,9 @@ The goal is at least 33 active cores, one more than the largest Apple Silicon ch
 - [x] Find the next limit. CPU sets are 64-bit masks, so 64 is the end for this kernel; pmap's copy windows, which ran out at 48, are rearranged to fit 64 ([docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)).
 - [x] ~~Try our own XNU build with Apple's closed kexts and our patches redone.~~ No matching source; not needed.
 - [x] Patch Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks. Done with the 26B131 Kernel Debug Kit's symbols: 64 CPUs pass the M6 memory test (`m11-m6-64`).
-- [ ] Path 2: find a creative way for the other 96 cores to serve macOS, such as running the app renderers there, and measure the gain.
+- [ ] ~~Path 2: find a creative way for the other 96 cores to serve macOS, such as running the app renderers there, and measure the gain.~~ Dropped: path 1 met the goal.
 
 **Done when:** `sysctl hw.activecpu` prints 33 or more and the M6 tests pass, or macOS measurably uses the other 96 cores. Met with 64 (`m11-m6-64-20261218-095935`; 48 in `m11-m6-48-20261218-090339`).
-
-## M12 — Upstream to Project Malum and pectin
-
-- [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
-- [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
-- [ ] Offer [pectin](https://github.com/Cosmo/pectin) what it lacks, tested on a Pi 5 running pectin.
-- [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
-- [ ] Candidates so far, none tested on a Pi 5:
-  - ProjectMalum: `-ffixed-x18` for kernel code; the GPU daemon cuts manifest lines at 48 words; it skips pipelines without a label; compute kernels, mip levels and image block sizes.
-  - pectin: `-ffixed-x18` too, if its kernel code turns out to use x18. Its renderer is a separate design and already passes image block sizes on.
-  - DarwinTV: image block sizes and 16-bit images in the AIR front end.
-  - Mesa: llvmpipe changes the shader that variants share, so the disk cache misses; it waits before a fragment shader samples an earlier pass.
-
-**Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
 
 ## M13 — GPU acceleration (after the software-rendered desktop works)
 
@@ -145,3 +129,28 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
 - [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
 
 **Done when:** both tables are in `docs/`, with the commands used.
+
+## Future work
+
+Not scheduled.
+
+### From M7
+
+- [ ] NVMe interrupts instead of polling.
+- [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
+
+### Upstream to Project Malum and pectin (was M12)
+
+The owner may make this repository public and let the Malum and pectin maintainers take what they want instead.
+
+- [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
+- [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
+- [ ] Offer [pectin](https://github.com/Cosmo/pectin) what it lacks, tested on a Pi 5 running pectin.
+- [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
+- [ ] Candidates so far, none tested on a Pi 5:
+  - ProjectMalum: `-ffixed-x18` for kernel code; the GPU daemon cuts manifest lines at 48 words; it skips pipelines without a label; compute kernels, mip levels and image block sizes.
+  - pectin: `-ffixed-x18` too, if its kernel code turns out to use x18. Its renderer is a separate design and already passes image block sizes on.
+  - DarwinTV: image block sizes and 16-bit images in the AIR front end.
+  - Mesa: llvmpipe changes the shader that variants share, so the disk cache misses; it waits before a fragment shader samples an earlier pass.
+
+**Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
