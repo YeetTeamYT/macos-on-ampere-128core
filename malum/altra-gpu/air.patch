@@ -1,5 +1,4 @@
 SPDX-License-Identifier: MIT
-diff -ru a/air_intrinsics.c b/air_intrinsics.c
 --- a/air_intrinsics.c
 +++ b/air_intrinsics.c
 @@ -2627,9 +2627,16 @@
@@ -39,7 +38,6 @@ diff -ru a/air_intrinsics.c b/air_intrinsics.c
        air_set(c, &in->base, air_val_ssa(c, nir_u2uN(&c->b, size, air_nir_bit_size(c, in->base.type))));
        return true;
     }
-diff -ru a/air_metal.c b/air_metal.c
 --- a/air_metal.c
 +++ b/air_metal.c
 @@ -49,6 +49,7 @@
@@ -199,7 +197,44 @@ diff -ru a/air_metal.c b/air_metal.c
     device->nir_options = device->screen->nir_options[MESA_SHADER_COMPUTE];
     if (!device->nir_options) {
        say(why, why_size, "%s takes no NIR, so no Metal shader can be given to it",
-@@ -2769,6 +2847,24 @@
+@@ -1843,6 +1921,36 @@
+    return buffer;
+ }
+ 
++struct rwa_buffer *
++rwa_buffer_from_memory(struct rwa_device *device, void *memory, size_t size, char *why, size_t why_size)
++{
++   if (!memory || size == 0 || size > UINT32_MAX || !device->screen->resource_from_user_memory) {
++      say(why, why_size, "a buffer over %zu bytes of the caller's memory", size);
++      return NULL;
++   }
++   struct rwa_buffer *buffer = calloc(1, sizeof(*buffer));
++   if (!buffer) {
++      say(why, why_size, "out of memory making a buffer");
++      return NULL;
++   }
++   struct pipe_resource templ = {
++      .target = PIPE_BUFFER, .format = PIPE_FORMAT_R8_UNORM, .width0 = size, .height0 = 1, .depth0 = 1, .array_size = 1,
++      .bind = PIPE_BIND_SHADER_BUFFER | PIPE_BIND_CONSTANT_BUFFER | PIPE_BIND_INDEX_BUFFER | PIPE_BIND_VERTEX_BUFFER,
++      .usage = PIPE_USAGE_STAGING,
++   };
++   buffer->device = device;
++   buffer->size = size;
++   buffer->res = device->screen->resource_from_user_memory(device->screen, &templ, memory);
++   buffer->map = buffer->res ? pipe_buffer_map(device->pipe, buffer->res, PIPE_MAP_READ | PIPE_MAP_WRITE, &buffer->xfer) : NULL;
++   if (!buffer->map) {
++      say(why, why_size, "the GPU driver would not use %zu bytes of the caller's memory", size);
++      pipe_resource_reference(&buffer->res, NULL);
++      free(buffer);
++      return NULL;
++   }
++   return buffer;
++}
++
+ void *
+ rwa_buffer_map(struct rwa_buffer *buffer)
+ {
+@@ -2769,6 +2877,24 @@
     return t;
  }
  
@@ -224,7 +259,7 @@ diff -ru a/air_metal.c b/air_metal.c
  void
  rwa_texture_destroy(struct rwa_texture *texture)
  {
-@@ -2933,6 +3029,7 @@
+@@ -2933,6 +3059,7 @@
                           "into it", texture->format_name, texture->res->nr_samples);
        return -1;
     }
@@ -232,7 +267,7 @@ diff -ru a/air_metal.c b/air_metal.c
     if (!texture_box(texture, level, layer, origin, size, &box, why, why_size) ||
         !caller_stride(texture, &box, stride, &row, why, why_size))
        return -1;
-@@ -2990,6 +3087,7 @@
+@@ -2990,6 +3117,7 @@
            texture->res->nr_samples);
        return -1;
     }
@@ -240,7 +275,7 @@ diff -ru a/air_metal.c b/air_metal.c
     if (!texture_box(texture, level, layer, origin, size, &box, why, why_size) ||
         !caller_stride(texture, &box, stride, &row, why, why_size))
        return -1;
-@@ -4308,6 +4406,7 @@
+@@ -4308,6 +4436,7 @@
     if (compute->cso && compute->cso_block[0] == block[0] &&
         compute->cso_block[1] == block[1] && compute->cso_block[2] == block[2] &&
         compute->cso_guarded == guarded &&
@@ -248,7 +283,7 @@ diff -ru a/air_metal.c b/air_metal.c
         (!compute->info.compares_buffers ||
          !memcmp(compute->cso_buffer_ids, compute->buffer_ids, sizeof(compute->buffer_ids))) &&
         (!bases || !memcmp(compute->cso_tg_len, compute->threadgroup_len,
-@@ -4328,8 +4427,8 @@
+@@ -4328,8 +4457,8 @@
     cs->info.workgroup_size[1] = block[1];
     cs->info.workgroup_size[2] = block[2];
     cs->info.workgroup_size_variable = false;
@@ -259,7 +294,7 @@ diff -ru a/air_metal.c b/air_metal.c
     fold_grid_threads(cs, grid_slot);
     fold_buffer_ids(cs, compute->buffer_ids);
     if (guarded)
-@@ -4375,6 +4474,7 @@
+@@ -4375,6 +4504,7 @@
     compute->cso_block[0] = block[0];
     compute->cso_block[1] = block[1];
     compute->cso_block[2] = block[2];
@@ -267,7 +302,7 @@ diff -ru a/air_metal.c b/air_metal.c
     memcpy(compute->cso_tg_len, compute->threadgroup_len, sizeof(compute->threadgroup_len));
     compute->cso_guarded = guarded;
     memcpy(compute->cso_buffer_ids, compute->buffer_ids, sizeof(compute->buffer_ids));
-@@ -4989,14 +5089,13 @@
+@@ -4989,14 +5119,13 @@
        if (r->level_bias) {
           int64_t at_bias = (int64_t)*level + r->level_bias;
           if (at_bias < 0) {
@@ -285,7 +320,7 @@ diff -ru a/air_metal.c b/air_metal.c
     if (*level > t->res->last_level) {
        say(why, why_size, "%s writes image %u at mip level %u, and the %s bound there has %u",
            name, r->index, *level, t->format_name, t->res->last_level + 1);
-@@ -5045,7 +5144,7 @@
+@@ -5045,7 +5174,7 @@
        struct pipe_constant_buffer cdata = {
           .user_buffer = info->constant_data, .buffer_size = info->constant_data_size,
        };
@@ -294,7 +329,7 @@ diff -ru a/air_metal.c b/air_metal.c
     }
  
     for (unsigned i = 0; i < info->num_resources; i++) {
-@@ -5215,7 +5314,7 @@
+@@ -5215,7 +5344,7 @@
              cb.buffer_offset = 0;
              cb.buffer_size = (unsigned)want;
           }
@@ -303,7 +338,7 @@ diff -ru a/air_metal.c b/air_metal.c
           break;
        }
  
-@@ -5231,6 +5330,8 @@
+@@ -5231,6 +5360,8 @@
           if (!t->view) {
              struct pipe_sampler_view tmpl = { 0 };
              u_sampler_view_default_template(&tmpl, t->res, TEXFMT(t));
@@ -312,7 +347,7 @@ diff -ru a/air_metal.c b/air_metal.c
              t->view = pipe->create_sampler_view(pipe, t->res, &tmpl);
              if (!t->view) {
                 say(why, why_size, "%s would not make a sampler view of the %s bound at "
-@@ -5248,6 +5349,10 @@
+@@ -5248,6 +5379,10 @@
           if (t && image_view_level(r, bindings, table, table_count, t, name, &level, why,
                                     why_size) != 0)
              return -1;
@@ -323,7 +358,7 @@ diff -ru a/air_metal.c b/air_metal.c
           images[r->index] = (struct pipe_image_view){
              .resource = t->res,
              .format = TEXFMT(t),
-@@ -5465,7 +5570,7 @@
+@@ -5465,7 +5600,7 @@
           continue;
        fb.cbufs[i].texture = color[i]->res;
        fb.cbufs[i].format = TEXFMT(color[i]);
@@ -332,7 +367,7 @@ diff -ru a/air_metal.c b/air_metal.c
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = color_layer ? color_layer[i] : 0;
     }
     if (depth) {
-@@ -5523,6 +5628,8 @@
+@@ -5523,6 +5658,8 @@
     enum pipe_format sf = src->res->format, df = dst->res->format;
     struct pipe_box box;
  
@@ -341,7 +376,7 @@ diff -ru a/air_metal.c b/air_metal.c
     if (src_level > src->res->last_level || dst_level > dst->res->last_level) {
        say(why, why_size, "a copy from level %u of %u to level %u of %u", src_level,
            src->res->last_level + 1, dst_level, dst->res->last_level + 1);
-@@ -5596,6 +5703,7 @@
+@@ -5596,6 +5733,7 @@
     struct pipe_box box;
     unsigned depth = MAX2(size[2], 1u);
  
@@ -349,7 +384,7 @@ diff -ru a/air_metal.c b/air_metal.c
     u_box_3d(origin[0], origin[1], layer_or_z(texture, slice, origin[2]), size[0], size[1], depth,
              &box);
     if (!buffer->map || offset + bytes_per_image * (depth - 1) + bytes_per_row * size[1] >
-@@ -5656,6 +5764,13 @@
+@@ -5656,6 +5794,13 @@
  }
  
  void
@@ -363,7 +398,7 @@ diff -ru a/air_metal.c b/air_metal.c
  rwa_threadgroup_memory_at(struct rwa_compute *compute, unsigned index, unsigned bytes)
  {
     if (index < 32)
-@@ -5729,8 +5844,8 @@
+@@ -5729,8 +5874,8 @@
     }
     /* every buffer up to the last the kernel takes, each rounded up as its base was, after
      * an explicit imageblock of a pixel per thread of the group's x by y */
@@ -374,7 +409,7 @@ diff -ru a/air_metal.c b/air_metal.c
     for (unsigned k = 0; k < 32; k++)
        if (compute->info.threadgroup_buffers >> k)
           variable_shared += ALIGN_POT(compute->threadgroup_len[k], 16);
-@@ -5819,7 +5934,7 @@
+@@ -5819,7 +5964,7 @@
        struct pipe_constant_buffer cb = {
           .user_buffer = compute->grid_words, .buffer_size = 16,
        };
@@ -383,7 +418,39 @@ diff -ru a/air_metal.c b/air_metal.c
                                  &cb);
     }
  
-@@ -7458,6 +7573,8 @@
+@@ -6121,9 +6266,15 @@
+    struct air_constant_value *constants;
+    unsigned num_constants =
+       module_constants(mem_ctx, bitcode, size, &constants);
++   /* and what is linked into it, without which a stage that calls a linked function
++    * (RenderBox's custom_fn) cannot be translated to be read */
++   struct air_linked_function *linked;
++   unsigned num_linked = module_linked(mem_ctx, bitcode, &linked);
+    const struct air_to_nir_options options = {
+       .constants = constants,
+       .num_constants = num_constants,
++      .linked = linked,
++      .num_linked = num_linked,
+    };
+    struct air_shader_info info = { 0 };
+    const char *error;
+@@ -6266,9 +6417,15 @@
+    struct air_constant_value *constants;
+    unsigned num_constants =
+       module_constants(mem_ctx, bitcode, size, &constants);
++   /* and what is linked into it, without which a stage that calls a linked function
++    * (RenderBox's custom_fn) cannot be translated to be read */
++   struct air_linked_function *linked;
++   unsigned num_linked = module_linked(mem_ctx, bitcode, &linked);
+    const struct air_to_nir_options options = {
+       .constants = constants,
+       .num_constants = num_constants,
++      .linked = linked,
++      .num_linked = num_linked,
+    };
+    struct air_shader_info info = { 0 };
+    const char *error;
+@@ -7458,6 +7615,8 @@
  
     /* (after the lookup: the stage as this library hands it over is the key, and finalising it --
      * a function of that and of the screen alone -- is part of what a hit saves) */
@@ -392,7 +459,7 @@ diff -ru a/air_metal.c b/air_metal.c
     finalize_for_gallium(clone, device->screen);
     /* softpipe runs TGSI, whose register numbers are 16 bits: nir_to_tgsi numbers every element
      * of a local array as a register of its own before it allocates them, and past 32767 the
-@@ -9523,6 +9640,7 @@
+@@ -9523,6 +9682,7 @@
        fb.cbufs[i].texture = draw->color[i]->res;
        fb.cbufs[i].format = TEXFMT(draw->color[i]);
        fb.cbufs[i].level = draw->color_level ? draw->color_level[i] : 0;
@@ -400,7 +467,7 @@ diff -ru a/air_metal.c b/air_metal.c
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = draw->color_layer ? draw->color_layer[i] : 0;
     }
     if (draw->depth) {
-@@ -9674,6 +9792,7 @@
+@@ -9674,6 +9834,7 @@
           continue;
        struct pipe_resource *src = draw->color[i]->res;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -408,7 +475,7 @@ diff -ru a/air_metal.c b/air_metal.c
        unsigned layer = draw->color_layer ? draw->color_layer[i] : 0;
        struct pipe_resource tmpl = {
           .target = PIPE_TEXTURE_2D, .format = src->format,
-@@ -9766,6 +9885,7 @@
+@@ -9766,6 +9927,7 @@
        if (!fetch_views[i] || !((draw->clear_colors ? draw->clear_mask : draw->clear_color ? ~0u : 0) & (1u << i)))
           continue;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -416,7 +483,30 @@ diff -ru a/air_metal.c b/air_metal.c
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
-@@ -9851,7 +9971,9 @@
+@@ -9778,9 +9940,8 @@
+        * buffer's base), and `index_bias` is the base vertex. Nothing below is
+        * conditional except what the index buffer itself provides.
+        *
+-       * primitive_restart stays off, and that is a decision: Metal has no restart index
+-       * anywhere in MTLRenderCommandEncoder, so 0xFFFF is an ordinary index and a strip
+-       * drawn with one would break into two primitives for nobody's reason.
++       * primitive_restart is on for indexed strips: Metal always restarts a strip at the
++       * index of all ones (0xFFFF, 0xFFFFFFFF), and RenderBox draws its path quads that way.
+        *
+        * take_index_buffer_ownership stays off as well: the reference belongs to the
+        * caller's rwa_buffer, which outlives this draw and may be drawn with again.
+@@ -9794,6 +9955,10 @@
+       };
+       if (index_size)
+          info.index.resource = draw->index_buffer->res;
++      if (index_size && (prim == MESA_PRIM_LINE_STRIP || prim == MESA_PRIM_TRIANGLE_STRIP)) {
++         info.primitive_restart = true;
++         info.restart_index = index_size == 2 ? 0xffffu : 0xffffffffu;
++      }
+       struct pipe_draw_start_count_bias sc = {
+          .start = index_size ? index_start : draw->vertex_start,
+          .count = draw->vertex_count,
+@@ -9851,7 +10016,9 @@
      * a context still holding a surface of a freed resource is the same trap as a bound
      * sampler state (rwa_sampler_destroy).
      */
@@ -427,10 +517,19 @@ diff -ru a/air_metal.c b/air_metal.c
     return rc;
  }
  
-diff -ru a/air_metal.h b/air_metal.h
 --- a/air_metal.h
 +++ b/air_metal.h
-@@ -223,6 +223,9 @@
+@@ -122,6 +122,9 @@
+  * memory that can be any of them rather than asking what it will be used for. */
+ struct rwa_buffer *rwa_buffer_create(struct rwa_device *device, size_t size,
+ 				     char *why, size_t why_size);
++/* the same over memory the caller owns and keeps, for drivers that can use it directly (llvmpipe) */
++struct rwa_buffer *rwa_buffer_from_memory(struct rwa_device *device, void *memory, size_t size,
++					  char *why, size_t why_size);
+ void *rwa_buffer_map(struct rwa_buffer *buffer);
+ size_t rwa_buffer_size(struct rwa_buffer *buffer);
+ void rwa_buffer_destroy(struct rwa_buffer *buffer);
+@@ -223,6 +226,9 @@
   */
  struct rwa_texture *rwa_texture_view(struct rwa_texture *of, unsigned pixel_format, char *why,
                                       size_t why_size);
@@ -440,7 +539,7 @@ diff -ru a/air_metal.h b/air_metal.h
  struct rwa_texture *rwa_texture_from_surface(struct rwa_device *device,
  					     const struct rwa_texture_shape *shape,
  					     int surface_id, unsigned offset,
-@@ -615,6 +618,8 @@
+@@ -615,6 +621,8 @@
  /* ... and at any index: a kernel's buffer n starts where buffers 0..n-1 end, each rounded up
   * to 16 bytes, so the lengths of all of them are what its code is compiled with. */
  void rwa_threadgroup_memory_at(struct rwa_compute *compute, unsigned index, unsigned bytes);
@@ -449,10 +548,75 @@ diff -ru a/air_metal.h b/air_metal.h
  /* The threads the dispatches that follow ask for, Metal's -dispatchThreads: -- NULL or zeros
   * for whole groups. When the groups given do not divide them, the last groups are partial: the
   * kernel runs behind `thread_position_in_grid < threads`, and [[threads_per_grid]] is the
-diff -ru a/air_to_nir.c b/air_to_nir.c
 --- a/air_to_nir.c
 +++ b/air_to_nir.c
-@@ -1313,6 +1313,28 @@
+@@ -556,6 +556,65 @@
+    return agg;
+ }
+ 
++/* What a callee's insertvalue chain put at a member's path, or NULL. */
++static const struct air_value *
++ret_inserted(const struct air_value *v, const uint32_t *idx, unsigned n)
++{
++   for (const struct air_inst *in; (in = air_value_as_inst(v)) && in->op == AIR_OP_INSERTVAL;) {
++      unsigned k = MIN2(in->num_indices, n);
++      if (memcmp(in->indices, idx, k * sizeof(*idx)) != 0) {
++         v = in->operands[0];
++         continue;
++      }
++      if (in->num_indices > n)
++         return NULL;
++      v = in->operands[1];
++      idx += k;
++      n -= k;
++      if (n == 0)
++         return v;
++   }
++   return NULL;
++}
++
++/* A returned struct's pointers cannot travel through out-parameters, but a callee that only
++ * gathers its own arguments into one (CoreImage's _ci_sampler_builder: a texture, a sampler
++ * and a pointer into a constant buffer) returns what the caller passed it. */
++static void
++ret_arg_pointers(const struct air_function *f, struct air_val **argv, const struct air_type *t,
++                 struct air_val **slot, const struct air_value *ret, uint32_t *path, unsigned depth)
++{
++   if (t->kind == AIR_TYPE_POINTER) {
++      const struct air_value *a = *slot ? NULL : ret_inserted(ret, path, depth);
++      if (a && a->kind == AIR_VALUE_ARGUMENT && a >= f->args && a < f->args + f->num_args)
++         *slot = argv[a - f->args];
++      return;
++   }
++   if (t->kind != AIR_TYPE_STRUCT || !*slot || (*slot)->kind != AIR_VAL_AGG || depth >= 8)
++      return;
++   for (unsigned i = 0; i < t->num_members && i < (*slot)->num_elems; i++) {
++      path[depth] = i;
++      ret_arg_pointers(f, argv, t->members[i], &(*slot)->elems[i], ret, path, depth + 1);
++   }
++}
++
++/* the value of the callee's only return, or NULL when it has none or several */
++static const struct air_value *
++only_return(const struct air_function *f)
++{
++   const struct air_value *v = NULL;
++   for (unsigned b = 0; b < f->num_blocks; b++)
++      for (unsigned i = 0; i < f->blocks[b].num_insts; i++) {
++         const struct air_inst *in = f->blocks[b].insts[i];
++         if (in->op != AIR_OP_RET)
++            continue;
++         if (v || in->num_operands != 1)
++            return NULL;
++         v = in->operands[0];
++      }
++   return v;
++}
++
+ struct air_val *
+ air_get(struct air_ctx *c, const struct air_value *v)
+ {
+@@ -1313,6 +1372,28 @@
     return num;
  }
  
@@ -481,7 +645,20 @@ diff -ru a/air_to_nir.c b/air_to_nir.c
  /* -- the interface ------------------------------------------------------ */
  
  /* AIR's names for what NIR calls system values */
-diff -ru a/nir_air.h b/nir_air.h
+@@ -6339,7 +6420,12 @@
+ 
+    if (ret_struct) {
+       unsigned at = 0;
+-      air_set(c, &in->base, load_ret_leaves(c, rt, fields, &at));
++      struct air_val *agg = load_ret_leaves(c, rt, fields, &at);
++      const struct air_value *ret = only_return(f);
++      uint32_t path[8];
++      if (ret)
++         ret_arg_pointers(f, argv, rt, &agg, ret, path, 0);
++      air_set(c, &in->base, agg);
+    } else if (has_ret) {
+       air_set(c, &in->base, rt->kind == AIR_TYPE_POINTER
+                                ? ptr_decode(c, nir_load_var(&c->b, tmp), rt)
 --- a/nir_air.h
 +++ b/nir_air.h
 @@ -173,6 +173,8 @@

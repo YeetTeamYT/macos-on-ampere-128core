@@ -5776,6 +5776,10 @@ RAVYN_RESOLVE_FALLBACK
 - (void)setLabel:(NSString *)label { if (_label) [_label release]; _label = label ? [label retain] : nil; }
 @end
 
+#if TARGET_ALTRA
+#include "MalumAppMetal.m"
+#endif
+
 @implementation RavynV3DMTLDevice
 RAVYN_RESOLVE_FALLBACK
 - (instancetype)initWithAcceleratorPort:(mach_port_t)port { return [self initWithAcceleratorPort:port options:0]; }
@@ -5787,11 +5791,17 @@ RAVYN_RESOLVE_FALLBACK
         gDev.isWindowServer = 1;
         gRavynIsWS = 1;
         malum_install_fc_hooks();
+#if TARGET_ALTRA
+    } else {
+        return malum_app_device(port);
+    }
+#else
     } else if (!getenv("RAVYN_METAL_APP") && !getenv("MALUM_METAL_APP")) {
         /* Let client apps use macOS's native CPU CoreGraphics / CoreImage software renderers!
          * Do NOT call [self release] before [super init], as -[_MTLDevice dealloc] calls dispatch_release() on NULL ivars. */
         return nil;
     }
+#endif
     gDev.useHwBo = (!gDev.isWindowServer && !getenv("RAVYN_CPU_ONLY")) ? 1 : 0;
     self = [super init];
     if (!self) return nil;

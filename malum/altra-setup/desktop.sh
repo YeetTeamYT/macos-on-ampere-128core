@@ -17,6 +17,8 @@ plutil -replace authentication_authority -json '[";ShadowHash;HASHLIST:<SALTED-S
 killall opendirectoryd
 (umask 077; base64 -d <<< "$autologin" > /etc/kcpassword)
 defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser "$user"
+# loginwindow locks an automatic login again if the last session ended locked, which only a person at the screen can undo
+defaults delete /Library/Preferences/com.apple.loginwindow autoLoginUserScreenLocked 2>/dev/null || true
 # No Setup Assistant, for the Mac or for the new user, and no question about keyboards it doesn't know (40 is ANSI).
 touch /var/db/.AppleSetupDone
 sudo -u "$user" touch "/Users/$user/.skipbuddy"

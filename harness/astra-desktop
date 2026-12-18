@@ -24,8 +24,13 @@ tar c -C "$REPO_DIR/build" RavynV3DMetal.bundle | ssh "$mac" 'mkdir -p /Library/
 # A new file each time: macOS remembers the signature of the old one.
 # shellcheck disable=SC2029
 ssh "$mac" "mkdir -p /usr/local/malum-gpu && cat > /usr/local/malum-gpu/new && chmod 755 /usr/local/malum-gpu/new && mv /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud" < "$gpud"
-ssh "$mac" 'p=/Library/LaunchDaemons/local.malum-gpud.plist; cat > $p && chown root:wheel $p && chmod 644 $p
-  launchctl bootout system $p 2>/dev/null; sleep 1; launchctl bootstrap system $p' < "$REPO_DIR/malum/altra-gpu/local.malum-gpud.plist"
+# Apps' renderers run as nobody, with a shader cache of their own.
+ssh "$mac" 'cd /usr/local/malum-gpu && mkdir -p appcache && chown nobody appcache'
+for job in malum-gpud malum-appgpud; do
+  # shellcheck disable=SC2029  # job expands locally on purpose.
+  ssh "$mac" "p=/Library/LaunchDaemons/local.$job.plist; cat > \$p && chown root:wheel \$p && chmod 644 \$p
+    launchctl bootout system \$p 2>/dev/null; sleep 1; launchctl bootstrap system \$p" < "$REPO_DIR/malum/altra-gpu/local.$job.plist"
+done
 
 scp -q "$REPO_DIR/malum/altra-setup/desktop.sh" "$mac:/var/root/desktop.sh"
 # The password's hash for the account, and the password as loginwindow wants it. Both go through the pipe, not through
