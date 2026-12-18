@@ -695,6 +695,12 @@ static MalumAppPlain *app_plain(MalumAppDevice *d, const char *kind, id label) {
 }
 - (void)setSignaledValue:(uint64_t)v;
 @end
+/* a shared event listener's block (id event, uint64_t value), through its arm64e invoke pointer */
+static void app_invoke_listener(id blk, id ev, uint64_t v) {
+    struct ravyn_block_literal *b = (struct ravyn_block_literal *)blk;
+    uintptr_t fn = b ? (uintptr_t)b->invoke & 0x00007FFFFFFFFFFFULL : 0;
+    if (fn) ((void (*)(void *, id, uint64_t))fn)(b, ev, v);
+}
 @implementation MalumAppEvent
 - (const char *)protocols { return _shared ? "MTLSharedEvent MTLEvent" : "MTLEvent"; }
 - (uint64_t)signaledValue { return __atomic_load_n(&_value, __ATOMIC_ACQUIRE); }
@@ -712,8 +718,8 @@ static MalumAppPlain *app_plain(MalumAppDevice *d, const char *kind, id label) {
             }
         os_unfair_lock_unlock(&_lock);
         if (!b) return;
-        if (q) dispatch_async(q, ^{ ((void (^)(id, uint64_t))b)(self, v); });
-        else ((void (^)(id, uint64_t))b)(self, v);
+        if (q) dispatch_async(q, ^{ app_invoke_listener(b, self, v); });
+        else app_invoke_listener(b, self, v);
         [b release];
         [q release];
     }
@@ -751,7 +757,7 @@ static MalumAppPlain *app_plain(MalumAppDevice *d, const char *kind, id label) {
 @end
 
 /* ---- command buffers ---- */
-@interface MalumAppQueue : MalumAppObject { @public id _work; NSUInteger _max; } @end
+@interface MalumAppQueue : MalumAppObject { @public id _work, _tell; NSUInteger _max; } @end
 struct app_act { size_t at; int kind; MalumAppEvent *event; uint64_t value; }; /* kind: 0 wait, 1 signal */
 @interface MalumAppCommands : MalumAppObject {
 @public
@@ -1279,9 +1285,12 @@ APP_STAGE(Fragment, f)
     for (int i = 0; i < _npresent; i++) [_present[i] present];
     _end = app_now();
     __atomic_store_n(&_status, _error ? 5 : 4, __ATOMIC_RELEASE);
-    for (int i = 0; i < _ncomp; i++) ravyn_invoke_block1(_completed[i], self);
-    __atomic_store_n(&_done, 1, __ATOMIC_RELEASE);
-    os_sync_wake_by_address_all(&_done, 4, 0);
+    dispatch_async(_queue->_tell, ^{
+        _thread = pthread_self();
+        for (int i = 0; i < _ncomp; i++) ravyn_invoke_block1(_completed[i], self);
+        __atomic_store_n(&_done, 1, __ATOMIC_RELEASE);
+        os_sync_wake_by_address_all(&_done, 4, 0);
+    });
 }
 - (void)enqueue { if (!_status) _status = 1; }
 - (void)commit {
@@ -1591,6 +1600,8 @@ RAVYN_RESOLVE_FALLBACK
     q->_device = self;
     q->_max = n;
     q->_work = dispatch_queue_create("org.malum.gpu.queue", nil);
+    /* completion handlers on their own queue: one may wait for a later command buffer, as on a GPU */
+    q->_tell = dispatch_queue_create("org.malum.gpu.done", nil);
     return q;
 }
 - (id)newCommandQueue { return [self newCommandQueueWithMaxCommandBufferCount:64]; }
