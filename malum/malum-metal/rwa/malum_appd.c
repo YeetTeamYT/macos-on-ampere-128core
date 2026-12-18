@@ -198,12 +198,16 @@ static int tex_out_all(void) {
 }
 
 /* what a shader reads when the app bound nothing: Metal gives zeros */
+static struct rwa_texture_shape nothing_shape(const struct rwa_texture_decl *d) {
+    unsigned e = d->element == RWA_ELEMENT_INT ? 1 : d->element == RWA_ELEMENT_UINT ? 2 : 0;
+    return (struct rwa_texture_shape){.pixel_format = e == 1 ? 74 : e == 2 ? 73 : 70, .type = d->type & 15, .width = 4,
+                                      .height = 4, .depth = 1, .array_length = 1, .mip_levels = 1, .sample_count = 1, .usage = 3};
+}
 static struct rwa_texture *nothing(const struct rwa_texture_decl *d) {
     static struct rwa_texture *have[16][3];
     unsigned e = d->element == RWA_ELEMENT_INT ? 1 : d->element == RWA_ELEMENT_UINT ? 2 : 0, ty = d->type & 15;
     if (have[ty][e]) return have[ty][e];
-    struct rwa_texture_shape s = {.pixel_format = e == 1 ? 74 : e == 2 ? 73 : 70, .type = ty, .width = 4, .height = 4,
-                                  .depth = 1, .array_length = 1, .mip_levels = 1, .sample_count = 1, .usage = 3};
+    struct rwa_texture_shape s = nothing_shape(d);
     return have[ty][e] = rwa_texture_create(dev, &s, why, sizeof why);
 }
 static struct rwa_sampler *plain_sampler(void) {
@@ -513,12 +517,12 @@ static int draw(const struct ma_draw *m) {
     struct obj *p = get(m->pipe, K_RENDER);
     if (!p || !p->rp) return bad("a draw without its pipeline");
     snprintf(named, sizeof named, "draw with %s", p->name);
+    if (warm_wait(m)) return -1;
     static struct prep w;
     int r = prepare(m, &pass, p, 0, &w);
     if (r) return r < 0 ? -1 : 0;
     struct rwa_draw d = w.d;
     struct obj *z = get(pass.depth ? pass.depth : pass.stencil, K_TEXTURE);
-    if (warm_wait(m)) return -1;
     pending = 1;
     static unsigned traced;
     if (getenv("MALUM_APP_DUMP") && traced++ < 400) {
@@ -587,7 +591,7 @@ struct job {
     struct obj *p;
     const struct ma_draw *m; /* the command, in this request's copy */
     struct prep w;
-    struct rwa_texture_shape cs[8], zs;
+    struct rwa_texture_shape cs[8], zs, ts[2][MA_TEXS]; /* targets, depth, what each stage samples */
     int has_z;
     int state; /* 1 queued, 2 being drawn, 3 done */
 };
@@ -598,16 +602,41 @@ static pthread_cond_t jwork = PTHREAD_COND_INITIALIZER, jdone = PTHREAD_COND_INI
 static uint64_t seen[4096];
 static unsigned n_seen, warm_failed;
 
+/* A helper draws with nothing of the renderer's but its pipeline's shaders and fixed state: buffers and
+ * textures belong to another screen, and may be written or freed while it draws */
 static int warm_one(struct rwa_device *wd, struct job *j, char *err, size_t n) {
+    static __thread struct rwa_buffer *zeros;
+    if (!zeros && !(zeros = rwa_buffer_create(wd, 1 << 20, err, n))) return 0;
     struct rwa_render *r = rwa_render_sibling(wd, j->p->rp, err, n);
     if (!r) return 0;
-    struct rwa_texture *c[8] = {0}, *z = NULL;
+    struct rwa_texture *c[8] = {0}, *z = NULL, *t[2][MA_TEXS] = {{0}};
     unsigned zero[8] = {0};
     int ok = 1;
     for (unsigned i = 0; i < j->w.d.color_count && ok; i++)
         if (j->w.color[i] && !(c[i] = rwa_texture_create(wd, &j->cs[i], err, n))) ok = 0;
     if (ok && j->has_z && !(z = rwa_texture_create(wd, &j->zs, err, n))) ok = 0;
+    struct bound v = j->w.v, f = j->w.f;
+    struct bound *b[2] = {&v, &f};
+    for (int st = 0; st < 2; st++)
+        for (unsigned i = 0; i < MA_BUFS; i++) {
+            if (b[st]->buf[i]) b[st]->buf[i] = b[st]->tab[i].buffer = zeros, b[st]->tab[i].offset = 0;
+            if (b[st]->vs[i].buffer) b[st]->vs[i].buffer = zeros, b[st]->vs[i].offset = 0;
+        }
+    for (int st = 0; st < 2; st++)
+        for (unsigned i = 0; i < MA_TEXS && ok; i++)
+            if (b[st]->tex[i] && !(b[st]->tex[i] = t[st][i] = rwa_texture_create(wd, &j->ts[st][i], err, n))) ok = 0;
     struct rwa_draw d = j->w.d;
+    d.vertex.buffers = v.buf, d.vertex.textures = v.tex, d.vertex.samplers = v.smp;
+    d.fragment.buffers = f.buf, d.fragment.textures = f.tex, d.fragment.samplers = f.smp;
+    d.vertex_streams = v.vs;
+    d.vertex_buffer_table = v.tab;
+    d.fragment_buffer_table = f.tab;
+    d.index_buffer = NULL;
+    d.index_type = 0;
+    d.index_buffer_offset = 0;
+    d.vertex_start = 0;
+    d.base_vertex = 0;
+    d.base_instance = 0;
     d.color = c;
     d.color_level = d.color_layer = zero;
     d.depth = z;
@@ -621,6 +650,9 @@ static int warm_one(struct rwa_device *wd, struct job *j, char *err, size_t n) {
     for (unsigned i = 0; i < 8; i++)
         if (c[i]) rwa_texture_destroy(c[i]);
     if (z) rwa_texture_destroy(z);
+    for (int st = 0; st < 2; st++)
+        for (unsigned i = 0; i < MA_TEXS; i++)
+            if (t[st][i]) rwa_texture_destroy(t[st][i]);
     rwa_device_cache_idle(wd);
     return ok;
 }
@@ -693,11 +725,17 @@ static uint64_t signature(const struct ma_draw *m, const struct ma_pass *ps, con
 #undef MIX
     return h;
 }
+/* llvmpipe's variant key reads a texture's format, type and mip count, and whether its sizes are powers of two */
+static unsigned stand_in_size(unsigned real, unsigned mips) {
+    unsigned least = 1u << (mips ? mips - 1 : 0);
+    return real && !(real & (real - 1)) ? least : 3 * least;
+}
 static void stand_in_shape(struct rwa_texture_shape *s, const struct obj *t) {
     *s = t->shape;
-    s->width = s->height = s->depth = 1;
-    s->array_length = 1;
-    s->mip_levels = 1;
+    s->width = stand_in_size(t->shape.width, t->shape.mip_levels);
+    s->height = stand_in_size(t->shape.height, t->shape.mip_levels);
+    s->depth = t->shape.depth > 1 ? stand_in_size(t->shape.depth, t->shape.mip_levels) : 1;
+    s->array_length = t->shape.array_length ? 1 : 0;
     s->usage |= 5; /* shader read and render target */
 }
 /* before a request runs: the draws in it whose state is new go to the helpers */
@@ -726,6 +764,14 @@ static void warm_scan(const uint8_t *in, uint32_t len) {
                 }
                 struct obj *z = get(ps.depth ? ps.depth : ps.stencil, K_TEXTURE);
                 if (z) stand_in_shape(&j->zs, z), j->has_z = 1;
+                for (int st = 0; st < 2; st++)
+                    for (unsigned k = 0; k < p->decls[st]; k++) {
+                        const struct rwa_texture_decl *d = &p->decl[st][k];
+                        if (d->index >= MA_TEXS) continue;
+                        struct obj *t = get((st ? &m->f : &m->v)->tex[d->index], K_TEXTURE);
+                        if (t) stand_in_shape(&j->ts[st][d->index], t);
+                        else j->ts[st][d->index] = nothing_shape(d);
+                    }
                 pthread_mutex_lock(&jm);
                 if (warmers) { /* none may have started; then the draw compiles for itself */
                     j->state = 1;
@@ -933,7 +979,17 @@ static int run(const struct ma_cmd *c, const uint8_t *end) {
     }
 }
 
+/* a renderer that dies says which command it was on: the crash report shows only JIT code */
+static void died(int sig) {
+    char line[300];
+    int n = snprintf(line, sizeof line, "app %d: signal %d during %s\n", ctl ? (int)ctl->pid : 0, sig, named);
+    if (n > 0) (void)!write(1, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
 static int serve(uint32_t id) {
+    signal(SIGSEGV, died);
+    signal(SIGBUS, died);
     struct shm m;
     if (shm_open_id(id, 1, &m)) return printf("no control surface %u\n", id), 1;
     ctl = (void *)m.p;

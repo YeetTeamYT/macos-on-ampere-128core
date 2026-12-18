@@ -522,10 +522,12 @@ SPDX-License-Identifier: MIT
     struct pipe_shader_state templ = { .type = PIPE_SHADER_IR_NIR, .ir.nir = clone };
     struct pipe_context *pipe = device->pipe;
     void *cso = nir->info.stage == MESA_SHADER_VERTEX
-@@ -7504,9 +7684,12 @@
+@@ -7504,9 +7684,14 @@
           e->refs = 1;
           e->stage = nir->info.stage;
           memcpy(e->sw_pair, pair, sizeof(pair));
++         e->nir = NULL;
++         e->nir_size = 0;
 +         if (!kept.out_of_memory)
 +            blob_finish_get_buffer(&kept, &e->nir, &e->nir_size);
        }
@@ -535,7 +537,7 @@ SPDX-License-Identifier: MIT
     return cso;
  }
  
-@@ -7522,8 +7705,10 @@
+@@ -7522,8 +7707,10 @@
        struct stage_cache_entry *e = &device->stage_cache[i];
        if (e->cso == cso && e->stage == stage) {
           last = --e->refs == 0;
@@ -547,7 +549,7 @@ SPDX-License-Identifier: MIT
           break;
        }
     }
-@@ -9067,6 +9252,102 @@
+@@ -9067,6 +9254,102 @@
        ms[i] = render ? render->times_ms[i] : 0;
  }
  
@@ -650,7 +652,7 @@ SPDX-License-Identifier: MIT
  void
  rwa_render_destroy(struct rwa_render *render)
  {
-@@ -9523,6 +9804,7 @@
+@@ -9523,6 +9806,7 @@
        fb.cbufs[i].texture = draw->color[i]->res;
        fb.cbufs[i].format = TEXFMT(draw->color[i]);
        fb.cbufs[i].level = draw->color_level ? draw->color_level[i] : 0;
@@ -658,7 +660,7 @@ SPDX-License-Identifier: MIT
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = draw->color_layer ? draw->color_layer[i] : 0;
     }
     if (draw->depth) {
-@@ -9674,6 +9956,7 @@
+@@ -9674,6 +9958,7 @@
           continue;
        struct pipe_resource *src = draw->color[i]->res;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -666,7 +668,7 @@ SPDX-License-Identifier: MIT
        unsigned layer = draw->color_layer ? draw->color_layer[i] : 0;
        struct pipe_resource tmpl = {
           .target = PIPE_TEXTURE_2D, .format = src->format,
-@@ -9766,6 +10049,7 @@
+@@ -9766,6 +10051,7 @@
        if (!fetch_views[i] || !((draw->clear_colors ? draw->clear_mask : draw->clear_color ? ~0u : 0) & (1u << i)))
           continue;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -674,7 +676,7 @@ SPDX-License-Identifier: MIT
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
-@@ -9778,9 +10062,8 @@
+@@ -9778,9 +10064,8 @@
         * buffer's base), and `index_bias` is the base vertex. Nothing below is
         * conditional except what the index buffer itself provides.
         *
@@ -686,7 +688,7 @@ SPDX-License-Identifier: MIT
         *
         * take_index_buffer_ownership stays off as well: the reference belongs to the
         * caller's rwa_buffer, which outlives this draw and may be drawn with again.
-@@ -9794,6 +10077,10 @@
+@@ -9794,6 +10079,10 @@
        };
        if (index_size)
           info.index.resource = draw->index_buffer->res;
@@ -697,7 +699,7 @@ SPDX-License-Identifier: MIT
        struct pipe_draw_start_count_bias sc = {
           .start = index_size ? index_start : draw->vertex_start,
           .count = draw->vertex_count,
-@@ -9851,7 +10138,9 @@
+@@ -9851,7 +10140,9 @@
      * a context still holding a surface of a freed resource is the same trap as a bound
      * sampler state (rwa_sampler_destroy).
      */
