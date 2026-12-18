@@ -24,17 +24,22 @@ index 68f083273df..aad36a4ef92 100644
  if with_clc
    subdir('clc')
 diff --git a/src/gallium/auxiliary/gallivm/lp_bld_init.c b/src/gallium/auxiliary/gallivm/lp_bld_init.c
-index 6cb90a95048..56131705cb2 100644
+index 6cb90a95048..4e19be6886c 100644
 --- a/src/gallium/auxiliary/gallivm/lp_bld_init.c
 +++ b/src/gallium/auxiliary/gallivm/lp_bld_init.c
-@@ -145,6 +145,16 @@ gallivm_free_code(struct gallivm_state *gallivm)
+@@ -145,6 +145,21 @@ gallivm_free_code(struct gallivm_state *gallivm)
  }
  
  
-+/* LLVM is slow on very large functions: CoreAnimation's do-everything shader takes 30 s at the usual level, 7 s unoptimized */
++/* LLVM is slow on very large functions: CoreAnimation's do-everything shader takes 30 s at the usual level, 7 s unoptimized.
++ * GALLIVM_PERF=nopt spares compute shaders: built unoptimized, they come back from the shader cache storing to address 0 */
 +bool
-+gallivm_module_is_huge(LLVMModuleRef module)
++gallivm_module_unoptimized(LLVMModuleRef module)
 +{
++   size_t len;
++   const char *name = LLVMGetModuleIdentifier(module, &len);
++   if ((gallivm_perf & GALLIVM_PERF_NO_OPT) && !(len >= 2 && name[0] == 'c' && name[1] == 's'))
++      return true;
 +   unsigned blocks = 0;
 +   for (LLVMValueRef f = LLVMGetFirstFunction(module); f; f = LLVMGetNextFunction(f))
 +      blocks += LLVMCountBasicBlocks(f);
@@ -44,17 +49,17 @@ index 6cb90a95048..56131705cb2 100644
  static bool
  init_gallivm_engine(struct gallivm_state *gallivm)
  {
-@@ -153,7 +163,7 @@ init_gallivm_engine(struct gallivm_state *gallivm)
+@@ -153,7 +168,7 @@ init_gallivm_engine(struct gallivm_state *gallivm)
        char *error = NULL;
        int ret;
  
 -      if (gallivm_perf & GALLIVM_PERF_NO_OPT) {
-+      if ((gallivm_perf & GALLIVM_PERF_NO_OPT) || gallivm_module_is_huge(gallivm->module)) {
++      if (gallivm_module_unoptimized(gallivm->module)) {
           optlevel = None;
        }
        else {
 diff --git a/src/gallium/auxiliary/gallivm/lp_bld_init.h b/src/gallium/auxiliary/gallivm/lp_bld_init.h
-index 2d7f42962c5..97eb8b557b3 100644
+index 2d7f42962c5..7ef271716b9 100644
 --- a/src/gallium/auxiliary/gallivm/lp_bld_init.h
 +++ b/src/gallium/auxiliary/gallivm/lp_bld_init.h
 @@ -101,6 +101,9 @@ lp_build_init_native_width(void);
@@ -62,7 +67,7 @@ index 2d7f42962c5..97eb8b557b3 100644
  lp_build_init(void);
  
 +bool
-+gallivm_module_is_huge(LLVMModuleRef module);
++gallivm_module_unoptimized(LLVMModuleRef module);
 +
  
  struct gallivm_state *
@@ -147,7 +152,7 @@ index 4b181479b14..d9104ead253 100644
 +   ralloc_free(clone);
  }
 diff --git a/src/gallium/auxiliary/gallivm/lp_bld_passmgr.c b/src/gallium/auxiliary/gallivm/lp_bld_passmgr.c
-index 32248c44c8f..01880a7146d 100644
+index 32248c44c8f..a2d9e748151 100644
 --- a/src/gallium/auxiliary/gallivm/lp_bld_passmgr.c
 +++ b/src/gallium/auxiliary/gallivm/lp_bld_passmgr.c
 @@ -29,6 +29,7 @@
@@ -163,7 +168,7 @@ index 32248c44c8f..01880a7146d 100644
     LLVMRunPasses(module, passes, tm, opts);
  
 -   if (!(gallivm_perf & GALLIVM_PERF_NO_OPT))
-+   if (!(gallivm_perf & GALLIVM_PERF_NO_OPT) && !gallivm_module_is_huge(module))
++   if (!gallivm_module_unoptimized(module))
  #if LLVM_VERSION_MAJOR >= 18
        strcpy(passes, "sroa,early-cse,simplifycfg,reassociate,mem2reg,instsimplify,instcombine<no-verify-fixpoint>");
  #else
