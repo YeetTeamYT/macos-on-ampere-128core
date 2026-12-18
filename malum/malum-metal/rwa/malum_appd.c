@@ -498,6 +498,18 @@ static int draw(const struct ma_draw *m) {
     d.depth_slope_scale = m->slope;
     d.depth_bias_clamp = m->bias_clamp;
     pending = 1;
+    static unsigned traced;
+    if (getenv("MALUM_APP_DUMP") && traced++ < 400) {
+        /* what a draw was given, for comparing a wrong picture with its state */
+        printf("draw %s: %u targets", p->name, pass.colors);
+        for (unsigned i = 0; i < pass.colors && i < 8; i++)
+            printf(" [%u: fmt %u blend %u op %u/%u f %u,%u/%u,%u mask %x]", i, p->rs.color_format[i], p->rs.color_blend[i].blending_enabled,
+                   p->rs.color_blend[i].rgb_blend_operation, p->rs.color_blend[i].alpha_blend_operation, p->rs.color_blend[i].source_rgb_blend_factor,
+                   p->rs.color_blend[i].destination_rgb_blend_factor, p->rs.color_blend[i].source_alpha_blend_factor, p->rs.color_blend[i].destination_alpha_blend_factor,
+                   p->rs.color_blend[i].write_mask);
+        printf(" depth %s stencil fmt %u ds %u ref %u, %u x%u\n", z ? "yes" : "no", p->rs.stencil_format, m->depth_state,
+               m->stencil_ref[0], d.vertex_count, d.instance_count);
+    }
     return rwa_render_draw(p->rp, &d, why, sizeof why);
 }
 static int copy(const struct ma_copy *m) {
