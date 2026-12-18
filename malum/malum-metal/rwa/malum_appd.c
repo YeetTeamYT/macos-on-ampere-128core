@@ -1088,23 +1088,8 @@ static int listen_for_apps(const char *self) {
 }
 #endif
 
-/* LLVM's own options for the shader compiler, from MALUM_LLVM_ARGS, split at spaces */
-void LLVMParseCommandLineOptions(int argc, const char *const *argv, const char *overview);
-static void llvm_args(void) {
-    const char *e = getenv("MALUM_LLVM_ARGS");
-    if (!e || !*e) return;
-    static char buf[512];
-    const char *argv[32] = {"malum_gpud"};
-    int n = 1;
-    snprintf(buf, sizeof buf, "%s", e);
-    for (char *t = strtok(buf, " "); t && n < 32; t = strtok(NULL, " ")) argv[n++] = t;
-    LLVMParseCommandLineOptions(n, argv, NULL);
-    printf("LLVM options: %s\n", e);
-}
-
 int malum_appd(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    llvm_args();
     if (argc == 3 && !strcmp(argv[1], "--serve")) return serve((uint32_t)strtoul(argv[2], NULL, 0));
 #ifdef __APPLE__
     if (argc == 2 && !strcmp(argv[1], "--apps")) return listen_for_apps(argv[0]);
