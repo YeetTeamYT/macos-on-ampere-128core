@@ -510,6 +510,25 @@ static int draw(const struct ma_draw *m) {
         printf(" depth %s stencil fmt %u ds %u ref %u, %u x%u\n", z ? "yes" : "no", p->rs.stencil_format, m->depth_state,
                m->stencil_ref[0], d.vertex_count, d.instance_count);
     }
+    /* the draw and what its stages read from buffers, for replaying it on another machine */
+    if (getenv("MALUM_APP_DUMP") && traced < 400 && strstr(p->name, "path_")) {
+        char path[300];
+        snprintf(path, sizeof path, "%s/%u-%u-draw.bin", getenv("MALUM_APP_DUMP"), ctl->pid, traced);
+        FILE *f = fopen(path, "wb");
+        if (f && !settle()) {
+            fwrite(m, 1, sizeof *m, f);
+            for (int st = 0; st < 2; st++)
+                for (uint32_t i = 0; i < MA_BUFS; i++) {
+                    const struct ma_bind *b = st ? &m->f.buf[i] : &m->v.buf[i];
+                    struct obj *o = get(b->id, K_BUFFER);
+                    if (!o || !o->p) continue;
+                    uint64_t head[3] = {(uint64_t)st << 32 | i, b->offset, o->size};
+                    fwrite(head, 1, sizeof head, f);
+                    fwrite(o->p, 1, o->size, f);
+                }
+        }
+        if (f) fclose(f);
+    }
     if (rwa_render_draw(p->rp, &d, why, sizeof why)) return -1;
     /* RenderBox's path coverage, saved after each step that makes or reads it */
     if (getenv("MALUM_APP_DUMP") && traced < 400 && (strstr(p->name, "path_") || strstr(p->name, "accumulator")))

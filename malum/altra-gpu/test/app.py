@@ -105,41 +105,46 @@ def functions(path):
         at += size
 
 
-a = App(sys.argv[1])
-t = a.texture(70, 64, 32, levels=3)
-a.ok(a.cmd("BEGIN", b""), a.clear(t, (1, 0, 0.5, 1)), a.copy("MIPS", 0, t), a.cmd("END", b""))
-assert a.read(t, 64, 32) == bytes([255, 0, 128, 255]) * 2048
-assert a.read(t, 16, 8, level=2) == bytes([255, 0, 128, 255]) * 128
-b, at = a.buffer(1 << 20)
-a.ok(a.copy("FILL", 0, b, bytes_=4096, value=7), a.copy("COPY_TB", t, b, (4, 4, 1), row=256))
-assert a.mem[at:at + 20] == bytes([255, 0, 128, 255]) * 4 + b"\7" * 4
-lin, lat = a.buffer(300 * 40)
-surf = a.texture(80, 64, 32, mem=lin, stride=300)
-a.ok(a.cmd("BEGIN", b""), a.clear(surf, (1, 0, 0, 1)), a.cmd("END", b""))
-assert a.mem[lat + 300:lat + 300 + 260] == bytes([0, 0, 255, 255]) * 64 + bytes(4), "a linear texture keeps its row padding"
-a.mem[lat:lat + 4] = b"abcd"
-a.ok(a.cmd("BEGIN", b""), a.copy("COPY_TT", surf, t, (8, 8, 1)), a.cmd("END", b""))
-assert a.read(t, 64, 32)[:4] == b"abcd"
-assert a.send(a.copy("COPY_BB", b, b, bytes_=1 << 30))[0] == 1, "a copy past the end is refused"
-assert a.send(struct.pack("<II", 99, 8))[0] == 1
-assert a.send(struct.pack("<II", 1, 4000))[0] == 1
-print("clears, copies, mipmaps, linear textures and refusals: ok")
-good = bad = 0
-def files(paths):
-    for p in paths:
-        if p.endswith(".air"):
-            yield os.path.basename(p), 2, open(p, "rb").read()
-        else:
-            yield from functions(p)
+def main():
+    a = App(sys.argv[1])
+    t = a.texture(70, 64, 32, levels=3)
+    a.ok(a.cmd("BEGIN", b""), a.clear(t, (1, 0, 0.5, 1)), a.copy("MIPS", 0, t), a.cmd("END", b""))
+    assert a.read(t, 64, 32) == bytes([255, 0, 128, 255]) * 2048
+    assert a.read(t, 16, 8, level=2) == bytes([255, 0, 128, 255]) * 128
+    b, at = a.buffer(1 << 20)
+    a.ok(a.copy("FILL", 0, b, bytes_=4096, value=7), a.copy("COPY_TB", t, b, (4, 4, 1), row=256))
+    assert a.mem[at:at + 20] == bytes([255, 0, 128, 255]) * 4 + b"\7" * 4
+    lin, lat = a.buffer(300 * 40)
+    surf = a.texture(80, 64, 32, mem=lin, stride=300)
+    a.ok(a.cmd("BEGIN", b""), a.clear(surf, (1, 0, 0, 1)), a.cmd("END", b""))
+    assert a.mem[lat + 300:lat + 300 + 260] == bytes([0, 0, 255, 255]) * 64 + bytes(4), "a linear texture keeps its row padding"
+    a.mem[lat:lat + 4] = b"abcd"
+    a.ok(a.cmd("BEGIN", b""), a.copy("COPY_TT", surf, t, (8, 8, 1)), a.cmd("END", b""))
+    assert a.read(t, 64, 32)[:4] == b"abcd"
+    assert a.send(a.copy("COPY_BB", b, b, bytes_=1 << 30))[0] == 1, "a copy past the end is refused"
+    assert a.send(struct.pack("<II", 99, 8))[0] == 1
+    assert a.send(struct.pack("<II", 1, 4000))[0] == 1
+    print("clears, copies, mipmaps, linear textures and refusals: ok")
+    good = bad = 0
+    def files(paths):
+        for p in paths:
+            if p.endswith(".air"):
+                yield os.path.basename(p), 2, open(p, "rb").read()
+            else:
+                yield from functions(p)
 
 
-for path in [None]:
-    for name, kind, code in files(sys.argv[2:]):
-        if kind != 2 or good + bad >= 60:
-            continue
-        body = struct.pack("<II4I", a.id(), 0, len(code), 0, 0, 0) + (b"" if name.endswith(".air") else name.encode()[:127]).ljust(128, b"\0") + bytes(128) + code
-        st, err, out = a.send(a.cmd("COMPUTE_PIPE", body))
-        good, bad = good + (st == 0), bad + (st != 0)
-        if st:
-            print(name, err[:150])
-print(f"kernels: {good} made, {bad} refused")
+    for path in [None]:
+        for name, kind, code in files(sys.argv[2:]):
+            if kind != 2 or good + bad >= 60:
+                continue
+            body = struct.pack("<II4I", a.id(), 0, len(code), 0, 0, 0) + (b"" if name.endswith(".air") else name.encode()[:127]).ljust(128, b"\0") + bytes(128) + code
+            st, err, out = a.send(a.cmd("COMPUTE_PIPE", body))
+            good, bad = good + (st == 0), bad + (st != 0)
+            if st:
+                print(name, err[:150])
+    print(f"kernels: {good} made, {bad} refused")
+
+
+if __name__ == "__main__":
+    main()
