@@ -90,7 +90,7 @@ def branch_target(pc: int, insn: int) -> int | None:
     return pc + imm * 4
 
 
-def compile_shim(work: Path) -> tuple[bytes, dict[str, int]]:
+def compile_shim(work: Path, altra: bool = False) -> tuple[bytes, dict[str, int]]:
     work.mkdir(parents=True, exist_ok=True)
     ld_script = work / "el1_shim.ld"
     ld_script.write_text(
@@ -109,6 +109,7 @@ SECTIONS {{
             "aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-O2", "-Wall", "-Wextra",
             "-mcpu=cortex-a76", "-mgeneral-regs-only", "-fno-pic", "-fno-stack-protector", "-static", "-no-pie",
             "-Wl,--build-id=none", "-Wl,--no-warn-rwx-segments", "-Wl,-T," + str(ld_script),
+            *(["-DTARGET_ALTRA=1"] if altra else []),
             str(SRC / "malum_el1_shim.c"), "-o", str(elf),
         ],
         check=True,
@@ -378,9 +379,11 @@ def main() -> None:
     ap.add_argument("--work-dir", type=Path, default=work_default)
     ap.add_argument("--reinject", action="store_true",
                     help="replace the shim in a kernelcache that already has one injected")
+    ap.add_argument("--altra", action="store_true",
+                    help="emulate SIMD instructions on the thread's saved registers, for Neoverse N1")
     args = ap.parse_args()
 
-    shim, syms = compile_shim(args.work_dir)
+    shim, syms = compile_shim(args.work_dir, args.altra)
     kc = bytearray(args.kc_in.read_bytes())
     if args.reinject:
         old_end = check_injected(kc)

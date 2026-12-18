@@ -59,6 +59,7 @@ static inline void set_reg_sp(arm_saved_state64_t *ss, uint32_t r, uint64_t v) {
     else ss->sp = v;
 }
 
+#if !TARGET_ALTRA
 /* Read/write live EL0 128-bit SIMD register Q0..Q31 safely under -mgeneral-regs-only */
 static void read_qreg(uint32_t r, uint64_t out[2]) {
     switch (r & 31u) {
@@ -133,6 +134,7 @@ static void write_qreg(uint32_t r, const uint64_t in[2]) {
         case 31: __asm__ volatile("ldr q31, [%0]" :: "r"(in) : "memory"); break;
     }
 }
+#endif
 
 static inline uint64_t translate_el0_read(uint64_t va) {
     uint64_t par = 1;
@@ -350,6 +352,178 @@ static void flush_code_page(uint64_t kva_page, uint64_t uva_page) {
     (void)uva_page;
 }
 
+#if TARGET_ALTRA
+/* The thread's saved SIMD state, which exception return loads back into the registers: arm_context.ns in
+ * the 26B131 KDK's DWARF (ns at 0x130, ns_64.v.q at +0x10, fpsr and fpcr at +0x210 and +0x214). */
+#define CTX_Q_OFF 0x140u
+#define CTX_FPSR_OFF 0x340u
+#define CTX_FPCR_OFF 0x344u
+#define FPSR_IOC 1u
+#define FPSR_IXC (1u << 4)
+#define FPSR_IDC (1u << 7)
+#define FPCR_FZ (1u << 24)
+
+static inline volatile uint64_t *ctx_q(arm_saved_state64_t *ss, uint32_t r) {
+    return (volatile uint64_t *)((uint8_t *)ss + CTX_Q_OFF + 16u * (r & 31u));
+}
+static inline volatile uint32_t *ctx_fpsr(arm_saved_state64_t *ss) {
+    return (volatile uint32_t *)((uint8_t *)ss + CTX_FPSR_OFF);
+}
+static inline uint32_t ctx_fpcr(const arm_saved_state64_t *ss) {
+    return *(const volatile uint32_t *)((const uint8_t *)ss + CTX_FPCR_OFF);
+}
+
+/* FJCVTZS: Wd = low 32 bits of x truncated (0 for NaN, infinity or |x| >= 2^84); *z set when that is exact and
+ * fits in int32 (not -0.0). Invalid for NaN, infinity and out of range, else Inexact for a fraction. */
+static uint32_t fjcvtzs(uint64_t bits, uint32_t *z, uint32_t *flags) {
+    uint32_t sign = (uint32_t)(bits >> 63);
+    int32_t exp = (int32_t)((bits >> 52) & 0x7ffu) - 1023;
+    uint64_t frac = bits & 0x000fffffffffffffULL;
+    *z = 0u;
+    if (exp == 1024) {
+        *flags |= FPSR_IOC;
+        return 0u;
+    }
+    if (exp < 0) {
+        if (bits == 0ULL) *z = 1u;
+        else if ((bits << 1) != 0ULL) *flags |= FPSR_IXC;
+        return 0u;
+    }
+    uint32_t res = 0u;
+    int has_frac = (exp < 52) && ((((1ULL << 52) | frac) & ((1ULL << (52 - exp)) - 1ULL)) != 0ULL);
+    if (exp < 84) {
+        uint64_t mant = (1ULL << 52) | frac;
+        uint64_t mag = (exp >= 52) ? (mant << (exp - 52)) : (mant >> (52 - exp));
+        res = sign ? (uint32_t)(0u - (uint32_t)mag) : (uint32_t)mag;
+    }
+    /* the truncated value fits in int32: |x| < 2^31, or x in (-2^31 - 1, -2^31] */
+    int in_range = (exp < 31) || (exp == 31 && sign && (frac >> 21) == 0ULL);
+    if (!in_range) *flags |= FPSR_IOC;
+    else if (has_frac) *flags |= FPSR_IXC;
+    else *z = 1u;
+    return res;
+}
+
+/* FRINT32Z/X, FRINT64Z/X on one float or double, as the Arm ARM's FPRoundIntN: round with rmode (0 nearest even,
+ * 1 up, 2 down, 3 toward zero) to an integer that fits in n bits, else -2^(n-1) and Invalid. */
+static uint64_t frintn(uint64_t x, uint32_t dbl, uint32_t n, uint32_t rmode, uint32_t exact, uint32_t fpcr,
+                       uint32_t *flags) {
+    const uint32_t fb = dbl ? 52u : 23u, bias = dbl ? 1023u : 127u, emax = dbl ? 0x7ffu : 0xffu;
+    const uint64_t sbit = 1ULL << (dbl ? 63 : 31), fmask = (1ULL << fb) - 1ULL;
+    uint64_t sign = x & sbit, frac = x & fmask;
+    uint32_t e = (uint32_t)(x >> fb) & emax;
+    uint64_t minint = sbit | ((uint64_t)(bias + n - 1u) << fb);
+    if (e == emax) {
+        *flags |= FPSR_IOC;
+        return minint;
+    }
+    if (e == 0u) {
+        if (frac == 0ULL) return x;
+        if (fpcr & FPCR_FZ) {
+            *flags |= FPSR_IDC;
+            return sign;
+        }
+    }
+    uint64_t mant = e ? (frac | (1ULL << fb)) : frac;
+    int32_t sh = (int32_t)(e ? e : 1u) - (int32_t)bias - (int32_t)fb; /* |x| = mant * 2^sh */
+    uint64_t ip = 0ULL;
+    int nz = 0, cmp = -1; /* fraction nonzero; fraction against one half */
+    if (sh >= 0) {
+        if ((uint32_t)sh + fb >= 64u) {
+            *flags |= FPSR_IOC;
+            return minint;
+        }
+        ip = mant << sh;
+    } else if (sh > -64) {
+        uint32_t s = (uint32_t)-sh;
+        uint64_t r = mant & ((1ULL << s) - 1ULL), half = 1ULL << (s - 1u);
+        ip = mant >> s;
+        nz = r != 0ULL;
+        cmp = r > half ? 1 : r == half ? 0 : -1;
+    } else {
+        nz = 1;
+    }
+    int up = 0;
+    if (nz) {
+        if (rmode == 0u) up = cmp > 0 || (cmp == 0 && (ip & 1ULL));
+        else if (rmode == 1u) up = !sign;
+        else if (rmode == 2u) up = sign != 0ULL;
+    }
+    uint64_t m = ip + (uint64_t)up;
+    uint64_t limit = (1ULL << (n - 1u)) - (sign ? 0ULL : 1ULL);
+    if (m > limit) {
+        *flags |= FPSR_IOC;
+        return minint;
+    }
+    if (nz && exact) *flags |= FPSR_IXC;
+    if (m == 0ULL) return sign;
+    uint32_t p = 63u - (uint32_t)__builtin_clzll(m);
+    uint64_t f = p >= fb ? m >> (p - fb) : m << (fb - p);
+    return sign | ((uint64_t)(p + bias) << fb) | (f & fmask);
+}
+
+/* FJCVTZS, SHA-3 and FRINT32/64, which Neoverse N1 lacks, on the saved registers.
+ * -1: not one of them; else a SHIM_ code, with PC not yet advanced. */
+static int altra_fp_emulate(arm_saved_state64_t *ss, uint32_t w) {
+    uint32_t rd = w & 31u, rn = (w >> 5) & 31u, rm = (w >> 16) & 31u, ra = (w >> 10) & 31u;
+    uint32_t flags = 0u;
+    volatile uint64_t *d = ctx_q(ss, rd), *vn = ctx_q(ss, rn), *vm = ctx_q(ss, rm), *va = ctx_q(ss, ra);
+    uint64_t r0, r1;
+    if ((w & 0xfffffc00u) == 0x1e7e0000u) { /* FJCVTZS Wd, Dn */
+        uint32_t z = 0u;
+        uint32_t res = fjcvtzs(vn[0], &z, &flags);
+        set_reg(ss, rd, (uint64_t)res);
+        ss->cpsr = (ss->cpsr & ~0xf0000000u) | (z ? 0x40000000u : 0u);
+        *ctx_fpsr(ss) |= flags;
+        return SHIM_HANDLED;
+    }
+    if ((w & 0xffe08000u) == 0xce000000u) { /* EOR3 */
+        r0 = vn[0] ^ vm[0] ^ va[0];
+        r1 = vn[1] ^ vm[1] ^ va[1];
+    } else if ((w & 0xffe08000u) == 0xce200000u) { /* BCAX */
+        r0 = vn[0] ^ (vm[0] & ~va[0]);
+        r1 = vn[1] ^ (vm[1] & ~va[1]);
+    } else if ((w & 0xffe0fc00u) == 0xce608c00u) { /* RAX1 */
+        r0 = vn[0] ^ ((vm[0] << 1) | (vm[0] >> 63));
+        r1 = vn[1] ^ ((vm[1] << 1) | (vm[1] >> 63));
+    } else if ((w & 0xffe00000u) == 0xce800000u) { /* XAR */
+        uint32_t imm6 = (w >> 10) & 63u;
+        r0 = vn[0] ^ vm[0];
+        r1 = vn[1] ^ vm[1];
+        if (imm6) {
+            r0 = (r0 >> imm6) | (r0 << (64u - imm6));
+            r1 = (r1 >> imm6) | (r1 << (64u - imm6));
+        }
+    } else if ((w & 0xffbe7c00u) == 0x1e284000u) { /* FRINT{32,64}{Z,X} Sd/Dd, Sn/Dn */
+        uint32_t dbl = (w >> 22) & 1u, n = (w >> 16) & 1u ? 64u : 32u, x = (w >> 15) & 1u, fpcr = ctx_fpcr(ss);
+        uint64_t in = dbl ? vn[0] : (uint32_t)vn[0];
+        r0 = frintn(in, dbl, n, x ? (fpcr >> 22) & 3u : 3u, x, fpcr, &flags);
+        r1 = 0ULL;
+    } else if ((w & 0x9fbfec00u) == 0x0e21e800u) { /* FRINT{32,64}{Z,X} Vd.T, Vn.T */
+        uint32_t q = (w >> 30) & 1u, x = (w >> 29) & 1u, dbl = (w >> 22) & 1u, n = (w >> 12) & 1u ? 64u : 32u;
+        uint32_t fpcr = ctx_fpcr(ss), rmode = x ? (fpcr >> 22) & 3u : 3u;
+        if (dbl && !q) return -1; /* reserved */
+        uint64_t in0 = vn[0], in1 = q ? vn[1] : 0ULL;
+        if (dbl) {
+            r0 = frintn(in0, 1u, n, rmode, x, fpcr, &flags);
+            r1 = frintn(in1, 1u, n, rmode, x, fpcr, &flags);
+        } else {
+            r0 = frintn(in0 & 0xffffffffULL, 0u, n, rmode, x, fpcr, &flags) |
+                 frintn(in0 >> 32, 0u, n, rmode, x, fpcr, &flags) << 32;
+            r1 = q ? frintn(in1 & 0xffffffffULL, 0u, n, rmode, x, fpcr, &flags) |
+                         frintn(in1 >> 32, 0u, n, rmode, x, fpcr, &flags) << 32
+                   : 0ULL;
+        }
+    } else {
+        return -1;
+    }
+    d[0] = r0;
+    d[1] = r1;
+    if (flags) *ctx_fpsr(ss) |= flags;
+    return SHIM_HANDLED;
+}
+#endif
+
 /*
  * Entry point placed at 0xfffffe000a864100 in __TEXT_EXEC trailing space.
  * Returns 0 if handled (sleh_synchronous returns immediately to EL0),
@@ -453,6 +627,15 @@ int ravyn_arm64e_el1_shim(arm_saved_state64_t *ss, uint32_t esr) {
         return SHIM_HANDLED;
     }
 
+#if TARGET_ALTRA
+    {
+        int rc = altra_fp_emulate(ss, w);
+        if (rc >= 0) {
+            if (rc == SHIM_HANDLED) ss->pc = pc + 4ULL;
+            return rc;
+        }
+    }
+#else
     /* 1b. FEAT_JSCVT: FJCVTZS Wd, Dn (0x1e7e0000 mask 0xfffffc00).
      *    Wd = low 32 bits of the value truncated toward zero (0 for NaN/Inf/|x| >= 2^84);
      *    NZCV = 0Z00 with Z set only when the conversion is exact and fits in int32
@@ -493,6 +676,7 @@ int ravyn_arm64e_el1_shim(arm_saved_state64_t *ss, uint32_t esr) {
         ss->pc = pc + 4ULL;
         return SHIM_HANDLED;
     }
+#endif
 
     /* 2. FEAT_LRCPC2: LDAPUR* / STLUR* (8/16/32/64-bit, unscaled signed imm9)
      *    Encoding: ss_011001_oo_0_iiiiiiiii_00_nnnnn_ttttt, mask 0x3f200c00, match 0x19000000.
@@ -533,6 +717,7 @@ int ravyn_arm64e_el1_shim(arm_saved_state64_t *ss, uint32_t esr) {
         return SHIM_HANDLED;
     }
 
+#if !TARGET_ALTRA
     /* 3. FEAT_SHA3 (ARMv8.2-SHA3, emitted by Apple arm64e clang in SecurityAgent/apsd/etc.):
      *    - EOR3 Vd.16B, Vn.16B, Vm.16B, Va.16B : 1100_1110_000_mmmmm_0_aaaaa_nnnnn_ddddd (mask 0xffe08000, match 0xce000000)
      *    - BCAX Vd.16B, Vn.16B, Vm.16B, Va.16B : 1100_1110_001_mmmmm_0_aaaaa_nnnnn_ddddd (mask 0xffe08000, match 0xce200000)
@@ -601,6 +786,7 @@ int ravyn_arm64e_el1_shim(arm_saved_state64_t *ss, uint32_t esr) {
             return 0;
         }
     }
+#endif
 
     /* SMP race guard: another core may have just finished Tier-1 page rewriting
      * between this core's instruction fetch (which trapped on PAC/BTI/ECV) and
