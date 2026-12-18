@@ -338,6 +338,8 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
         dt.put(chosen, "apfs-preboot-uuid", RD_VOLUME_UUID.encode() + b"\0")
     if root_uuid:
         dt.put(chosen, "root-matching", root_match(root_uuid))
+        # iBoot's job: kern.bootuuid. Without it AppSSODaemon aborts, and Safari's page loads wait on it forever.
+        dt.put(chosen, "boot-uuid", root_uuid.encode() + b"\0")
 
     ids = {f"/device-tree/cpus/cpu{i}": frame for i, frame in enumerate(cpu_ids(cpus))}
     add_cpu_nodes(dt, cpus)

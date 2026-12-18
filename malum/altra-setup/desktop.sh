@@ -34,4 +34,20 @@ for agent in com.apple.imagent com.apple.accessibility.axassetsd com.apple.intel
   launchctl disable "user/$uid/$agent"
   launchctl bootout "gui/$uid/$agent" 2>/dev/null || true
 done
+# JavaScriptCore's JIT dies with SIGILL here, so WebKit's content processes (Safari) run it interpreted. launchd hands
+# __XPC_ variables to XPC services without the prefix. Takes effect for apps started after the login.
+cat > /Library/LaunchAgents/local.malum-nojit.plist <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>local.malum-nojit</string>
+<key>ProgramArguments</key><array><string>/bin/launchctl</string><string>setenv</string>
+<string>__XPC_JSC_useJIT</string><string>false</string></array>
+<key>RunAtLoad</key><true/>
+<key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict></plist>
+EOF
+chown root:wheel /Library/LaunchAgents/local.malum-nojit.plist
+chmod 644 /Library/LaunchAgents/local.malum-nojit.plist
+launchctl asuser "$uid" launchctl setenv __XPC_JSC_useJIT false 2>/dev/null || true
 sync
