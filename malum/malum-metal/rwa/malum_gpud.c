@@ -1359,6 +1359,29 @@ static int write_full(int fd, const void *buf, size_t n) {
     return 0;
 }
 
+#if TARGET_ALTRA
+/* The frame file, made whole under a new name and then renamed into place. */
+static int map_fb(void) {
+    int ffd = open(MG_FB ".new", O_RDWR | O_CREAT | O_TRUNC, 0666);
+    if (ffd < 0 || ftruncate(ffd, MG_FB_SIZE)) {
+        perror(MG_FB);
+        if (ffd >= 0) close(ffd);
+        return 1;
+    }
+    fchmod(ffd, 0666);
+    uint8_t *m = mmap(NULL, MG_FB_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, ffd, 0);
+    close(ffd);
+    if (m == MAP_FAILED || rename(MG_FB ".new", MG_FB)) {
+        perror("mmap fb");
+        if (m != MAP_FAILED) munmap(m, MG_FB_SIZE);
+        return 1;
+    }
+    if (fb_map) munmap(fb_map, MG_FB_SIZE);
+    fb_map = m;
+    return 0;
+}
+#endif
+
 static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) {
     int reply = 0;
     switch (h->type) {
@@ -1368,6 +1391,15 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         if (h->len) memcpy(&client_caps, buf, sizeof client_caps);
         client_caps &= MG_CAP_TEX_RELEASE;
         printf("client hello (texture release %s)\n", client_caps ? "enabled" : "disabled");
+#if TARGET_ALTRA
+        /* We start while the clock reads 1970, so macOS's tmp_cleaner deletes the file once the clock is set.
+         * One client at a time: whoever mapped the old file has gone. */
+        struct stat st;
+        if (stat(MG_FB, &st) && errno == ENOENT) {
+            printf("%s was deleted; making it again\n", MG_FB);
+            if (map_fb()) return -1;
+        }
+#endif
         memset(rep, 0, sizeof *rep);
         rep->draws = client_caps;
         reply = 1;
@@ -1577,6 +1609,9 @@ int main(int argc, char **argv) {
 #endif
     if (load_manifest(argv[1], argv[2])) return 1;
 
+#if TARGET_ALTRA
+    if (map_fb()) return 1;
+#else
     int ffd = open(MG_FB, O_RDWR | O_CREAT, 0666);
     if (ffd < 0 || ftruncate(ffd, MG_FB_SIZE)) {
         perror(MG_FB);
@@ -1590,6 +1625,7 @@ int main(int argc, char **argv) {
     }
 
     close(ffd);
+#endif
     rwa_set_pipe_lock(pipe_enter, pipe_leave);
 #if TARGET_ALTRA
     rwa_draw_wait(getenv("MALUM_GPU_SYNC") != NULL); /* finish() waits, once for all draws */
