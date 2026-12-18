@@ -62,15 +62,13 @@ Every global and local array of 32 in the DWARF, sorted by hand. The ones indexe
 | `processor_array` | 8 B | `0xfffffe0007235628` | `0xfffffe0007931628` | 48 in 19 |
 | `zone_bool_gen` | 48 B | `0xfffffe0007d98350` | `0xfffffe000ac58350` | 2 in 2 |
 | `lck_mcs_array` (128 = 32 << 2) | 64 B | `0xfffffe0007cf0000` | `0xfffffe000abb0000` | 19 in 9 |
-| `tcp_timer_cpus` | 80 B | `0xfffffe0007d37648` | `0xfffffe000abf7648` | 19 in 11 |
-| `vmpt_ring` | 160 B | `0xfffffe0007d9b2c0` | `0xfffffe000ac5b2c0` | 2 in 2 |
 | `_kind_track_by_cpu` | 4 B | `0xfffffe00071a0054` | `0xfffffe000789c054` | 4 in 2 |
 
-Plus one local, `kind_by_cpu[32]` in `recount_startup`. References were found per function with registers tracked from each ADRP (scratchpad `m11/track.py`); a window of a few instructions after the ADRP missed several, because ADRPs are hoisted out of loops.
+Plus one local, `kind_by_cpu[32]` in `recount_startup`. Two arrays of 32 are bounded and need nothing: `tcp_timer_cpus` (`tcp_timer_advanced_init` caps the number of TCP timer lists at 32, and `tcp_timer_advanced_add` hashes into them), and `vmpt_ring`, a ring of 32 slots (index `& 0x1f`). The MCS lock ID keeps the CPU in 14 bits (mask `0xfffc`), and its `& 0x1f` picks one of 32 hash heads, so locks need nothing either. References were found per function with registers tracked from each ADRP (scratchpad `m11/track.py`); a window of a few instructions after the ADRP missed several, because ADRPs are hoisted out of loops.
 
-Room for the arrays at 48 (32 KiB) or 64 (47 KiB) CPUs: `internal_call_storage`, a pool of 768 thread calls (96 KiB, zero in the image, 7 references). Its start-up loop puts all 768 on a free list; stopping at 384 leaves the top 48 KiB unused.
+Two ADRPs are shared between `CpuDataEntries` and a neighbor, so they can't simply be repointed. Room for the grown arrays, 23 KiB at 48 CPUs or 31 KiB at 64: `internal_call_storage`, a pool of 768 thread calls (96 KiB, zero in the image, 7 references). Its start-up loop puts all 768 on a free list; stopping at 384 leaves the top 48 KiB unused.
 
-Still open: the CPU-count constants (`ml_parse_cpu_topology` loads 32 as the default for `cpus=`), ADRPs shared between one of these arrays and another variable on the same page (those can't simply be repointed), and corecrypto's PRNG, which is set up with `MAX_CPUS` generators.
+CPU-count constants (every 32 and 31 in the functions above, the topology and CPU start code): `ml_parse_cpu_topology` loads 32 as the default for `cpus=` (`0xfffffe00074e1f44` in the KDK), and `register_and_init_prng` passes 32 to corecrypto as the number of generators (`0xfffffe0007c7fd80`); corecrypto's context has no per-generator storage (`cckprng_ctx`, 0x1080 bytes). The rest are string lengths, priorities and flags.\n\nPlan: put the six arrays in the top half of `internal_call_storage`, retarget the 118 code references and the pointer in `pack_altra.py` (each patch checks the original word, as the others do), raise the two constants, and boot 33, then 40, then 48 CPUs. A boot where the EL2 stub makes the old arrays' pages fault on access would catch any reference this missed.
 
 ## CPU identity: redistributor index
 
