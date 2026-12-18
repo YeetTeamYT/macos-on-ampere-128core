@@ -49,7 +49,16 @@ cat > /Library/LaunchAgents/local.malum-nojit.plist <<'EOF'
 EOF
 chown root:wheel /Library/LaunchAgents/local.malum-nojit.plist
 chmod 644 /Library/LaunchAgents/local.malum-nojit.plist
-# Apps reopened at login start alongside that agent and keep the JIT, so don't reopen them.
-defaults write /Library/Preferences/com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false
+# Apps reopened at login start alongside that agent and keep the JIT. loginwindow reopens what this list names, so keep
+# it empty and locked (LoginwindowLaunchesRelaunchApps doesn't stop it). Undo with chflags nouchg.
+apps="/Users/$user/Library/Group Containers/group.com.apple.loginwindow.persistent-apps"
+mkdir -p "$apps"
+chown "$user:staff" "$apps"
+chmod 700 "$apps"
+chflags nouchg "$apps/persistantApps" 2>/dev/null || true
+plutil -create xml1 "$apps/persistantApps"
+plutil -insert PersistentApps -array "$apps/persistantApps"
+chown "$user:staff" "$apps/persistantApps"
+chflags uchg "$apps/persistantApps"
 launchctl asuser "$uid" launchctl setenv __XPC_JSC_useJIT false 2>/dev/null || true
 sync
