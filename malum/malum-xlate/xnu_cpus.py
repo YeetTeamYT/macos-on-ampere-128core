@@ -54,6 +54,7 @@ SITES = (
 )
 # (VA, old instruction, new instruction)
 CODE_PATCHES = (
+    (0xFFFFFE0009ED041C, 0x91080023, 0x91100023),  # reset handler: add x3, x1, #32 * 16 -> #64 * 16, entries searched
     (0xFFFFFE000A8404F8, 0x110C016A, 0x1106016A),  # thread_call_initialize: add w10, w11, #0x300 -> #0x180 calls
     (0xFFFFFE000A84051C, 0x52805FCD, 0x52802FCD),  # and its loop: mov w13, #766 -> #382
     (0xFFFFFE000A847D80, 0x52800401, 0x52800801),  # register_and_init_prng: mov w1, #32 -> #64 generators
