@@ -129,6 +129,13 @@ harness/astra-desktop
 
 `astra-desktop` makes an administrator called `astra` with a random password, kept in `~/.config/astra-macos-user` on astra-jump, and **macOS logs it in without asking**. Run it again whenever the Metal plug-in or the renderer changes: macOS only loads the exact builds that `astra-pack --desktop` trusted, and the screen stays black with an older plug-in. The renderer logs to `/var/log/malum_gpud.log`.
 
+Apps get Metal too: `astra-desktop` also installs `local.malum-appgpud`, which starts one renderer per app, running as `nobody`, and logs to `/var/log/malum_appgpud.log`. Every app gets a Metal device unless `/Library/GPUBundles/malum-apps` exists; then only the programs named in it do, one name per line or separated by spaces (for example `iconservicesagent Finder Dock`). App icons that time out while shaders compile are cached as placeholders. To draw them again, run this as root on macOS:
+
+```bash
+rm -rf "$(sudo -u astra getconf DARWIN_USER_CACHE_DIR)com.apple.iconservices" /Library/Caches/com.apple.iconservices.store
+killall -9 iconservicesd; killall -9 iconservicesagent
+```
+
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 
 ```bash

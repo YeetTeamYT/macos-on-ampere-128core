@@ -30,7 +30,7 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 - **Linux kernel:** GPL-2.0-only, incompatible with GPLv3 and MIT. Linux drivers (ACPI, GICv3/ITS, PCIe, NVMe, amdgpu) may be read for **register facts only**; write our own code. Malum already notes this in `pcie_bcm2712.*`.
 - **XNU / ravynOS / Apple open source:** APSL-2.0. Read for understanding; don't copy code into this repo.
 - **ACPICA:** dual BSD-3-Clause / GPL-2.0. If used, take it under BSD-3-Clause. A small parser of our own is simpler.
-- **Pectin (Cosmo/pectin):** MIT since at least commit b428f5c (2026-12-17). Its code may be copied with its notice; so far only ideas are used (the kext lock order in `malum/malum-kext/nvme_bcm2712.cpp`).
+- **Pectin (Cosmo/pectin):** MIT since at least commit b428f5c (2026-12-17). Its code may be copied with its notice; its `air_stitch.c` and `air_stitch.h` are copied unmodified, with its LICENSE, into `malum/altra-gpu/pectin/`; otherwise only ideas are used (the kext lock order in `malum/malum-kext/nvme_bcm2712.cpp`).
 - **Ampere documentation:** use only public documents. No NDA material in code, comments or docs.
 - **Apple binaries:** patch scripts may carry the short "expected original bytes" needed to verify a patch site, as Malum's do. No larger Apple code or data in git. Logs stay git-ignored; quote only a few lines in PRs.
 

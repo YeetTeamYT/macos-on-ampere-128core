@@ -83,10 +83,10 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 Apps get no Metal device today. macOS 27's CoreImage has no other way to draw, so Finder's folder and document icons are blank.
 
-- [ ] Let many processes use the renderer, sandboxed ones included, without one app's fault reaching another or WindowServer.
-- [ ] Give apps real Metal libraries and functions: precompiled ones, and those CoreImage stitches together at run time. [pectin](https://github.com/Cosmo/pectin) (MIT) has both.
-- [ ] Render, compute, blit and read-back for apps, with the result where the CPU sees it.
-- [ ] Report only the features that work, as pectin does, so apps don't pick missing ones.
+- [x] Let many processes use the renderer, sandboxed ones included, without one app's fault reaching another or WindowServer.
+- [x] Give apps real Metal libraries and functions: precompiled ones, and those CoreImage stitches together at run time. [pectin](https://github.com/Cosmo/pectin) (MIT) has both.
+- [x] Render, compute, blit and read-back for apps, with the result where the CPU sees it.
+- [x] Report only the features that work, as pectin does, so apps don't pick missing ones.
 
 **Done when:** Finder shows its folder and document icons, and a CoreImage filter run by an app returns the right pixels.
 
