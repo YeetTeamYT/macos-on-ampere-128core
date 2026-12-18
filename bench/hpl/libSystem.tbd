@@ -1,0 +1,14 @@
+--- !tapi-tbd
+# SPDX-License-Identifier: MIT
+# The libSystem functions HPL calls, so it links without Apple's SDK.
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ ___stdinp, ___stdoutp, ___stderrp, _fopen, _fclose, _fflush, _printf, _fprintf, _sprintf, _vfprintf, _vsprintf,
+               _sscanf, _fscanf, _fgets, _fputs, _putc, _fputc, _malloc, _calloc, _realloc, _free, _exit, _abort, _atoi,
+               _atol, _atof, _abs, _strcpy, _strncpy, _strlen, _strcmp, _strncmp, _memcpy, _memset, _strcat, _clock, _time,
+               _ctime, _gettimeofday, _clock_gettime_nsec_np, _bzero, ___bzero, _memmove, ___stack_chk_fail,
+               ___stack_chk_guard, _memset_pattern16 ]
+...

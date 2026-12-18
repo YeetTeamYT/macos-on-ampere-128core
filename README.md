@@ -28,6 +28,7 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 | `harness/` | Jump-host scripts: power, console logging, boot, recovery |
 | `.claude/settings.json` | Claude Code command allow/deny rules |
 | `malum/` | Malum files used here, with the Altra target (MIT) |
+| `bench/hpl/` | HPL (Linpack) build for macOS ([docs/HPL.md](docs/HPL.md)) |
 | `third_party/ProjectMalum/` | Unmodified Malum (submodule, optional, for reference) |
 | `docs/` | Audit, boot flow, hardware notes, bring-up log |
 | `logs/` | Local serial logs (git-ignored) |

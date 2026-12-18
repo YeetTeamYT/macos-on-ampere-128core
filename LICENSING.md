@@ -22,6 +22,7 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 | Zig | MIT | Cross compiler for the same build | OK |
 | LLVM | Apache-2.0 WITH LLVM-exception | Malum toolchains, llvmpipe | OK with GPLv3 |
 | gnu-efi | Mostly BSD-3-Clause; a few files BSD-4-Clause, one LGPL-2.1+ | Loader: two objects and headers | OK (below) |
+| HPL 2.3 (netlib) | BSD-style with an advertising clause (University of Tennessee) | Benchmark: downloaded and checked by `bench/hpl/build.sh`, never committed | OK as a separate program; see below |
 | macOS (IPSW, kernelcache, DeviceTree, TrustCaches) | Apple proprietary | Supplied by the user at build time | Never commit, never distribute built images |
 
 ## Flags
@@ -32,6 +33,7 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 - **ACPICA:** dual BSD-3-Clause / GPL-2.0. If used, take it under BSD-3-Clause. A small parser of our own is simpler.
 - **Pectin (Cosmo/pectin):** MIT since at least commit b428f5c (2026-12-17). Its code may be copied with its notice; its `air_stitch.c` and `air_stitch.h` are copied unmodified, with its LICENSE, into `malum/altra-gpu/pectin/`; otherwise only ideas are used (the kext lock order in `malum/malum-kext/nvme_bcm2712.cpp`).
 - **Apple Kernel Debug Kit (26B131):** Apple-licensed; the copy used came from Dortania's mirror ([KdkSupportPkg](https://github.com/dortania/KdkSupportPkg)), checksum matching the release. It stays outside the repo. Only facts are taken from it: symbol addresses, array sizes and struct layouts of `kernel.release.vmapple`.
+- **HPL:** its advertising clause makes it GPL-incompatible, so none of its code is in this repo; `xhpl` is a separate program built from the downloaded source. Our headers and one-rank MPI (`bench/hpl/`, MIT) are written from the C, POSIX and MPI interfaces. Materials that mention HPL carry its acknowledgement ([docs/HPL.md](docs/HPL.md)).
 - **Ampere documentation:** use only public documents. No NDA material in code, comments or docs.
 - **Apple binaries:** patch scripts may carry the short "expected original bytes" needed to verify a patch site, as Malum's do. No larger Apple code or data in git. Logs stay git-ignored; quote only a few lines in PRs.
 
