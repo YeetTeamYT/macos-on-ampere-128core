@@ -674,9 +674,11 @@ static bool find_endpoint(MmioRegion &cfg, uint64_t &bar0_pa) noexcept {
         !number("malum-nvme-root-port", &g_root_port_cfg) || !number("malum-nvme-endpoint", &g_endpoint_cfg) ||
         !number("malum-nvme-root-port-id", &g_root_port_id)) {
         g_allowed_serial[0] = '\0';
-        klog("[ALTRA-NVME] no macOS drive in the device tree's /chosen; not starting\n");
+        klog("[ALTRA-NVME] no macOS drive in the device tree's /chosen (%d); not starting\n", machine::g_failure);
         return false;
     }
+    klog("[ALTRA-NVME] machine from /chosen via %s (SecureDT %d)\n", machine::g_registry ? "IORegistry" : "SecureDT",
+         machine::g_failure);
     if (!smmu.map(g_smmu, 0x1000u) || !port.map(g_ecam + g_root_port_cfg, 0x1000u)) return false;
     const uint32_t cr0 = smmu.rd32(kSmmuCr0);
     const uint32_t gbpa = smmu.rd32(kSmmuGbpa);

@@ -180,6 +180,10 @@ void kpi_IORecursiveLockUnlock(ravyn::IORecursiveLock *lock);
 /* The boot device tree: 0 is success; a null search point is the root (xnu pexpert/device_tree.h) */
 int kpi_SecureDTLookupEntry(const void *search_point, const char *path, const void **entry);
 int kpi_SecureDTGetProperty(const void *entry, const char *name, const void **value, unsigned int *size);
+/* Returns a retained entry (caller releases) or null. */
+ravyn::OSObject *kpi_IORegistryEntry_fromPath(const char *path, const ravyn::IORegistryPlane *plane, char *residual,
+                                              int *residual_length, void *from);
+const ravyn::OSObject *kpi_IORegistryEntry_getProperty(const void *self, const char *key);
 char *kpi_PE_boot_args(void);
 int kpi_PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_len);
 void kpi_clock_get_uptime(uint64_t *result);
