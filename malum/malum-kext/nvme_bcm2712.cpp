@@ -13,6 +13,9 @@
 #include "led_bcm2712.hpp"
 #endif
 #include "vma2_kpi.hpp"
+#ifdef TARGET_ALTRA
+#include "altra_machine.hpp"
+#endif
 
 namespace ravyn::nvme {
 
@@ -59,13 +62,10 @@ inline constexpr uint32_t kBlkInstanceSize = 0x400u;
 inline constexpr uint32_t kProvInstanceSize = 0x200u;
 
 #ifdef TARGET_ALTRA
-/* The only drive this driver may touch. docs/HARDWARE.md: macOS NVMe, serial, PCI address, MCFG and IORT. */
-inline constexpr char kAllowedSerial[] = "51IF300SFQH1";
-inline constexpr uint64_t kEcamBase = 0x3FFFF0000000ULL; /* segment 0 */
-inline constexpr uint64_t kSmmuBase = 0x3FFFE0000000ULL; /* segment 0 */
-inline constexpr uint32_t kRootPortCfg = 1u << 15;       /* 00:01.0 */
-inline constexpr uint32_t kEndpointCfg = 1u << 20;       /* 01:00.0 */
-inline constexpr uint32_t kRootPortId = 0xE1011DEFu;
+/* From machines/NAME.conf (altra_machine.hpp): the only drive this driver may touch, by serial; its segment's ECAM
+ * and SMMUv3 (MCFG, IORT); its root port's and its own config space offsets there; the root port's IDs. */
+char g_allowed_serial[21];
+uint64_t g_ecam, g_smmu, g_root_port_cfg, g_endpoint_cfg, g_root_port_id;
 /* Arm SMMUv3 architecture specification (IHI 0070). */
 inline constexpr uint32_t kSmmuCr0 = 0x20u; /* bit 0: SMMUEN */
 inline constexpr uint32_t kSmmuGbpa = 0x44u;
@@ -668,7 +668,18 @@ bool trim_range(uint64_t, uint32_t) noexcept {
 static bool find_endpoint(MmioRegion &cfg, uint64_t &bar0_pa) noexcept {
     MmioRegion smmu{};
     MmioRegion port{};
-    if (!smmu.map(kSmmuBase, 0x1000u) || !port.map(kEcamBase + kRootPortCfg, 0x1000u)) return false;
+    using machine::number;
+    if (!machine::text("malum-nvme-serial", g_allowed_serial, sizeof(g_allowed_serial)) ||
+        !number("malum-nvme-ecam", &g_ecam) || !number("malum-nvme-smmu", &g_smmu) ||
+        !number("malum-nvme-root-port", &g_root_port_cfg) || !number("malum-nvme-endpoint", &g_endpoint_cfg) ||
+        !number("malum-nvme-root-port-id", &g_root_port_id)) {
+        g_allowed_serial[0] = '\0';
+        klog("[ALTRA-NVME] no macOS drive in the device tree's /chosen (%d); not starting\n", machine::g_failure);
+        return false;
+    }
+    klog("[ALTRA-NVME] machine from /chosen via %s (SecureDT %d)\n", machine::g_registry ? "IORegistry" : "SecureDT",
+         machine::g_failure);
+    if (!smmu.map(g_smmu, 0x1000u) || !port.map(g_ecam + g_root_port_cfg, 0x1000u)) return false;
     const uint32_t cr0 = smmu.rd32(kSmmuCr0);
     const uint32_t gbpa = smmu.rd32(kSmmuGbpa);
     klog("[ALTRA-NVME] SMMU CR0=0x%08x GBPA=0x%08x\n", cr0, gbpa);
@@ -678,15 +689,15 @@ static bool find_endpoint(MmioRegion &cfg, uint64_t &bar0_pa) noexcept {
     }
     const uint32_t port_id = port.rd32(0x00u);
     const uint32_t buses = port.rd32(0x18u);
-    if (port_id != kRootPortId || ((buses >> 8) & 0xFFu) != 1u) {
+    if (port_id != g_root_port_id || ((buses >> 8) & 0xFFu) != ((g_endpoint_cfg >> 20) & 0xFFu)) {
         klog("[ALTRA-NVME] unexpected root port id=0x%08x buses=0x%08x\n", port_id, buses);
         return false;
     }
-    if (!cfg.map(kEcamBase + kEndpointCfg, 0x1000u)) return false;
+    if (!cfg.map(g_ecam + g_endpoint_cfg, 0x1000u)) return false;
     const uint32_t id = cfg.rd32(0x00u);
     const uint32_t cls = cfg.rd32(0x08u) >> 8;
     bar0_pa = (static_cast<uint64_t>(cfg.rd32(0x14u)) << 32) | (cfg.rd32(0x10u) & ~0xFu);
-    klog("[ALTRA-NVME] 0000:01:00.0 id=0x%08x class=0x%06x BAR0=0x%llx\n", id, cls, bar0_pa);
+    klog("[ALTRA-NVME] endpoint id=0x%08x class=0x%06x BAR0=0x%llx\n", id, cls, bar0_pa);
     if (cls != 0x010802u || bar0_pa == 0ULL) return false;
     /* The upper half of this register is write-1-to-clear status: write zeros there. */
     cfg.wr32(0x04u, (cfg.rd32(0x04u) & 0xFFFFu) | 0x0006u);
@@ -694,9 +705,12 @@ static bool find_endpoint(MmioRegion &cfg, uint64_t &bar0_pa) noexcept {
 }
 
 static bool is_allowed_drive(const char *serial) noexcept {
-    for (size_t i = 0; i < sizeof(kAllowedSerial); ++i)
-        if (serial[i] != kAllowedSerial[i]) return false;
-    return true;
+    if (g_allowed_serial[0] == '\0') return false;
+    for (size_t i = 0; i < sizeof(g_allowed_serial); ++i) {
+        if (serial[i] != g_allowed_serial[i]) return false;
+        if (serial[i] == '\0') return true;
+    }
+    return false;
 }
 #else
 bool trim_range(uint64_t start_lba, uint32_t block_count) noexcept {

@@ -15,7 +15,8 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-kext/iomfb_pi5.cpp` | Modified: no Pi firmware calls with `TARGET_ALTRA`; Pi 5 object stays byte-identical |
 | `malum-kext/graphics_altra.cpp` | New: RAM screen copied to the VGA, and the accelerator for the Metal plug-in. Follows Malum's `display_bcm2712.cpp` and `malum_v3d_service.cpp` |
 | `malum-kext/usb_altra.cpp` | New: the Astra's USB controller for Apple's driver. The method is Malum's `docs/APPLE-USB-STACK.md` |
-| `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions added |
+| `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions, and DeviceTree and IORegistry reads, added |
+| `malum-kext/altra_machine.hpp`, `malum-xlate/machine_conf.py` | New: the machine's addresses and macOS drive, from `machines/NAME.conf` through the DeviceTree's `/chosen` |
 | `malum-metal/rwa/malum_gpud.c`, `malum-metal/malum_gpu_proto.h`, `malum-metal/MalumV3DMetal.m` | Modified: `TARGET_ALTRA` added for llvmpipe, live pipelines, compute, mip levels and copies; the Pi 5 plug-in stays byte-identical |
 | `malum-metal/malum_ycbcr.h`, `tests/test_ycbcr.c` | New: 10-bit video surfaces to RGB |
 | `malum-metal/MalumAppMetal.m`, `malum-metal/malum_app_proto.h`, `malum-metal/rwa/malum_appd.c` | New: a Metal device for apps, with `TARGET_ALTRA` only. It records commands into memory shared with a renderer process for that app, which compiles new draws' shaders ahead on helper threads |

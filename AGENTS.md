@@ -14,7 +14,7 @@ Applies to humans and agents. Malum-derived code lives in [malum/](malum/README.
 ## Evidence
 
 - Never claim a boot result without a log in `logs/`. Quote the relevant lines in the PR.
-- Never guess register addresses, MPIDRs or memory ranges: read them from ACPI (M1 inventory) or cite a source.
+- Never guess register addresses, MPIDRs or memory ranges: read them from ACPI (M1 inventory) or cite a source. Machine values live only in `machines/NAME.conf`, written by `harness/astra-machine`; don't compile them in.
 - Unknowns go in [docs/HARDWARE.md](docs/HARDWARE.md) as open questions until measured.
 
 ## Hardware limits

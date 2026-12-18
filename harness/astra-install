@@ -5,10 +5,11 @@
 # relative to malum/, such as build/work/basesystem.raw.
 source "$(dirname "$0")/lib.sh"
 image="${1:?usage: $0 IMAGE}"
-# shellcheck disable=SC2029  # image expands locally on purpose.
-ssh "$ASTRA" "bash -s -- $(printf '%q' "$image")" <<'REMOTE'
+serial="$(machine_value MACOS_NVME_SERIAL)"
+# shellcheck disable=SC2029  # image and serial expand locally on purpose.
+ssh "$ASTRA" "bash -s -- $(printf '%q %q' "$image" "$serial")" <<'REMOTE'
 set -euo pipefail
-serial=51IF300SFQH1 # macOS NVMe, docs/HARDWARE.md. Never the Linux drive.
+serial=$2 # the macOS NVMe, from the machine's config. Never the Linux drive.
 cd malum
 read -r start end < <(sfdisk --json "$1" | python3 -c '
 import json, sys

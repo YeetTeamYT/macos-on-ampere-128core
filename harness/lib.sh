@@ -12,6 +12,14 @@ fi
 # shellcheck source=altra.env.example
 source "$HARNESS_DIR/altra.env"
 ASTRA="$ASTRA_USER@$ASTRA_HOST"
+# The machine's addresses and the macOS drive's serial: machines/NAME.conf, written by astra-machine.
+MACHINE_CONF="$REPO_DIR/machines/${MACHINE:-astra}.conf"
+machine_value() {
+  local v
+  v="$(sed -n "s/^$1=//p" "$MACHINE_CONF")"
+  [[ -n "$v" ]] || { echo "no $1 in $MACHINE_CONF" >&2; exit 2; }
+  echo "$v"
+}
 # The BMC console takes a password, not a key; sshpass -e reads it from SSHPASS.
 bmc_console() { SSHPASS="$IPMI_PASSWORD" sshpass -e ssh -T -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST" "$@"; }
 # Prints the running Linux boot ID, or nothing if Linux is unreachable.
