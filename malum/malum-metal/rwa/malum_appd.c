@@ -579,7 +579,8 @@ static int draw(const struct ma_draw *m) {
 /* ---- compiling ahead ----
  * llvmpipe compiles a fragment variant the first time a draw uses a state, a second or more for RenderBox's shaders,
  * on the one thread that draws. So the draws of a request with a state not seen before are drawn first by helpers,
- * each with its own context on the same screen, into 1x1 stand-ins: the variants are then in the shader cache. */
+ * each with a device of its own (llvmpipe compiles one shader at a time per screen), into 1x1 stand-ins: the
+ * variants are then in the shader cache on disk. */
 #define WARMERS 8
 #define WARM_JOBS 128
 struct job {
@@ -624,13 +625,8 @@ static int warm_one(struct rwa_device *wd, struct job *j, char *err, size_t n) {
     return ok;
 }
 static void *warmer(void *arg) {
-    (void)arg;
+    struct rwa_device *wd = arg;
     char err[300];
-    struct rwa_device *wd = rwa_device_sibling(dev, err, sizeof err);
-    if (!wd) {
-        printf("helper: %s\n", err);
-        return NULL;
-    }
     pthread_mutex_lock(&jm);
     warmers++;
     for (;;) {
@@ -655,10 +651,19 @@ static int warm_on(void) {
     if (on < 0) {
         const char *e = getenv("MALUM_APP_WARM");
         on = !e || atoi(e) != 0;
+        /* a helper rasterizes its 1x1 draws itself: no threads of its own */
+        char *was = getenv("LP_NUM_THREADS") ? strdup(getenv("LP_NUM_THREADS")) : NULL;
+        setenv("LP_NUM_THREADS", "0", 1);
         for (int i = 0; on && i < WARMERS; i++) {
+            char err[300];
+            struct rwa_device *wd = rwa_device_open(err, sizeof err);
             pthread_t t;
-            if (!pthread_create(&t, NULL, warmer, NULL)) pthread_detach(t);
+            if (!wd) printf("helper: %s\n", err);
+            else if (!pthread_create(&t, NULL, warmer, wd)) pthread_detach(t);
+            else rwa_device_close(wd);
         }
+        if (was) setenv("LP_NUM_THREADS", was, 1), free(was);
+        else unsetenv("LP_NUM_THREADS");
     }
     return on;
 }
