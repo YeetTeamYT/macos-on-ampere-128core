@@ -8,6 +8,8 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | File | Status |
 |---|---|
 | `malum-xlate/malum_el2.c`, `malum-xlate/malum_el2.S` | Modified: `TARGET_ALTRA` added; Pi 5 and QEMU builds stay byte-identical |
+| `malum-xlate/malum_el1_shim.c`, `malum-xlate/inject_el1_shim.py` | Modified: `--altra` builds it with `TARGET_ALTRA`, which emulates FJCVTZS, SHA-3 and FRINT32/64 on the thread's saved registers, so results survive the return to EL0, and sets FPSR's flags. The live-register versions lost every SIMD result. Pi 5 shim stays byte-identical |
+| `tests/test_el1_simd.py`, `tests/el0_simd_probe.c` | New: that emulation against exact models of the Arm pseudocode, on the host and on macOS |
 | `malum-xlate/malum_handoff.h`, `malum-xlate/pack_altra.py`, `malum-xlate/xnu_cpus.py`, `tests/test_pack_altra.py` | New |
 | `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, for one drive serial, and takes OSKext's lock before registering classes; Pi 5 objects stay byte-identical |
 | `malum-kext/build_malum_kext.py` | Modified: `--altra` added, which also reserves x18 |

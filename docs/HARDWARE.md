@@ -48,6 +48,7 @@ Source: [inventory/astra.txt](inventory/astra.txt), printed by `MalumAmpere.efi`
 | `MIDR_EL1` | `0x413fd0c1` (Neoverse N1 r3p1) |
 | `ID_AA64MMFR0_EL1` | `0x101125`: 16K, 4K and 64K granules supported, 48-bit physical addresses |
 | `CNTFRQ_EL0` | 25 MHz |
+| macOS timebase | `hw.tbfrequency` 25000000; `mach_timebase_info` 40/1, not Apple's 125/3; `mach_absolute_time` against the Pi's clock over 60 s: 10 ppm apart. A program that hardcodes 125/3 would run 4% slow; none found (`logs/m12-dock1-20261218-154956-timebase.txt`) |
 | MPIDR layout | 128 CPUs, all enabled: Aff2 0-63, Aff1 0-1, Aff0 0. The boot CPU is `0x120000`, not `0x0`, and MADT order is not MPIDR order |
 | GICD | `0x100100000000`, GICv3 |
 | GICR | One range at `0x100100140000`, length `0x1000000` (128 × 128 KiB). MADT GICC entries carry no GICR base |
