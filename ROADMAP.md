@@ -61,7 +61,7 @@ One CPU is enough up to M5. More CPUs come in M6, before the milestones that nee
 
 - [x] NVMe writes.
 - [x] The full macOS system volume with its Cryptex, Preboot and Data volumes.
-- [ ] Emulated SIMD instructions (FJCVTZS, SHA-3) must use the thread's saved registers, not the live ones; add FRINT32Z/FRINT64Z. Check against [pectin](https://github.com/Cosmo/pectin) (MIT).
+- [x] Emulated SIMD instructions (FJCVTZS, SHA-3) must use the thread's saved registers, not the live ones; add FRINT32Z/FRINT64Z. Done in the shim's `--altra` build, checked on macOS with `malum/tests/el0_simd_probe.c` (`m7-simd1`).
 - [x] launchd to login; `AppleUSBXHCIPCI` on real xHCI, starting from Malum's `docs/APPLE-USB-STACK.md`; USB Ethernet; sshd.
 - [x] Check what assumes Apple's 24 MHz timebase: ours is 25 MHz and firmware sets it. Nothing does: user space gets 40/1, and macOS time keeps pace with an outside clock ([docs/HARDWARE.md](docs/HARDWARE.md)).
 
