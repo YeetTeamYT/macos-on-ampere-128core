@@ -221,7 +221,7 @@ bool start_accelerator() noexcept {
     kpi_IORegistryEntry_setPropStr(svc, "IOUserClientClass", "AltraAcceleratorUserClient");
     kpi_IORegistryEntry_setPropStr(svc, "MetalPluginName", "RavynV3DMetal");
     kpi_IORegistryEntry_setPropStr(svc, "MetalPluginClassName", "RavynV3DMTLDevice");
-    kpi_IORegistryEntry_setPropStr(svc, "IOGLBundleName", "AppleMetalOpenGLRenderer");
+    // No IOGLBundleName: AppleMetalOpenGLRenderer aborts ("Unknown GPU!!") on our device, so OpenGL uses GLRendererFloat.
     kpi_IORegistryEntry_setPropStr(svc, "IOGLESBundleName", "AppleMetalGLRenderer");
     kpi_IORegistryEntry_setPropStr(svc, "model", "Software rendering on Ampere Altra");
     kpi_IORegistryEntry_setPropU64(svc, "IOAccelRevision", 2u, 32u);
