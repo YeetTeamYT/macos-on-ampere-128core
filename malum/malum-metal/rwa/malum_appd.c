@@ -510,7 +510,26 @@ static int draw(const struct ma_draw *m) {
         printf(" depth %s stencil fmt %u ds %u ref %u, %u x%u\n", z ? "yes" : "no", p->rs.stencil_format, m->depth_state,
                m->stencil_ref[0], d.vertex_count, d.instance_count);
     }
-    return rwa_render_draw(p->rp, &d, why, sizeof why);
+    if (rwa_render_draw(p->rp, &d, why, sizeof why)) return -1;
+    /* RenderBox's path coverage, saved after each step that makes or reads it */
+    if (getenv("MALUM_APP_DUMP") && traced < 400 && (strstr(p->name, "path_") || strstr(p->name, "accumulator")))
+        for (unsigned i = 0; i < pass.colors && i < 2; i++) {
+            struct obj *t = get(pass.color[i].tex, K_TEXTURE);
+            unsigned size[3] = {t ? t->shape.width : 0, t ? t->shape.height : 0, 1}, zero[3] = {0, 0, 0};
+            size_t row = (size_t)size[0] * 8, n = row * size[1];
+            uint8_t *px = n && n <= (16u << 20) ? malloc(n) : NULL;
+            char path[300];
+            pending = 1;
+            if (px && !settle() && !rwa_texture_read(t->tex, pass.color[i].level, pass.color[i].slice + t->slice, zero, size, px,
+                                                     (unsigned)row, why, sizeof why)) {
+                snprintf(path, sizeof path, "%s/%u-%u-%u-fmt%u-%ux%u.bin", getenv("MALUM_APP_DUMP"), ctl->pid, traced, i,
+                         t->shape.pixel_format, size[0], size[1]);
+                FILE *f = fopen(path, "wb");
+                if (f) fwrite(px, 1, n, f), fclose(f);
+            }
+            free(px);
+        }
+    return 0;
 }
 static int copy(const struct ma_copy *m) {
     snprintf(named, sizeof named, "copy %u", m->h.type - MA_COPY_BB);
