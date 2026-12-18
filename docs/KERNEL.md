@@ -41,7 +41,24 @@ XNU takes its timer as a GIC Group 0 FIQ and writes `ICC_BPR0_EL1` and `ICC_IGRP
 
 ## CPU limit: 32 at most
 
-`cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. All 32 work (`m6-smp32-plain-20261216-235630`). Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`; see the stretch goal in [ROADMAP.md](../ROADMAP.md).
+`cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. All 32 work (`m6-smp32-plain-20261216-235630`). Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`; see M11 in [ROADMAP.md](../ROADMAP.md).
+
+### Beyond 32 (M11 research)
+
+Facts from reading Apple's published xnu (APSL-2.0, read only, nothing copied). Apple has not published the source of the kernel we boot: it reports `xnu-13432.41.4`, and the newest tag in [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) is `xnu-12377.121.6` (macOS 26), checked 2026-12-18. The structure below is from 12377 and probably still holds.
+
+- Our kernelcache is the `VMAPPLE` board configuration: `MAX_CPUS` 32, "limited by CPU copy window size and cpu checkin mask" (`pexpert/pexpert/arm64/board_config.h`). Other configurations go to 36 (T6050).
+- **Hard ceiling 64:** the scheduler's CPU sets are one 64-bit word (`cpumap_t` is a `bitmap_t`, `uint64_t`), and `osfmk/kern/processor.h` asserts `MAX_CPUS <= 64`. No configuration can go past 64 without rewriting the scheduler.
+- Copy windows: 4 pages per CPU at the top of kernel space (`CPUWINDOWS_BASE` and `CPUWINDOWS_TOP` in `osfmk/arm/cpu_data_internal.h`): 2 MiB for 32 CPUs, 4 MiB for 64. What sits above the 32-CPU range in this kernel is not checked yet.
+- About 26 static arrays and bitmaps are sized by `MAX_CPUS`, in about 16 files (scheduler, SMR, zalloc, recount, pmap, CPU data), on top of loop bounds compiled in as constants.
+
+So more than 32 in this kernel means binary patches that grow every one of those to 64, and moving the copy windows, without source for this exact build. The best case is 64 cores, and a missed array corrupts memory silently. Our own kernel build isn't possible either: a macOS 26 xnu does not match macOS 27's prelinked kexts.
+
+**The other path:** leave macOS on 32 cores and give the other 96 to a second OS that works for it. The EL2 stub already starts CPUs with PSCI `CPU_ON` and runs macOS without stage 2 translation. It could start the other 96 cores itself into a small Linux running from RAM (no disks), with stage 2 turned on for those cores only, so that Linux can't touch macOS's memory and its GIC distributor writes can be trapped. Each side keeps its own redistributors, so timers and interrupts between CPUs don't collide. The app renderers already take Metal commands from shared memory (`malum-metal/MalumAppMetal.m`); with that memory shared between the two sides, they could run on Linux with 96 cores instead of competing with apps for macOS's 32. That needs the renderer (`malum-metal/rwa/malum_appd.c` and its Mesa) built for Linux, where Mesa's llvmpipe already runs. The effect is measurable: icon warm-up time and frame times, renderers inside macOS against renderers on the other cores. The renderer already has a Linux half, which exists to test it without macOS: it maps its command and texture memory from files and waits on futexes (`malum-metal/rwa/malum_appd.c`). Across two operating systems that becomes:
+
+- **Memory:** one physical window mapped by both. On macOS, the Metal plug-in's command buffers, textures and drawables would have to live in it, not in ordinary IOSurfaces, which are not physically contiguous. This is the largest unknown.
+- **Wakeups:** futexes and `os_sync` waits don't cross operating systems. With 96 spare cores the renderer side can poll; the macOS side needs an interrupt sent through the stub, or a polling thread.
+- **The partition:** stage 2 for those cores; the stub emulating the GIC distributor registers Linux touches at start (it turns the distributor off to configure it, which would stop macOS's interrupts); and the stub trapping PSCI `SYSTEM_RESET` and `SYSTEM_OFF` (`HCR_EL2.TSC`), so Linux cannot restart the machine. Linux would boot from a DeviceTree of our own, not the firmware's ACPI tables, which describe the whole machine, and log to memory, because macOS has the UART.
 
 ## CPU identity: redistributor index
 
