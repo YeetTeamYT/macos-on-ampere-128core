@@ -927,6 +927,19 @@ bool register_nvme() noexcept {
     kpi_OSMetaClass_instanceConstructed(g_blk_meta.as_meta());
     if (!kpi_IOBlockStorageDevice_init(blk, nullptr)) return false; /* see usb_storage_rp1.cpp */
     kpi_IORegistryEntry_setName(blk, "RavynPi5NVMe", nullptr);
+#ifdef TARGET_ALTRA
+    /* Disk Arbitration calls a disk external without these keys (IOStorageProtocolCharacteristics.h), and the
+     * desktop then shows its volumes, cryptexes included, with the external disk icon */
+    if (OSObject *pc = kpi_OSDictionary_withCapacity(2u)) {
+        OSObject *type = kpi_OSString_withCString("PCI-Express"), *where = kpi_OSString_withCString("Internal");
+        if (type) kpi_OSDictionary_setObject(pc, "Physical Interconnect", type);
+        if (where) kpi_OSDictionary_setObject(pc, "Physical Interconnect Location", where);
+        kpi_IORegistryEntry_setPropObj(blk, "Protocol Characteristics", pc);
+        if (type) kpi_OSObject_release(type);
+        if (where) kpi_OSObject_release(where);
+        kpi_OSObject_release(pc);
+    }
+#endif
 
     IOService *resources = kpi_IOService_getResourceService();
     if (!resources || !kpi_IOService_attach(prov, resources)) return false;

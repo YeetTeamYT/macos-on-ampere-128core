@@ -98,7 +98,22 @@ Apps get no Metal device today. macOS 27's CoreImage has no other way to draw, s
 
 **Done when:** no machine-specific address or serial is compiled in, and the Astra still passes its earlier acceptance checks. Met: values come from `machines/astra.conf` ([docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10)), and the desktop came up (`m10-gen2-20261218-012407`).
 
-## M11 — Upstream to Project Malum and pectin
+## M11 — More than 32 cores (after the desktop)
+
+The goal is at least 33 active cores, one more than the largest Apple Silicon chip we know of (M3 Ultra, 32). Research is capped at 4 hours; then pick one of two paths, or record why neither works:
+
+1. Expose more than 32 cores to XNU.
+2. Keep macOS on 32 and have the other 96 do useful work for it.
+
+- [ ] Check whether Apple has published XNU source matching 26B131, and whether it builds for this platform with a higher `MAX_CPUS`.
+- [ ] Find the next limit. CPU sets are probably 64-bit masks, which would mean 64 cores; confirm in the source.
+- [ ] Try our own XNU build with Apple's closed kexts and our patches redone. XNU is APSL-2.0: keep its code out of this repo and share only build steps ([LICENSING.md](LICENSING.md)).
+- [ ] Only if that fails, consider patching Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks (144 comparisons with 31 in the core kernel, not all about CPUs). A missed one corrupts memory silently.
+- [ ] Path 2: find a creative way for the other 96 cores to serve macOS, such as running the app renderers there, and measure the gain.
+
+**Done when:** `sysctl hw.activecpu` prints 33 or more and the M6 tests pass, or macOS measurably uses the other 96 cores.
+
+## M12 — Upstream to Project Malum and pectin
 
 - [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
 - [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
@@ -112,7 +127,7 @@ Apps get no Metal device today. macOS 27's CoreImage has no other way to draw, s
 
 **Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
 
-## M12 — GPU acceleration (after the software-rendered desktop works)
+## M13 — GPU acceleration (after the software-rendered desktop works)
 
 The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](https://github.com/Cosmo/pectin/issues/13)): PCIe, video BIOS and ATOM tables so far. Start from that work instead of repeating it.
 
@@ -130,14 +145,3 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
 - [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
 
 **Done when:** both tables are in `docs/`, with the commands used.
-
-## Stretch — More than 32 cores (after the desktop)
-
-The goal is at least 33 active cores, one more than the largest Apple Silicon chip we know of (M3 Ultra, 32).
-
-- [ ] Check whether Apple has published XNU source matching 26B131, and whether it builds for this platform with a higher `MAX_CPUS`.
-- [ ] Find the next limit. CPU sets are probably 64-bit masks, which would mean 64 cores; confirm in the source.
-- [ ] Try our own XNU build with Apple's closed kexts and our patches redone. XNU is APSL-2.0: keep its code out of this repo and share only build steps ([LICENSING.md](LICENSING.md)).
-- [ ] Only if that fails, consider patching Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks (144 comparisons with 31 in the core kernel, not all about CPUs). A missed one corrupts memory silently.
-
-**Done when:** `sysctl hw.activecpu` prints 33 or more, and the M6 tests pass.
