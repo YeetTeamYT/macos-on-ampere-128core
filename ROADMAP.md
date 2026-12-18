@@ -105,13 +105,13 @@ The goal is at least 33 active cores, one more than the largest Apple Silicon ch
 1. Expose more than 32 cores to XNU.
 2. Keep macOS on 32 and have the other 96 do useful work for it.
 
-- [ ] Check whether Apple has published XNU source matching 26B131, and whether it builds for this platform with a higher `MAX_CPUS`.
-- [ ] Find the next limit. CPU sets are probably 64-bit masks, which would mean 64 cores; confirm in the source.
-- [ ] Try our own XNU build with Apple's closed kexts and our patches redone. XNU is APSL-2.0: keep its code out of this repo and share only build steps ([LICENSING.md](LICENSING.md)).
-- [ ] Only if that fails, consider patching Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks (144 comparisons with 31 in the core kernel, not all about CPUs). A missed one corrupts memory silently.
+- [x] ~~Check whether Apple has published XNU source matching 26B131, and whether it builds for this platform with a higher `MAX_CPUS`.~~ It hasn't (newest is `xnu-12377.121.6`); patching the binary worked instead.
+- [x] Find the next limit. CPU sets are 64-bit masks, so 64 is the end for this kernel; pmap's copy windows, which ran out at 48, are rearranged to fit 64 ([docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)).
+- [x] ~~Try our own XNU build with Apple's closed kexts and our patches redone.~~ No matching source; not needed.
+- [x] Patch Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks. Done with the 26B131 Kernel Debug Kit's symbols: 64 CPUs pass the M6 memory test (`m11-m6-64`).
 - [ ] Path 2: find a creative way for the other 96 cores to serve macOS, such as running the app renderers there, and measure the gain.
 
-**Done when:** `sysctl hw.activecpu` prints 33 or more and the M6 tests pass, or macOS measurably uses the other 96 cores.
+**Done when:** `sysctl hw.activecpu` prints 33 or more and the M6 tests pass, or macOS measurably uses the other 96 cores. Met with 64 (`m11-m6-64-20261218-095935`; 48 in `m11-m6-48-20261218-090339`).
 
 ## M12 — Upstream to Project Malum and pectin
 

@@ -41,9 +41,9 @@ XNU takes its timer as a GIC Group 0 FIQ and writes `ICC_BPR0_EL1` and `ICC_IGRP
 
 ## CPU limit: 32 at most
 
-`cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. All 32 work (`m6-smp32-plain-20261216-235630`). Using more of the Altra's 128 cores would mean enlarging this and every other per-CPU array, not just passing `cpus=`; see M11 in [ROADMAP.md](../ROADMAP.md).
+`cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. All 32 work (`m6-smp32-plain-20261216-235630`). `--cpus` above 32 enlarges it and every other per-CPU array; see below.
 
-### Beyond 32 (M11 research)
+### Beyond 32 (M11)
 
 Apple has published no source for the kernel we boot (`xnu-13432.41.4~25`; the newest tag in [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu) is `xnu-12377.121.6`, macOS 26). The Kernel Debug Kit for 26B131 has the same kernel, `kernel.release.vmapple`, with symbols and DWARF. Its code and data equal ours at fixed offsets: `__TEXT_EXEC` +`0x2bc8000`, `__DATA_CONST` +`0x6fc000`, `__DATA` +`0x2ec0000` (94-95% of bytes equal; the rest are ADRP immediates and our patches). The KDK stays outside the repo; only addresses and sizes are taken from it.
 
@@ -70,7 +70,13 @@ Two ADRPs are shared between `CpuDataEntries` and a neighbor, so they can't simp
 
 CPU-count constants (every 32 and 31 in the functions above, the topology and CPU start code): `ml_parse_cpu_topology` loads 32 as the default for `cpus=` (`0xfffffe00074e1f44` in the KDK), and `register_and_init_prng` passes 32 to corecrypto as the number of generators (`0xfffffe0007c7fd80`); corecrypto's context has no per-generator storage (`cckprng_ctx`, 0x1080 bytes). The rest are string lengths, priorities and flags.
 
-Plan: put the six arrays in the top half of `internal_call_storage`, retarget the 118 code references and the pointer in `pack_altra.py` (each patch checks the original word, as the others do), raise the two constants, and boot 33, then 40, then 48 CPUs. A boot where the EL2 stub makes the old arrays' pages fault on access would catch any reference this missed.
+`malum-xlate/xnu_cpus.py` does this when `--cpus` is above 32. It halves `internal_call_storage` (384 thread calls instead of 768; the kernel's own count says how many it made) and puts the six arrays, sized for 64 CPUs, in the freed 48 KiB. It repoints 89 code sites (an ADRP and the instruction that adds the low bits; several references share a site) and `topology_info.cpus`, raises the PRNG's generator count to 64, and makes `recount_startup` read 0 for each CPU's kind instead of reading past its 32-entry local. One bound was in assembly, which the constant search missed: the reset handler searches `CpuDataEntries` up to `MAX_CPUS * 16` bytes (`add x3, x1, #0x200`, now `#0x400`). Without it CPU 32 never started (`m11-cpus1`). Every ADRP to an array's page that is not in the table was followed forward and none reaches into an array or one past its end; the same scan finds all 27 `processor_array` sites in the table.
+
+33, 40 and 48 CPUs boot to a login (`m11-cpus2` to `m11-cpus4`), and the M6 memory test passes at 48 (`m11-m6-48`): 48 and 96 jobs of 1 GiB each, every checksum the same, 96 in 154 s against 205 s at 32 CPUs. Untested: whether 384 thread calls are always enough; running out panics (`_internal_call_allocate`).
+
+**49 to 64.** pmap gives each CPU 4 copy windows, 16 KiB pages it maps physical memory through for `bcopy_phys`, `bzero_phys` and `ml_phys_read`/`write`. A window's address is `0xfffffecfffd00000 + (index << 14 | cpu << 16)`, in 3 MiB under the top of kernel space: room for 48 CPUs. Above 48, `xnu_cpus.py` changes the 6 places that build that address to `index << 20 | cpu << 14` and the bounds from 4 windows to 3, so the same 3 MiB holds 3 windows for each of 64 CPUs. A copy uses at most 2 windows, and an interrupt reading physical memory during one a third. 64 CPUs pass the M6 memory test (`m11-m6-64`: 64 and 96 jobs of 1 GiB, every checksum the same, 96 in 124 s) and run the desktop and HPL (`m11-desk64`).
+
+**Past 64.** Not possible by patching. The scheduler keeps sets of CPUs as one 64-bit word (`cpumap_t`): `cpu_bitmask`, `recommended_bitmask`, `cpu_state_map[]`, `primary_map`, `realtime_map` and the pending-AST masks in `processor_set`, set with `1ULL << cpu_id` on the global CPU number. On arm64 a shift by 64 wraps to 0, so CPU 64 would alias CPU 0. Widening them means changing the structure layouts and every instruction that touches them, which needs a kernel built from source, and Apple has published none for this release. Intel Macs are limited to 64 for the same reason. The other 64 cores could still run a second operating system beside macOS, each on its own CPUs and memory; that is ROADMAP M11 path 2.
 
 ## CPU identity: redistributor index
 

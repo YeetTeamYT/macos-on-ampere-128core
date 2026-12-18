@@ -1,0 +1,11 @@
+--- !tapi-tbd
+# SPDX-License-Identifier: MIT
+# The CBLAS functions HPL calls, from Apple's Accelerate framework on the Mac.
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _cblas_dgemm, _cblas_dtrsm, _cblas_daxpy, _cblas_dcopy, _cblas_dscal, _cblas_dswap, _cblas_dger,
+               _cblas_dgemv, _cblas_dtrsv, _cblas_idamax ]
+...
