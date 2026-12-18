@@ -49,5 +49,7 @@ cat > /Library/LaunchAgents/local.malum-nojit.plist <<'EOF'
 EOF
 chown root:wheel /Library/LaunchAgents/local.malum-nojit.plist
 chmod 644 /Library/LaunchAgents/local.malum-nojit.plist
+# Apps reopened at login start alongside that agent and keep the JIT, so don't reopen them.
+defaults write /Library/Preferences/com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false
 launchctl asuser "$uid" launchctl setenv __XPC_JSC_useJIT false 2>/dev/null || true
 sync
