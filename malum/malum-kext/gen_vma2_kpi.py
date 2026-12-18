@@ -100,6 +100,7 @@ REQUIRED_KPIS: list[tuple[str, str]] = [
     ("kpi_IOSurface_getBytesPerRow", "__ZNK9IOSurface14getBytesPerRowEv"),
     ("kpi_IOSurface_getBytesPerElement", "__ZNK9IOSurface18getBytesPerElementEv"),
     ("kpi_IOSurface_getPixelFormat", "__ZNK9IOSurface14getPixelFormatEv"),
+    ("kpi_IOSurface_getUnlockSeed", "__ZNK9IOSurface13getUnlockSeedEv"),
     ("kpi_IOSurface_copyValue", "__ZNK9IOSurface9copyValueEPKcPj"),
     ("kpi_IOSurface_getBulkAttachments", "__ZNK9IOSurface18getBulkAttachmentsEP34IOSurfaceColorAndSpatialKeysStructPm"),
     ("kpi_OSMetaClass_getClassName", "__ZNK11OSMetaClass12getClassNameEv"),

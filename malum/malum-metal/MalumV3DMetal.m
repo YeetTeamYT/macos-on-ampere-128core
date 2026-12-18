@@ -4305,6 +4305,9 @@ extern int *__error(void);
 extern int fcntl(int, int, ...);
 extern int poll(void *, unsigned, int);
 extern uint64_t clock_gettime_nsec_np(int);
+#if TARGET_ALTRA
+extern void dispatch_apply(size_t iterations, void *queue, void (^block)(size_t));
+#endif
 struct mg_pollfd {
     int fd;
     short events, revents;
@@ -5043,22 +5046,56 @@ static int malum_gpu_present(RavynV3DMTLTexture *tex, uint32_t epoch) {
     p.w = (uint32_t)tex->_width;
     p.h = (uint32_t)tex->_height;
     struct mg_reply r;
+#if TARGET_ALTRA
+    static uint64_t tWait, tCopy, tGap, tLast; /* microseconds over the last 20 presents */
+    uint64_t t0 = malum_gpu_now() / 1000u;
+#endif
     if (gGpuFd >= 0 && malum_gpu_msg(MG_PRESENT, &p, sizeof p, NULL, 0) == 0 && malum_gpu_reply(&r) == 0 &&
         r.status == 0) {
         size_t bpp = (tex->_pixelFormat == 115u || tex->_pixelFormat == 113u) ? 8 : 4;
         uint32_t x1 = r.x + r.w, y1 = r.y + r.h;
         if (x1 > tex->_width) x1 = (uint32_t)tex->_width;
         if (y1 > tex->_height) y1 = (uint32_t)tex->_height;
+#if TARGET_ALTRA
+        uint64_t t1 = malum_gpu_now() / 1000u;
+        if (tex->_contents && r.x < x1 && (size_t)x1 * bpp <= MG_FB_STRIDE &&
+            (size_t)(y1 - 1) * tex->_pitch + (size_t)x1 * bpp <= tex->_bytesLen) {
+            /* a full half-float screen is 16 MB: one core copies it in several ms, bands of rows on many cores in one */
+            uint8_t *dst = (uint8_t *)tex->_contents;
+            size_t pitch = tex->_pitch, off = (size_t)r.x * bpp, n = (size_t)(x1 - r.x) * bpp;
+            uint32_t y0 = r.y, rows = y1 - r.y, band = 64u;
+            dispatch_apply((rows + band - 1u) / band, NULL, ^(size_t k) { /* NULL: DISPATCH_APPLY_AUTO */
+                uint32_t a = y0 + (uint32_t)k * band, b = a + band < y1 ? a + band : y1;
+                for (uint32_t y = a; y < b; y++)
+                    memcpy(dst + (size_t)y * pitch + off, gGpuFb + (size_t)y * MG_FB_STRIDE + off, n);
+            });
+        }
+        uint64_t t2 = malum_gpu_now() / 1000u;
+        tWait += t1 - t0;
+        tCopy += t2 - t1;
+        if (tLast) tGap += t0 - tLast;
+        tLast = t2;
+#else
         if (tex->_contents && r.x < x1 && (size_t)x1 * bpp <= MG_FB_STRIDE &&
             (size_t)(y1 - 1) * tex->_pitch + (size_t)x1 * bpp <= tex->_bytesLen)
             for (uint32_t y = r.y; y < y1; y++)
                 memcpy((uint8_t *)tex->_contents + (size_t)y * tex->_pitch + (size_t)r.x * bpp,
                        gGpuFb + (size_t)y * MG_FB_STRIDE + (size_t)r.x * bpp, (size_t)(x1 - r.x) * bpp);
+#endif
         ok = 1;
         if (((++gGpuStat[2]) % 20) == 1) {
+#if TARGET_ALTRA
+            char b[240];
+            /* wait: the renderer finishing the frame; copy: into the drawable; gap: WindowServer between presents */
+            snprintf(b, sizeof b, "gpu present #%u rect %u,%u %ux%u draws %u ok %u refused %u texsent %u; avg us wait %llu copy %llu gap %llu",
+                     gGpuStat[2], r.x, r.y, r.w, r.h, r.draws, r.drawn, r.refused, gGpuStat[0],
+                     (unsigned long long)tWait / 20u, (unsigned long long)tCopy / 20u, (unsigned long long)tGap / 20u);
+            tWait = tCopy = tGap = 0;
+#else
             char b[160];
             snprintf(b, sizeof b, "gpu present #%u rect %u,%u %ux%u draws %u ok %u refused %u texsent %u",
                      gGpuStat[2], r.x, r.y, r.w, r.h, r.draws, r.drawn, r.refused, gGpuStat[0]);
+#endif
             ravyn_public_log(b);
         }
     } else {
@@ -5636,7 +5673,14 @@ static int gRavynCommitLog = 0;
     static int gPresentLogs = 0;
 #if TARGET_ALTRA
     /* No framebuffer of our own: the display driver scans out the texture, so the daemon's pixels must land there. */
-    if (!gDev.fbCpu && gRavynIsWS && _presentTex) malum_gpu_present(_presentTex, _gpuPresentEpoch);
+    if (!gDev.fbCpu && gRavynIsWS && _presentTex) {
+        malum_gpu_present(_presentTex, _gpuPresentEpoch);
+        /* a new unlock seed tells the display driver this surface has a new frame; it skips swaps of an unchanged one */
+        if (_presentTex->_iosurface && _presentTex->_ioLockOpts == 0u) {
+            IOSurfaceUnlock(_presentTex->_iosurface, 0u, NULL);
+            IOSurfaceLock(_presentTex->_iosurface, 0u, NULL);
+        }
+    }
 #endif
     if (gDev.fbCpu && _presentTex && _presentTex->_contents && _presentTex->_width && _presentTex->_height) {
         NSUInteger pNz = ravyn_sample_nz(_presentTex);

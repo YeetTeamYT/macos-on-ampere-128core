@@ -228,6 +228,9 @@ uint32_t g_fast_vsyncs = 0u;
 
 /* Telemetry */
 uint32_t g_swaps = 0u;
+#if TARGET_ALTRA
+uint32_t g_window_unchanged = 0u;
+#endif
 uint32_t g_cursor_logs = 0u;
 uint64_t g_compose_us = 0u;
 uint64_t g_window_start_us = 0u;
@@ -579,6 +582,29 @@ void program_swap(void *self, void *req) noexcept {
         cursor = true;
     }
 
+#if TARGET_ALTRA
+    /* WindowServer swaps 60 times a second even when nothing changed. The plug-in moves a surface's unlock seed when it
+     * writes a frame there: the same surface, seed and cursor are already on screen, and need no compose nor wait. */
+    static IOSurface *shown_surf;
+    static uint32_t shown_seed;
+    static bool seeds_move;
+    if (full && !cursor && g_out.pixels && !g_out.double_buffered) {
+        IOSurface *s = at<IOSurface *>(req, off::kLayer0Surface);
+        const uint32_t seed = kpi_IOSurface_getUnlockSeed(s);
+        if (s == shown_surf && seed != shown_seed && !seeds_move) {
+            seeds_move = true;
+            klog("[MALUM-IOMFB] layer 0's unlock seed moves: swaps of an unchanged frame are skipped\n");
+        }
+        if (s == shown_surf && seed == shown_seed && seeds_move) {
+            ++g_swaps;
+            ++g_window_unchanged;
+            kpi_IOMFBLegacy_note_vbl_ISR(self, g_period_ns);
+            return;
+        }
+        shown_surf = s;
+        shown_seed = seed;
+    }
+#endif
     if (g_swaps < 8u) {
         klog("[MALUM-IOMFB] swap #%u updates=0x%x layer0=%p cursor=%p @%d,%d powered=%u\n", g_swaps, updates,
              at<IOSurface *>(req, off::kLayer0Surface), at<IOSurface *>(req, off::kCursorSurface),
@@ -629,6 +655,10 @@ void program_swap(void *self, void *req) noexcept {
              g_window_swaps, static_cast<unsigned long long>(span / 1000u), g_window_full,
              static_cast<unsigned long long>(g_compose_us / (g_window_swaps ? g_window_swaps : 1u)),
              g_vsync_hw ? "firmware" : "clock");
+#if TARGET_ALTRA
+        klog("[MALUM-IOMFB] and %u swaps of an unchanged frame skipped\n", g_window_unchanged);
+        g_window_unchanged = 0u;
+#endif
         g_window_start_us = t2;
         g_window_swaps = 0u;
         g_window_full = 0u;

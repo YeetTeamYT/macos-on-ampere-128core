@@ -106,6 +106,7 @@ exports:
       - _os_sync_wait_on_address_with_timeout
       - _os_sync_wake_by_address_all
       - _dispatch_async
+      - _dispatch_apply
       - _dispatch_queue_create
       - _dispatch_data_create
       - __Block_object_assign

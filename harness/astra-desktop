@@ -23,7 +23,12 @@ tar c -C "$REPO_DIR/build" RavynV3DMetal.bundle | ssh "$mac" 'mkdir -p /Library/
   rm -rf RavynV3DMetal.bundle && tar x && chown -R 0:0 RavynV3DMetal.bundle'
 # A new file each time: macOS remembers the signature of the old one.
 # shellcheck disable=SC2029
-ssh "$mac" "mkdir -p /usr/local/malum-gpu && cat > /usr/local/malum-gpu/new && chmod 755 /usr/local/malum-gpu/new && mv /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud" < "$gpud"
+# The build's time names llvmpipe's shader cache (see build.sh): keep it, or every install starts cold.
+# shellcheck disable=SC2029  # stamp expands locally on purpose.
+stamp=$(date -u -r "$gpud" +%Y%m%d%H%M.%S)
+# shellcheck disable=SC2029  # stamp expands locally on purpose.
+ssh "$mac" "mkdir -p /usr/local/malum-gpu && cat > /usr/local/malum-gpu/new && chmod 755 /usr/local/malum-gpu/new &&
+  TZ=UTC touch -t $stamp /usr/local/malum-gpu/new && mv /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud" < "$gpud"
 # Apps' renderers run as nobody, with a shader cache of their own.
 ssh "$mac" 'cd /usr/local/malum-gpu && mkdir -p appcache && chown nobody appcache'
 scp -q "$REPO_DIR/malum/altra-setup/iconwarm.sh" "$mac:/usr/local/malum-gpu/iconwarm.sh"
