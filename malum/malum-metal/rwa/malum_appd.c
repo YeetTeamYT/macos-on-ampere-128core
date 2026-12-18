@@ -5,6 +5,7 @@
  * The protocol is in malum_app_proto.h.
  */
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -197,12 +198,16 @@ static int tex_out_all(void) {
 }
 
 /* what a shader reads when the app bound nothing: Metal gives zeros */
+static struct rwa_texture_shape nothing_shape(const struct rwa_texture_decl *d) {
+    unsigned e = d->element == RWA_ELEMENT_INT ? 1 : d->element == RWA_ELEMENT_UINT ? 2 : 0;
+    return (struct rwa_texture_shape){.pixel_format = e == 1 ? 74 : e == 2 ? 73 : 70, .type = d->type & 15, .width = 4,
+                                      .height = 4, .depth = 1, .array_length = 1, .mip_levels = 1, .sample_count = 1, .usage = 3};
+}
 static struct rwa_texture *nothing(const struct rwa_texture_decl *d) {
     static struct rwa_texture *have[16][3];
     unsigned e = d->element == RWA_ELEMENT_INT ? 1 : d->element == RWA_ELEMENT_UINT ? 2 : 0, ty = d->type & 15;
     if (have[ty][e]) return have[ty][e];
-    struct rwa_texture_shape s = {.pixel_format = e == 1 ? 74 : e == 2 ? 73 : 70, .type = ty, .width = 4, .height = 4,
-                                  .depth = 1, .array_length = 1, .mip_levels = 1, .sample_count = 1, .usage = 3};
+    struct rwa_texture_shape s = nothing_shape(d);
     return have[ty][e] = rwa_texture_create(dev, &s, why, sizeof why);
 }
 static struct rwa_sampler *plain_sampler(void) {
@@ -221,7 +226,7 @@ struct bound {
 };
 /* streams: the buffer indices the vertex descriptor fetches from, which are not arguments */
 static int bind(const struct ma_stage *s, const struct obj *p, int stage, unsigned streams, struct bound *b,
-                struct rwa_bindings *out) {
+                struct rwa_bindings *out, int dry) {
     memset(b, 0, sizeof *b);
     for (unsigned i = 0; i < MA_BUFS; i++) {
         struct obj *o = get(s->buf[i].id, K_BUFFER);
@@ -243,8 +248,8 @@ static int bind(const struct ma_stage *s, const struct obj *p, int stage, unsign
             b->tex[d->index] = nothing(d);
             continue;
         }
-        if (tex_in(o)) return -1;
-        if (d->usage & 2) tex_dirty(o);
+        if (!dry && tex_in(o)) return -1;
+        if (!dry && d->usage & 2) tex_dirty(o);
         b->tex[d->index] = o->tex;
     }
     for (unsigned i = 0; i < MA_SMPS; i++) {
@@ -393,7 +398,7 @@ static int dispatch(const struct ma_dispatch *m) {
     if (!groups[0] || !groups[1] || !groups[2]) return 0;
     struct bound b;
     struct rwa_bindings r;
-    if (bind(&m->s, p, 0, 0, &b, &r)) return -1;
+    if (bind(&m->s, p, 0, 0, &b, &r, 0)) return -1;
     for (unsigned i = 0; i < 8; i++)
         if (m->tgmem[i]) rwa_threadgroup_memory_at(p->cs, i, m->tgmem[i]);
     rwa_imageblock_size(p->cs, m->imageblock & 0xffff, m->imageblock >> 16);
@@ -426,77 +431,98 @@ static int begin_pass(const struct ma_pass *m) {
                                  pass.clear_depth ? &pass.depth_value : NULL,
                                  pass.clear_stencil ? &pass.stencil : NULL, why, sizeof why);
 }
-static int draw(const struct ma_draw *m) {
-    struct obj *p = get(m->pipe, K_RENDER);
-    if (!p || !p->rp) return bad("a draw without its pipeline");
-    snprintf(named, sizeof named, "draw with %s", p->name);
+/* a draw's description for the renderer, with everything it points at kept beside it */
+struct prep {
+    struct rwa_draw d;
     struct bound v, f;
-    struct rwa_draw d = {.primitive = m->prim, .vertex_start = m->start, .vertex_count = m->count,
-                         .base_vertex = m->base_vertex, .instance_count = m->instances, .base_instance = m->base_instance};
-    if (bind(&m->v, p, 0, p->ri.vertex_stream_mask, &v, &d.vertex) || bind(&m->f, p, 1, 0, &f, &d.fragment)) return -1;
-    struct rwa_texture *color[8] = {0};
-    unsigned level[8] = {0}, layer[8] = {0};
-    for (unsigned i = 0; i < pass.colors; i++) {
-        struct obj *t = get(pass.color[i].tex, K_TEXTURE);
-        if (t) color[i] = t->tex;
-        level[i] = pass.color[i].level;
-        layer[i] = pass.color[i].slice;
+    struct rwa_texture *color[8];
+    unsigned level[8], layer[8];
+    float vp[4];
+};
+/* 0 to draw, 1 for nothing to draw, -1 refused; dry: when scanning ahead, so nothing is uploaded or waited for */
+static int prepare(const struct ma_draw *m, const struct ma_pass *ps, struct obj *p, int dry, struct prep *w) {
+    struct rwa_draw *dp = &w->d;
+    memset(w, 0, sizeof *w);
+    *dp = (struct rwa_draw){.primitive = m->prim, .vertex_start = m->start, .vertex_count = m->count,
+                            .base_vertex = m->base_vertex, .instance_count = m->instances, .base_instance = m->base_instance};
+    if (bind(&m->v, p, 0, p->ri.vertex_stream_mask, &w->v, &dp->vertex, dry) || bind(&m->f, p, 1, 0, &w->f, &dp->fragment, dry))
+        return -1;
+    unsigned colors = ps->colors > 8 ? 8 : ps->colors;
+    for (unsigned i = 0; i < colors; i++) {
+        struct obj *t = get(ps->color[i].tex, K_TEXTURE);
+        if (t) w->color[i] = t->tex;
+        w->level[i] = ps->color[i].level;
+        w->layer[i] = ps->color[i].slice;
     }
-    struct obj *z = get(pass.depth ? pass.depth : pass.stencil, K_TEXTURE), *ds = get(m->depth_state, K_DEPTH);
+    struct obj *z = get(ps->depth ? ps->depth : ps->stencil, K_TEXTURE), *ds = get(m->depth_state, K_DEPTH);
     struct obj *ib = get(m->index, K_BUFFER), *ind = get(m->indirect, K_BUFFER);
     if (m->index_type != ~0u) {
         if (!ib) return bad("an indexed draw without its indices");
-        d.index_buffer = ib->buf;
-        d.index_type = m->index_type;
-        d.index_buffer_offset = m->index_offset;
+        dp->index_buffer = ib->buf;
+        dp->index_type = m->index_type;
+        dp->index_buffer_offset = m->index_offset;
     }
     if (m->indirect) {
         uint32_t a[5];
         size_t n = ib ? 20 : 16;
+        if (dry) return 1;
         if (!ind || ind->size < n || m->indirect_offset > ind->size - n) return bad("indirect arguments past their buffer");
         if (settle()) return -1;
         memcpy(a, ind->p + m->indirect_offset, n);
-        d.vertex_count = a[0];
-        d.instance_count = a[1];
+        dp->vertex_count = a[0];
+        dp->instance_count = a[1];
         if (ib) {
-            d.index_buffer_offset += (size_t)a[2] * (m->index_type ? 4 : 2);
-            d.base_vertex = (int)a[3];
-            d.base_instance = a[4];
+            dp->index_buffer_offset += (size_t)a[2] * (m->index_type ? 4 : 2);
+            dp->base_vertex = (int)a[3];
+            dp->base_instance = a[4];
         } else {
-            d.vertex_start = a[2];
-            d.base_instance = a[3];
+            dp->vertex_start = a[2];
+            dp->base_instance = a[3];
         }
     }
-    if (!d.vertex_count || !d.instance_count) return 0;
-    d.color = color;
-    d.color_count = pass.colors;
-    d.color_level = level;
-    d.color_layer = layer;
-    d.depth = z ? z->tex : NULL;
-    d.depth_stencil = ds ? ds->ds : NULL;
-    d.stencil_reference[0] = m->stencil_ref[0];
-    d.stencil_reference[1] = m->stencil_ref[1];
-    d.vertex_streams = v.vs;
-    d.vertex_stream_count = p->ri.vertex_streams;
-    d.vertex_buffer_table = v.tab;
-    d.fragment_buffer_table = f.tab;
-    d.vertex_buffer_table_count = d.fragment_buffer_table_count = MA_BUFS;
-    float vp[4] = {m->viewport[0], m->viewport[1], m->viewport[2], m->viewport[3]};
+    if (!dp->vertex_count || !dp->instance_count) return 1;
+    dp->color = w->color;
+    dp->color_count = colors;
+    dp->color_level = w->level;
+    dp->color_layer = w->layer;
+    dp->depth = z ? z->tex : NULL;
+    dp->depth_stencil = ds ? ds->ds : NULL;
+    dp->stencil_reference[0] = m->stencil_ref[0];
+    dp->stencil_reference[1] = m->stencil_ref[1];
+    dp->vertex_streams = w->v.vs;
+    dp->vertex_stream_count = p->ri.vertex_streams;
+    dp->vertex_buffer_table = w->v.tab;
+    dp->fragment_buffer_table = w->f.tab;
+    dp->vertex_buffer_table_count = dp->fragment_buffer_table_count = MA_BUFS;
+    memcpy(w->vp, m->viewport, sizeof w->vp);
     if (m->viewport[2] != 0) {
-        d.viewport = vp;
-        d.depth_range = &m->viewport[4];
+        dp->viewport = w->vp;
+        dp->depth_range = &m->viewport[4];
     }
     if (m->has_scissor) {
-        if (!m->scissor[2] || !m->scissor[3]) return 0;
-        d.scissor = m->scissor;
+        if (!m->scissor[2] || !m->scissor[3]) return 1;
+        dp->scissor = m->scissor;
     }
-    d.cull_mode = m->cull;
-    d.winding = m->winding;
-    d.fill_mode = m->fill;
-    d.depth_clamp = m->depth_clamp;
-    d.depth_bias = m->bias;
-    d.depth_slope_scale = m->slope;
-    d.depth_bias_clamp = m->bias_clamp;
+    dp->cull_mode = m->cull;
+    dp->winding = m->winding;
+    dp->fill_mode = m->fill;
+    dp->depth_clamp = m->depth_clamp;
+    dp->depth_bias = m->bias;
+    dp->depth_slope_scale = m->slope;
+    dp->depth_bias_clamp = m->bias_clamp;
+    return 0;
+}
+static int warm_wait(const struct ma_draw *m);
+static int draw(const struct ma_draw *m) {
+    struct obj *p = get(m->pipe, K_RENDER);
+    if (!p || !p->rp) return bad("a draw without its pipeline");
+    snprintf(named, sizeof named, "draw with %s", p->name);
+    if (warm_wait(m)) return -1;
+    static struct prep w;
+    int r = prepare(m, &pass, p, 0, &w);
+    if (r) return r < 0 ? -1 : 0;
+    struct rwa_draw d = w.d;
+    struct obj *z = get(pass.depth ? pass.depth : pass.stencil, K_TEXTURE);
     pending = 1;
     static unsigned traced;
     if (getenv("MALUM_APP_DUMP") && traced++ < 400) {
@@ -529,7 +555,11 @@ static int draw(const struct ma_draw *m) {
         }
         if (f) fclose(f);
     }
+    double t0 = now_ms();
     if (rwa_render_draw(p->rp, &d, why, sizeof why)) return -1;
+    /* a slow draw is llvmpipe compiling a shader variant for this state */
+    static unsigned slow_draws;
+    if (now_ms() - t0 > 100 && slow_draws++ < 300) printf("slow draw %s: %.0f ms\n", p->name, now_ms() - t0);
     /* RenderBox's path coverage, saved after each step that makes or reads it */
     if (getenv("MALUM_APP_DUMP") && traced < 400 && (strstr(p->name, "path_") || strstr(p->name, "accumulator")))
         for (unsigned i = 0; i < pass.colors && i < 2; i++) {
@@ -549,6 +579,229 @@ static int draw(const struct ma_draw *m) {
             free(px);
         }
     return 0;
+}
+/* ---- compiling ahead ----
+ * llvmpipe compiles a fragment variant the first time a draw uses a state, a second or more for RenderBox's shaders,
+ * on the one thread that draws. So the draws of a request with a state not seen before are drawn first by helpers,
+ * each with a device of its own (llvmpipe compiles one shader at a time per screen), into 1x1 stand-ins: the
+ * variants are then in the shader cache on disk. */
+#define WARMERS 8
+#define WARM_JOBS 128
+struct job {
+    struct obj *p;
+    const struct ma_draw *m; /* the command, in this request's copy */
+    struct prep w;
+    struct rwa_texture_shape cs[8], zs, ts[2][MA_TEXS]; /* targets, depth, what each stage samples */
+    int has_z;
+    int state; /* 1 queued, 2 being drawn, 3 done */
+};
+static struct job jobs[WARM_JOBS];
+static unsigned n_jobs, warmers;
+static pthread_mutex_t jm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t jwork = PTHREAD_COND_INITIALIZER, jdone = PTHREAD_COND_INITIALIZER;
+static uint64_t seen[4096];
+static unsigned n_seen, warm_failed;
+
+/* A helper draws with nothing of the renderer's but its pipeline's shaders and fixed state: buffers and
+ * textures belong to another screen, and may be written or freed while it draws */
+static int warm_one(struct rwa_device *wd, struct job *j, char *err, size_t n) {
+    static __thread struct rwa_buffer *zeros;
+    if (!zeros && !(zeros = rwa_buffer_create(wd, 1 << 20, err, n))) return 0;
+    struct rwa_render *r = rwa_render_sibling(wd, j->p->rp, err, n);
+    if (!r) return 0;
+    struct rwa_texture *c[8] = {0}, *z = NULL, *t[2][MA_TEXS] = {{0}};
+    unsigned zero[8] = {0};
+    int ok = 1;
+    for (unsigned i = 0; i < j->w.d.color_count && ok; i++)
+        if (j->w.color[i] && !(c[i] = rwa_texture_create(wd, &j->cs[i], err, n))) ok = 0;
+    if (ok && j->has_z && !(z = rwa_texture_create(wd, &j->zs, err, n))) ok = 0;
+    struct bound v = j->w.v, f = j->w.f;
+    struct bound *b[2] = {&v, &f};
+    for (int st = 0; st < 2; st++)
+        for (unsigned i = 0; i < MA_BUFS; i++) {
+            if (b[st]->buf[i]) b[st]->buf[i] = b[st]->tab[i].buffer = zeros, b[st]->tab[i].offset = 0;
+            if (b[st]->vs[i].buffer) b[st]->vs[i].buffer = zeros, b[st]->vs[i].offset = 0;
+        }
+    for (int st = 0; st < 2; st++)
+        for (unsigned i = 0; i < MA_TEXS && ok; i++)
+            if (b[st]->tex[i] && !(b[st]->tex[i] = t[st][i] = rwa_texture_create(wd, &j->ts[st][i], err, n))) ok = 0;
+    struct rwa_draw d = j->w.d;
+    d.vertex.buffers = v.buf, d.vertex.textures = v.tex, d.vertex.samplers = v.smp;
+    d.fragment.buffers = f.buf, d.fragment.textures = f.tex, d.fragment.samplers = f.smp;
+    d.vertex_streams = v.vs;
+    d.vertex_buffer_table = v.tab;
+    d.fragment_buffer_table = f.tab;
+    d.index_buffer = NULL;
+    d.index_type = 0;
+    d.index_buffer_offset = 0;
+    d.vertex_start = 0;
+    d.base_vertex = 0;
+    d.base_instance = 0;
+    d.color = c;
+    d.color_level = d.color_layer = zero;
+    d.depth = z;
+    d.viewport = NULL;
+    d.depth_range = NULL;
+    d.scissor = NULL;
+    if (d.vertex_count > 3) d.vertex_count = 3;
+    d.instance_count = 1;
+    if (ok) ok = !rwa_render_draw(r, &d, err, n) && !rwa_finish(wd, err, n);
+    rwa_render_sibling_destroy(r);
+    for (unsigned i = 0; i < 8; i++)
+        if (c[i]) rwa_texture_destroy(c[i]);
+    if (z) rwa_texture_destroy(z);
+    for (int st = 0; st < 2; st++)
+        for (unsigned i = 0; i < MA_TEXS; i++)
+            if (t[st][i]) rwa_texture_destroy(t[st][i]);
+    rwa_device_cache_idle(wd);
+    return ok;
+}
+static void *warmer(void *arg) {
+    struct rwa_device *wd = arg;
+    char err[300];
+    pthread_mutex_lock(&jm);
+    warmers++;
+    for (;;) {
+        struct job *j = NULL;
+        for (unsigned i = 0; i < n_jobs && !j; i++)
+            if (jobs[i].state == 1) j = &jobs[i];
+        if (!j) {
+            pthread_cond_wait(&jwork, &jm);
+            continue;
+        }
+        j->state = 2;
+        pthread_mutex_unlock(&jm);
+        int ok = warm_one(wd, j, err, sizeof err);
+        pthread_mutex_lock(&jm);
+        if (!ok && warm_failed++ < 20) printf("helper: %s: %s\n", j->p->name, err);
+        j->state = 3;
+        pthread_cond_broadcast(&jdone);
+    }
+}
+static int warm_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("MALUM_APP_WARM");
+        on = !e || atoi(e) != 0;
+        /* a helper rasterizes its 1x1 draws itself: no threads of its own */
+        char *was = getenv("LP_NUM_THREADS") ? strdup(getenv("LP_NUM_THREADS")) : NULL;
+        setenv("LP_NUM_THREADS", "0", 1);
+        for (int i = 0; on && i < WARMERS; i++) {
+            char err[300];
+            struct rwa_device *wd = rwa_device_open(err, sizeof err);
+            pthread_t t;
+            if (!wd) printf("helper: %s\n", err);
+            else if (!pthread_create(&t, NULL, warmer, wd)) pthread_detach(t);
+            else rwa_device_close(wd);
+        }
+        if (was) setenv("LP_NUM_THREADS", was, 1), free(was);
+        else unsetenv("LP_NUM_THREADS");
+    }
+    return on;
+}
+/* what llvmpipe's variant key is made of, as far as the commands show it */
+static uint64_t signature(const struct ma_draw *m, const struct ma_pass *ps, const struct obj *p) {
+    uint64_t h = 1469598103934665603ull;
+#define MIX(x) (h = (h ^ (uint64_t)(x)) * 1099511628211ull)
+    MIX(m->pipe), MIX(m->depth_state), MIX(m->prim), MIX(m->cull), MIX(m->winding), MIX(m->fill), MIX(m->depth_clamp);
+    MIX(m->bias != 0 || m->slope != 0);
+    for (unsigned i = 0; i < ps->colors && i < 8; i++) {
+        struct obj *t = get(ps->color[i].tex, K_TEXTURE);
+        MIX(t ? t->shape.pixel_format : 0), MIX(t ? t->shape.sample_count : 0);
+    }
+    struct obj *z = get(ps->depth ? ps->depth : ps->stencil, K_TEXTURE);
+    MIX(z ? z->shape.pixel_format : 0);
+    for (int st = 0; st < 2; st++) {
+        const struct ma_stage *sg = st ? &m->f : &m->v;
+        for (unsigned i = 0; i < p->decls[st]; i++) {
+            unsigned x = p->decl[st][i].index;
+            struct obj *t = x < MA_TEXS ? get(sg->tex[x], K_TEXTURE) : NULL;
+            unsigned hgt = t ? t->shape.height : 0;
+            MIX(x), MIX(t ? t->shape.pixel_format : 0), MIX(t ? t->shape.type : 0), MIX(t ? t->shape.mip_levels : 0);
+            MIX(hgt && !(hgt & (hgt - 1)));
+        }
+        for (unsigned i = 0; i < MA_SMPS; i++) MIX(sg->smp[i]);
+    }
+#undef MIX
+    return h;
+}
+/* llvmpipe's variant key reads a texture's format, type and mip count, and whether its sizes are powers of two */
+static unsigned stand_in_size(unsigned real, unsigned mips) {
+    unsigned least = 1u << (mips ? mips - 1 : 0);
+    return real && !(real & (real - 1)) ? least : 3 * least;
+}
+static void stand_in_shape(struct rwa_texture_shape *s, const struct obj *t) {
+    *s = t->shape;
+    s->width = stand_in_size(t->shape.width, t->shape.mip_levels);
+    s->height = stand_in_size(t->shape.height, t->shape.mip_levels);
+    s->depth = t->shape.depth > 1 ? stand_in_size(t->shape.depth, t->shape.mip_levels) : 1;
+    s->array_length = t->shape.array_length ? 1 : 0;
+    s->usage |= 5; /* shader read and render target */
+}
+/* before a request runs: the draws in it whose state is new go to the helpers */
+static void warm_scan(const uint8_t *in, uint32_t len) {
+    if (!warm_on()) return;
+    struct ma_pass ps = pass;
+    for (uint32_t at = 0; at + sizeof(struct ma_cmd) <= len;) {
+        const struct ma_cmd *c = (const void *)(in + at);
+        if (c->len < sizeof *c || c->len > len - at || c->type == MA_FREE) break;
+        if (c->type == MA_PASS && c->len >= sizeof(struct ma_pass)) ps = *(const struct ma_pass *)c;
+        if (c->type == MA_DRAW && c->len >= sizeof(struct ma_draw) && n_jobs < WARM_JOBS) {
+            const struct ma_draw *m = (const void *)c;
+            struct obj *p = get(m->pipe, K_RENDER);
+            uint64_t sig = p && p->rp ? signature(m, &ps, p) : 0;
+            unsigned i = 0;
+            while (sig && i < n_seen && seen[i] != sig) i++;
+            struct job *j = &jobs[n_jobs];
+            if (sig && i == n_seen && !prepare(m, &ps, p, 1, &j->w)) {
+                if (n_seen < 4096) seen[n_seen++] = sig;
+                j->p = p;
+                j->m = m;
+                j->has_z = 0;
+                for (unsigned k = 0; k < j->w.d.color_count; k++) {
+                    struct obj *t = get(ps.color[k].tex, K_TEXTURE);
+                    if (t) stand_in_shape(&j->cs[k], t);
+                }
+                struct obj *z = get(ps.depth ? ps.depth : ps.stencil, K_TEXTURE);
+                if (z) stand_in_shape(&j->zs, z), j->has_z = 1;
+                for (int st = 0; st < 2; st++)
+                    for (unsigned k = 0; k < p->decls[st]; k++) {
+                        const struct rwa_texture_decl *d = &p->decl[st][k];
+                        if (d->index >= MA_TEXS) continue;
+                        struct obj *t = get((st ? &m->f : &m->v)->tex[d->index], K_TEXTURE);
+                        if (t) stand_in_shape(&j->ts[st][d->index], t);
+                        else j->ts[st][d->index] = nothing_shape(d);
+                    }
+                pthread_mutex_lock(&jm);
+                if (warmers) { /* none may have started; then the draw compiles for itself */
+                    j->state = 1;
+                    n_jobs++;
+                    pthread_cond_signal(&jwork);
+                }
+                pthread_mutex_unlock(&jm);
+            }
+        }
+        at += (c->len + 7) & ~7u;
+    }
+}
+/* a draw waits for its helper, whose variant is then the cache's */
+static int warm_wait(const struct ma_draw *m) {
+    pthread_mutex_lock(&jm);
+    for (unsigned i = 0; i < n_jobs; i++)
+        if (jobs[i].m == m)
+            while (jobs[i].state != 3) pthread_cond_wait(&jdone, &jm);
+    pthread_mutex_unlock(&jm);
+    return 0;
+}
+/* after a request: no helper may still hold its objects */
+static void warm_end(void) {
+    pthread_mutex_lock(&jm);
+    for (unsigned i = 0; i < n_jobs; i++)
+        while (jobs[i].state != 3) pthread_cond_wait(&jdone, &jm);
+    static unsigned told;
+    if (n_jobs && told++ < 100) printf("app %d: %u draws compiled ahead\n", (int)ctl->pid, n_jobs);
+    n_jobs = 0;
+    pthread_mutex_unlock(&jm);
 }
 static int copy(const struct ma_copy *m) {
     snprintf(named, sizeof named, "copy %u", m->h.type - MA_COPY_BB);
@@ -726,7 +979,17 @@ static int run(const struct ma_cmd *c, const uint8_t *end) {
     }
 }
 
+/* a renderer that dies says which command it was on: the crash report shows only JIT code */
+static void died(int sig) {
+    char line[300];
+    int n = snprintf(line, sizeof line, "app %d: signal %d during %s\n", ctl ? (int)ctl->pid : 0, sig, named);
+    if (n > 0) (void)!write(1, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
 static int serve(uint32_t id) {
+    signal(SIGSEGV, died);
+    signal(SIGBUS, died);
     struct shm m;
     if (shm_open_id(id, 1, &m)) return printf("no control surface %u\n", id), 1;
     ctl = (void *)m.p;
@@ -742,18 +1005,25 @@ static int serve(uint32_t id) {
     printf("app %d: ready\n", (int)app);
     uint8_t *in = malloc(MA_DATA_SIZE); /* the app can't change a command while it is checked, nor can a reply overwrite it */
     if (!in) return 1;
-    for (unsigned logged = 0;;) {
+    for (unsigned logged = 0, lost = 0, slow = 0;;) {
         uint32_t want = __atomic_load_n(&ctl->req, __ATOMIC_ACQUIRE);
         if (want == done) {
+            double w = now_ms();
             wait_word(&ctl->req, done);
+            /* a wait that ran out with a request waiting means its wake was lost */
+            if (now_ms() - w > 400 && __atomic_load_n(&ctl->req, __ATOMIC_ACQUIRE) != done && lost++ < 50)
+                printf("app %d: a request waited %.0f ms for its wake\n", (int)app, now_ms() - w);
             if (kill(app, 0) && errno == ESRCH) return 0;
             continue;
         }
+        double began = now_ms();
+        unsigned cmds = 0;
         uint32_t len = ctl->len, refused = 0;
         ctl->out_len = 0;
         ctl->err[0] = 0;
         if (len > MA_DATA_SIZE) len = 0;
         memcpy(in, data, len);
+        warm_scan(in, len);
         for (uint32_t at = 0; at + sizeof(struct ma_cmd) <= len;) {
             const struct ma_cmd *c = (const void *)(in + at);
             if (c->len < sizeof *c || c->len > len - at) {
@@ -767,7 +1037,11 @@ static int serve(uint32_t id) {
                 if (logged++ < 300) printf("app %d: %s: %s\n", (int)app, named, why);
             }
             at += (c->len + 7) & ~7u;
+            cmds++;
         }
+        warm_end();
+        if (now_ms() - began > 200 && slow++ < 200)
+            printf("app %d: %u commands took %.0f ms\n", (int)app, cmds, now_ms() - began);
         ctl->refused = refused;
         ctl->status = refused != 0;
         done = want;
