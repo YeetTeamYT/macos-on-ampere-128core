@@ -159,12 +159,12 @@ SCREEN_PATCHES = (
 )
 KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES + SCREEN_PATCHES
 STOCK_CPUS = 32  # the kernel's MAX_CPUS; more need xnu_cpus.patch_cpus
-XNU_MAX_CPUS = 48  # pmap's copy windows, 4 pages a CPU in 3 MiB, run out after 48; docs/KERNEL.md
+XNU_MAX_CPUS = 64  # the scheduler's CPU masks are 64 bits; docs/KERNEL.md
 
 
 def patch_kernel(kc: bytes, cpus: int = STOCK_CPUS) -> bytes:
     """Return kc with KERNEL_PATCHES applied, and room for cpus. Raises without a partial result on a mismatch."""
-    out = bytearray(kc if cpus <= STOCK_CPUS else xnu_cpus.patch_cpus(kc))
+    out = bytearray(kc if cpus <= STOCK_CPUS else xnu_cpus.patch_cpus(kc, cpus))
     for va, fmt, old, new in KERNEL_PATCHES:
         off = va - VMA2_VIRT_BASE
         if off + struct.calcsize(fmt) > len(kc):

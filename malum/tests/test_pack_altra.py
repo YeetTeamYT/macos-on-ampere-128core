@@ -93,7 +93,7 @@ def fake_cpu_kernel() -> bytearray:
         struct.pack_into("<I", kc, off, adrp(base + off, old))
         if dist:
             struct.pack_into("<I", kc, off + dist, 0x91000129 | ((old & 0xFFF) << 10))
-    for va, old, _ in xnu_cpus.CODE_PATCHES:
+    for va, old, _ in xnu_cpus.CODE_PATCHES + xnu_cpus.WINDOW_PATCHES:
         struct.pack_into("<I", kc, va - base, old)
     struct.pack_into("<Q", kc, xnu_cpus.TOPOLOGY_CPUS - base,
                      0x10000000000000 | (xnu_cpus.ARRAYS["topology_cpu_array"][0] - base))
@@ -123,6 +123,15 @@ class TestCpus(unittest.TestCase):
         self.assertEqual(ptr, 0x10000000000000 | (new["topology_cpu_array"] - base))
         for va, _, insn in xnu_cpus.CODE_PATCHES:
             self.assertEqual(word(va - base), insn)
+
+    def test_copy_windows_change_only_above_48(self) -> None:
+        kc = bytes(fake_cpu_kernel())
+        word = lambda out, va: struct.unpack_from("<I", out, va - xnu_cpus.BASE)[0]
+        at48, at64 = xnu_cpus.patch_cpus(kc, 48), xnu_cpus.patch_cpus(kc, 64)
+        for va, old, new in xnu_cpus.WINDOW_PATCHES:
+            self.assertEqual((word(at48, va), word(at64, va)), (old, new))
+        with self.assertRaises(ValueError):
+            xnu_cpus.patch_cpus(kc, 65)
 
     def test_rejects_a_changed_site(self) -> None:
         site = xnu_cpus.SITES[0][0]  # the adrp's page, then the add's immediate, then a whole instruction

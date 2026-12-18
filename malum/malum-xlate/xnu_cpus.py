@@ -63,6 +63,35 @@ CODE_PATCHES = (
     (0xFFFFFE000A83E8A8, 0xB869796D, 0x5280000D),  # ldr w13, [x11, x9, lsl #2] -> mov w13, #0
 )
 
+# pmap gives each CPU 4 copy windows of 16 KiB at (index << 14) | (cpu << 16) in a 3 MiB region: room for 48.
+# Above 48, index the region by window first, (index << 20) | (cpu << 14), and give each CPU 3: room for 64.
+# These are all the places that build a window's address or bound its index.
+WINDOW_CPUS = 48
+WINDOW_PATCHES = (
+    (0xFFFFFE000A08F300, 0x53103D08, 0x53124508),  # pmap_map_cpu_windows_copy_internal: lsl w8, w8, #16 -> #14
+    (0xFFFFFE000A08F528, 0x91401294, 0x91440294),  # next window: add x20, x20, #0x4000 -> #0x100000
+    (0xFFFFFE000A08F52C, 0xF100127F, 0xF1000E7F),  # cmp x19, #4 -> #3
+    (0xFFFFFE000A08F550, 0xF100127F, 0xF1000E7F),  # cmp x19, #4 -> #3
+    (0xFFFFFE000A08F704, 0x7100101F, 0x71000C1F),  # pmap_unmap_cpu_windows_copy_internal: cmp w0, #4 -> #3
+    (0xFFFFFE000A08F714, 0x53103D08, 0x53124508),  # lsl w8, w8, #16 -> #14
+    (0xFFFFFE000A08F718, 0x2A133908, 0x2A135108),  # orr w8, w8, w19, lsl #14 -> #20
+    (0xFFFFFE000A0A3044, 0x7100101F, 0x71000C1F),  # bcopy_phys_internal: cmp w0, #4 -> #3
+    (0xFFFFFE000A0A3050, 0x53124408, 0x530C2C08),  # lsl w8, w0, #14 -> #20
+    (0xFFFFFE000A0A3054, 0x2A194108, 0x2A193908),  # orr w8, w8, w25, lsl #16 -> #14
+    (0xFFFFFE000A0A30AC, 0x7100101F, 0x71000C1F),  # cmp w0, #4 -> #3
+    (0xFFFFFE000A0A30B4, 0x53124748, 0x530C2F48),  # lsl w8, w26, #14 -> #20
+    (0xFFFFFE000A0A30B8, 0x2A194108, 0x2A193908),  # orr w8, w8, w25, lsl #16 -> #14
+    (0xFFFFFE000A0A3350, 0x7100101F, 0x71000C1F),  # bzero_phys_internal: cmp w0, #4 -> #3
+    (0xFFFFFE000A0A3358, 0x531246A8, 0x530C2EA8),  # lsl w8, w21, #14 -> #20
+    (0xFFFFFE000A0A335C, 0x2A1B4108, 0x2A1B3908),  # orr w8, w8, w27, lsl #16 -> #14
+    (0xFFFFFE000A0A3834, 0x7100101F, 0x71000C1F),  # ml_phys_read_data: cmp w0, #4 -> #3
+    (0xFFFFFE000A0A3840, 0x53124409, 0x530C2C09),  # lsl w9, w0, #14 -> #20
+    (0xFFFFFE000A0A3844, 0x2A084128, 0x2A083928),  # orr w8, w9, w8, lsl #16 -> #14
+    (0xFFFFFE000A0A3CD8, 0x7100101F, 0x71000C1F),  # ml_phys_write_data: cmp w0, #4 -> #3
+    (0xFFFFFE000A0A3CE4, 0x53124409, 0x530C2C09),  # lsl w9, w0, #14 -> #20
+    (0xFFFFFE000A0A3CE8, 0x2A084128, 0x2A083928),  # orr w8, w9, w8, lsl #16 -> #14
+)
+
 
 def layout() -> dict[str, int]:
     """New VA of each array, sized for CAPACITY CPUs."""
@@ -112,8 +141,10 @@ def _low(out: bytearray, va: int, old: int, new: int) -> None:
     _put(out, va, (x & ~(0xFFF << 10)) | (((new & 0xFFF) >> scale) << 10))
 
 
-def patch_cpus(kc: bytes) -> bytes:
-    """Return kc with room for CAPACITY CPUs. Raises without a partial result on a mismatch."""
+def patch_cpus(kc: bytes, cpus: int = WINDOW_CPUS) -> bytes:
+    """Return kc with room for cpus, up to CAPACITY. Raises without a partial result on a mismatch."""
+    if cpus > CAPACITY:
+        raise ValueError(f"at most {CAPACITY} CPUs")
     out, new = bytearray(kc), layout()
     for name, (old, size, _) in ARRAYS.items():
         if any(out[old - BASE:old - BASE + size * 32]) or any(out[new[name] - BASE:new[name] - BASE + size * CAPACITY]):
@@ -130,7 +161,7 @@ def patch_cpus(kc: bytes) -> bytes:
     if ptr & 0x3FFFFFFF != ARRAYS[TOPO][0] - BASE:
         raise ValueError("topology_info.cpus does not point at topology_cpu_array")
     struct.pack_into("<Q", out, TOPOLOGY_CPUS - BASE, (ptr & ~0x3FFFFFFF) | (new[TOPO] - BASE))
-    for va, old_insn, new_insn in CODE_PATCHES:
+    for va, old_insn, new_insn in CODE_PATCHES + (WINDOW_PATCHES if cpus > WINDOW_CPUS else ()):
         if _word(out, va) != old_insn:
             raise ValueError(f"unexpected instruction at {va:#x}")
         _put(out, va, new_insn)
