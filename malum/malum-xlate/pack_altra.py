@@ -31,19 +31,39 @@ SRC = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
 DOWNLOADS = Path(os.environ.get("MALUM_DOWNLOADS_DIR", "build/downloads/macos27-27.2.1-26B131"))
 
-UART_PA = 0x100002600000
-GICD_PA = 0x100100000000
-GICR_FRAME_SIZE = 0x20000
-BOARD_CPUS = 128
-GICR_PA, GICR_SIZE = 0x100100140000, BOARD_CPUS * GICR_FRAME_SIZE
-BOOT_MPIDR = 0x120000
-BOOT_FRAME = 36  # index of the boot CPU's redistributor
-CNTFRQ_HZ = 25_000_000
-ARM_IO_BASE, ARM_IO_SIZE = 0x100000000000, 0x1000000000
 
-# Same offsets as malum_pack.py's Pi layout, moved to the start of Altra's largest DRAM range. XNU maps
+def read_machine(path: Path) -> dict[str, str]:
+    """machines/NAME.conf, written by machine_conf.py; harness/astra-pack copies it to build/machine.conf."""
+    conf = {}
+    for line in path.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            key, _, value = line.partition("=")
+            conf[key.strip()] = value.strip()
+    return conf
+
+
+MACHINE = read_machine(Path(os.environ.get("MALUM_MACHINE", "build/machine.conf")))
+UART_PA = int(MACHINE["UART_PA"], 0)
+GICD_PA = int(MACHINE["GICD_PA"], 0)
+GICR_FRAME_SIZE = 0x20000
+BOARD_CPUS = int(MACHINE["CPUS"])
+GICR_PA, GICR_SIZE = int(MACHINE["GICR_PA"], 0), int(MACHINE["GICR_SIZE"], 0)
+BOOT_MPIDR = int(MACHINE["BOOT_MPIDR"], 0)
+BOOT_FRAME = int(MACHINE["BOOT_FRAME"])  # index of the boot CPU's redistributor
+CNTFRQ_HZ = int(MACHINE["CNTFRQ_HZ"])
+# One 64 GiB device window for the UART and the GIC, from the aligned block that holds the lowest of them.
+ARM_IO_SIZE = 0x1000000000
+ARM_IO_BASE = min(UART_PA, GICD_PA, GICR_PA) // ARM_IO_SIZE * ARM_IO_SIZE
+if GICR_SIZE != BOARD_CPUS * GICR_FRAME_SIZE or not BOOT_FRAME < BOARD_CPUS:
+    raise SystemExit("the machine's GICR range does not have one frame per CPU")
+if max(UART_PA + 0x1000, GICD_PA + 0x10000, GICR_PA + GICR_SIZE) > ARM_IO_BASE + ARM_IO_SIZE:
+    raise SystemExit("the machine's UART and GIC are not in one 64 GiB window")
+
+# Same offsets as malum_pack.py's Pi layout, moved to the start of the machine's largest DRAM range. XNU maps
 # itself with 32 MiB blocks, so PHYS_BASE and VIRT_BASE must agree modulo 32 MiB.
-REGION_PA = 0x80100000000
+REGION_PA = int(MACHINE["RAM_PA"], 0)
+if REGION_PA % (32 << 20):
+    raise SystemExit("the machine's largest RAM range does not start on a 32 MiB boundary")
 RTC_PA = REGION_PA + 0x60000
 HANDOFF_PA = REGION_PA + 0x70000
 EL2_PA = REGION_PA + 0x80000
@@ -62,14 +82,38 @@ MACOS_VOLUME_UUID = "368C57E1-2C56-4EE3-8238-AA5CA2E8187D"
 MEM_SIZE = 0x1BC000000
 FB_SIZE = 4 * 1024 * 1024
 BA_VIDEO = 40  # offset of boot_args.Video
-MAX_RAM_GIB = 508  # from REGION_PA to the end of RAM (M1 inventory)
+MAX_RAM_GIB = int(MACHINE["RAM_GIB"])  # from REGION_PA to the end of that range
 KERNEL_ENTRY_VA = 0xFFFFFE0009ED0480
 
 RTC_IO_OFFSET = ARM_IO_SIZE  # child address of the RTC page, just past the device window
 RTC_SIZE = 0x4000
 # More child addresses: the page Apple's PCI bridge takes for an MSI frame, and the USB controller's BAR.
 MSI_IO_OFFSET, MSI_SIZE = ARM_IO_SIZE + 0x10000, 0x4000
-USB_IO_OFFSET, USB_BAR_PA, USB_BAR_SIZE = ARM_IO_SIZE + 0x100000, 0x11300000, 0x100000  # usb_altra.cpp
+USB_IO_OFFSET, USB_BAR_PA, USB_BAR_SIZE = ARM_IO_SIZE + 0x100000, int(MACHINE["USB_BAR_PA"], 0), 0x100000  # usb_altra.cpp
+if USB_BAR_PA % USB_BAR_SIZE:
+    raise SystemExit("the machine's USB BAR is not 1 MiB aligned, as usb_altra.cpp claims")
+
+
+def config_offset(bdf: str) -> int:
+    """Where a PCI function's config space is in its segment's ECAM."""
+    bus, dev, fn = int(bdf[5:7], 16), int(bdf[8:10], 16), int(bdf[11], 16)
+    return bus << 20 | dev << 15 | fn << 12
+
+
+def machine_properties() -> list[tuple[str, bytes]]:
+    """What the Altra kext drivers read from /chosen (altra_machine.hpp)."""
+    u64 = lambda key: struct.pack("<Q", int(MACHINE[key], 0))
+    off = lambda key: struct.pack("<Q", config_offset(MACHINE[key]))
+    return [
+        ("malum-nvme-serial", MACHINE["MACOS_NVME_SERIAL"].encode() + b"\0"),
+        ("malum-nvme-ecam", u64("NVME_ECAM")), ("malum-nvme-smmu", u64("NVME_SMMU")),
+        ("malum-nvme-root-port", off("NVME_ROOT_PORT")), ("malum-nvme-endpoint", off("NVME_ENDPOINT")),
+        ("malum-nvme-root-port-id", u64("NVME_ROOT_PORT_ID")),
+        ("malum-usb-ecam", u64("USB_ECAM")), ("malum-usb-smmu", u64("USB_SMMU")), ("malum-usb-cfg", off("USB")),
+        ("malum-usb-id", u64("USB_ID")), ("malum-usb-bar", u64("USB_BAR_PA")),
+        ("malum-usb-intid", struct.pack("<Q", int(MACHINE["USB_INTID"]))),
+        ("malum-gicd", u64("GICD_PA")), ("malum-boot-mpidr", u64("BOOT_MPIDR")),
+    ]
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
@@ -255,6 +299,8 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
     dt.put(chosen, "random-seed", os.urandom(256))
     dt.put(chosen, "protected-data-access", bytes(4))
     dt.put(chosen, "sepfw-load-at-boot", bytes(4))
+    for name, value in machine_properties():
+        dt.put(chosen, name, value)
     # No SEP or iSC container here. IOKit treats a present property as true even when it is zero.
     dt.nodes["/device-tree/defaults"].pop("has-xart", None)
     dt.nodes["/device-tree/defaults"].pop("force-sep-nonce", None)

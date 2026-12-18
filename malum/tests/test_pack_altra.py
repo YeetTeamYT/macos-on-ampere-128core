@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 XLATE = REPO_ROOT / "malum-xlate"
 sys.path.insert(0, str(XLATE))
+os.environ.setdefault("MALUM_MACHINE", str(REPO_ROOT.parent / "machines" / "astra.conf"))
 
 import pack_altra as pa  # noqa: E402
 
@@ -23,6 +25,25 @@ def fake_kernelcache() -> bytearray:
     for va, fmt, old, _ in pa.KERNEL_PATCHES:
         struct.pack_into(fmt, kc, va - pa.VMA2_VIRT_BASE, old)
     return kc
+
+
+class TestMachine(unittest.TestCase):
+    def test_astra_matches_what_was_compiled_in(self) -> None:
+        """machines/astra.conf gives the addresses the packer and the kext had built in before M10."""
+        self.assertEqual((pa.UART_PA, pa.GICD_PA, pa.GICR_PA, pa.GICR_SIZE), (0x100002600000, 0x100100000000,
+                                                                             0x100100140000, 128 * 0x20000))
+        self.assertEqual((pa.BOOT_MPIDR, pa.BOOT_FRAME, pa.CNTFRQ_HZ), (0x120000, 36, 25_000_000))
+        self.assertEqual((pa.ARM_IO_BASE, pa.REGION_PA, pa.MAX_RAM_GIB, pa.USB_BAR_PA),
+                         (0x100000000000, 0x80100000000, 508, 0x11300000))
+        props = dict(pa.machine_properties())
+        number = lambda name: struct.unpack("<Q", props[name])[0]
+        self.assertEqual(props["malum-nvme-serial"], b"51IF300SFQH1\0")
+        self.assertEqual((number("malum-nvme-ecam"), number("malum-nvme-smmu"), number("malum-nvme-root-port"),
+                          number("malum-nvme-endpoint"), number("malum-nvme-root-port-id")),
+                         (0x3FFFF0000000, 0x3FFFE0000000, 1 << 15, 1 << 20, 0xE1011DEF))
+        self.assertEqual((number("malum-usb-ecam"), number("malum-usb-smmu"), number("malum-usb-cfg"),
+                          number("malum-usb-id"), number("malum-usb-bar"), number("malum-usb-intid")),
+                         (0x27FFF0000000, 0x27FFE0000000, 4 << 20, 0x30421B21, 0x11300000, 148))
 
 
 class TestKernelPatches(unittest.TestCase):

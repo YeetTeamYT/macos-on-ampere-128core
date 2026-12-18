@@ -32,6 +32,8 @@ REQUIRED_KPIS: list[tuple[str, str]] = [
     ("kpi_IOLockFree", "_IOLockFree"),
     ("kpi_IORecursiveLockLock", "_IORecursiveLockLock"),
     ("kpi_IORecursiveLockUnlock", "_IORecursiveLockUnlock"),
+    ("kpi_SecureDTLookupEntry", "_SecureDTLookupEntry"),
+    ("kpi_SecureDTGetProperty", "_SecureDTGetProperty"),
     ("kpi_PE_boot_args", "_PE_boot_args"),
     ("kpi_PE_parse_boot_argn", "_PE_parse_boot_argn"),
     ("kpi_clock_get_uptime", "_clock_get_uptime"),

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Write a machine's config for pack_altra.py from its own Linux: ACPI tables, sysfs and the kernel log.
+
+Run as root on the machine:  machine_conf.py NAME --macos-nvme SERIAL --usb SEG:BUS:DEV.FN > NAME.conf
+The macOS drive and the USB controller are named, never guessed. Everything else is read: MADT (GIC, CPUs),
+SPCR (UART), MCFG (ECAM per PCI segment), IORT (SMMUv3 per segment), /proc/iomem (RAM), sysfs (PCI), and
+the kernel log for the timer frequency and the boot CPU's redistributor frame, which no table records.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import re
+import struct
+import subprocess
+import sys
+
+TABLES = "/sys/firmware/acpi/tables"
+GICR_FRAME_SIZE = 0x20000
+MIN_RAM_GIB = 8
+
+
+def table(name: str) -> bytes:
+    with open(os.path.join(TABLES, name), "rb") as f:
+        return f.read()
+
+
+def madt() -> dict:
+    m = table("APIC")
+    out = {"mpidrs": []}
+    o = 44
+    while o + 2 <= len(m) and m[o + 1] >= 2:
+        kind, length = m[o], m[o + 1]
+        if kind == 0xB and struct.unpack_from("<I", m, o + 12)[0] & 1:  # GICC, enabled
+            out["mpidrs"].append(struct.unpack_from("<Q", m, o + 68)[0])
+        elif kind == 0xC:  # GICD
+            out["gicd"] = struct.unpack_from("<Q", m, o + 8)[0]
+        elif kind == 0xE:  # GICR discovery range
+            out["gicr"], out["gicr_size"] = struct.unpack_from("<QI", m, o + 4)
+        o += length
+    return out
+
+
+def spcr_uart() -> int:
+    s = table("SPCR")
+    if s[40] != 0:  # address space: system memory
+        sys.exit("SPCR's UART is not memory-mapped")
+    return struct.unpack_from("<Q", s, 44)[0]
+
+
+def mcfg() -> dict[int, int]:
+    c = table("MCFG")
+    ecam = {}
+    for o in range(44, len(c) - 15, 16):
+        base, seg, start_bus = struct.unpack_from("<QHB", c, o)
+        if start_bus != 0:
+            sys.exit(f"segment {seg}'s ECAM starts at bus {start_bus}; only bus 0 is handled")
+        ecam[seg] = base
+    return ecam
+
+
+def iort_smmus() -> dict[int, int]:
+    """The SMMUv3 each PCI segment's root complex maps through."""
+    t = table("IORT")
+    count, first = struct.unpack_from("<II", t, 36)
+    nodes, o = {}, first
+    for _ in range(count):
+        nodes[o] = t[o]
+        o += struct.unpack_from("<H", t, o + 1)[0]
+    smmu = {}
+    for o, kind in nodes.items():
+        if kind != 2:  # root complex
+            continue
+        nmap, ref = struct.unpack_from("<II", t, o + 8)
+        seg = struct.unpack_from("<I", t, o + 28)[0]
+        for k in range(nmap):
+            out = struct.unpack_from("<I", t, o + ref + 20 * k + 12)[0]
+            if nodes.get(out) == 4:  # SMMUv3
+                smmu[seg] = struct.unpack_from("<Q", t, out + 16)[0]
+    return smmu
+
+
+def largest_ram() -> tuple[int, int]:
+    best = (0, 0)
+    with open("/proc/iomem") as f:
+        for line in f:
+            m = re.match(r"\s*([0-9a-f]+)-([0-9a-f]+) : System RAM$", line)
+            if m:
+                lo, hi = int(m[1], 16), int(m[2], 16) + 1
+                best = max(best, (hi - lo, lo))
+    if not best[0]:
+        sys.exit("no System RAM in /proc/iomem (run as root)")
+    return best[1], best[0]
+
+
+def kernel_log() -> str:
+    try:
+        return subprocess.run(["journalctl", "-k", "-b", "0", "--no-pager"], capture_output=True, text=True).stdout
+    except OSError:
+        return subprocess.run(["dmesg"], capture_output=True, text=True).stdout
+
+
+def pci(bdf: str) -> str:
+    path = f"/sys/bus/pci/devices/{bdf}"
+    if not os.path.isdir(path):
+        sys.exit(f"no PCI device {bdf}")
+    return path
+
+
+def read(path: str) -> str:
+    with open(path) as f:
+        return f.read().strip()
+
+
+def pci_id(path: str) -> int:
+    return int(read(path + "/device"), 16) << 16 | int(read(path + "/vendor"), 16)
+
+
+def parse_bdf(bdf: str) -> tuple[int, int, int, int]:
+    m = re.fullmatch(r"([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})\.([0-7])", bdf)
+    if not m:
+        sys.exit(f"not a PCI address: {bdf}")
+    return int(m[1], 16), int(m[2], 16), int(m[3], 16), int(m[4])
+
+
+def nvme_by_serial(serial: str) -> str:
+    found = [n for n in os.listdir("/sys/class/nvme") if read(f"/sys/class/nvme/{n}/serial") == serial]
+    if len(found) != 1:
+        sys.exit(f"need exactly one NVMe with serial {serial}, found {len(found)}")
+    with open("/proc/mounts") as f:
+        mounted = {line.split()[0].rsplit("/", 1)[-1] for line in f}
+    for blk in os.listdir(f"/sys/class/nvme/{found[0]}"):
+        if not re.fullmatch(found[0] + r"n\d+", blk):
+            continue
+        for part in [blk] + [p for p in os.listdir(f"/sys/class/block/{blk}") if p.startswith(blk + "p")]:
+            if part in mounted or os.listdir(f"/sys/class/block/{part}/holders"):
+                sys.exit(f"the drive with serial {serial} is in use by this Linux ({part})")
+    return os.path.basename(os.path.realpath(f"/sys/class/nvme/{found[0]}/device"))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("name")
+    ap.add_argument("--macos-nvme", required=True, metavar="SERIAL", help="the drive macOS may use, by serial")
+    ap.add_argument("--usb", required=True, metavar="BDF", help="the xHCI controller to give macOS")
+    args = ap.parse_args()
+
+    gic = madt()
+    if not gic.get("gicd") or not gic.get("gicr") or not gic["mpidrs"]:
+        sys.exit("MADT has no GICD, GICR range or enabled CPUs")
+    log = kernel_log()
+    m = re.search(r"CPU0: found redistributor ([0-9a-f]+) region \d+:0x([0-9a-f]+)", log)
+    t = re.search(r"arch_timer: cp15 timers? running at ([0-9.]+)MHz", log)
+    if not m or not t:
+        sys.exit("the kernel log has lost its boot messages; reboot Linux and run again")
+    boot_mpidr, boot_gicr = int(m[1], 16), int(m[2], 16)
+    if boot_mpidr != gic["mpidrs"][0] or (boot_gicr - gic["gicr"]) % GICR_FRAME_SIZE:
+        sys.exit("the boot CPU in the kernel log does not match the MADT")
+    ram_pa, ram_size = largest_ram()
+    if ram_size >> 30 < MIN_RAM_GIB:
+        sys.exit("the largest RAM range is too small")
+    ecam, smmu = mcfg(), iort_smmus()
+
+    nvme_ep = nvme_by_serial(args.macos_nvme)
+    nvme_rp = os.path.basename(os.path.dirname(os.path.realpath(pci(nvme_ep))))
+    usb = pci(args.usb)
+    if read(usb + "/class") != "0x0c0330":
+        sys.exit(f"{args.usb} is not an xHCI controller")
+    bar = int(read(usb + "/resource").split()[0], 16)
+    irq = read(usb + "/irq")
+    intid = int(read(f"/sys/kernel/irq/{irq}/hwirq"))
+
+    v = {
+        "UART_PA": spcr_uart(), "GICD_PA": gic["gicd"], "GICR_PA": gic["gicr"], "GICR_SIZE": gic["gicr_size"],
+        "CPUS": len(gic["mpidrs"]), "BOOT_MPIDR": boot_mpidr, "BOOT_FRAME": (boot_gicr - gic["gicr"]) // GICR_FRAME_SIZE,
+        "CNTFRQ_HZ": round(float(t[1]) * 1e6), "RAM_PA": ram_pa, "RAM_GIB": ram_size >> 30,
+        "MACOS_NVME_SERIAL": args.macos_nvme, "NVME_ROOT_PORT": nvme_rp, "NVME_ENDPOINT": nvme_ep,
+        "NVME_ROOT_PORT_ID": pci_id(pci(nvme_rp)), "USB": args.usb, "USB_ID": pci_id(usb), "USB_BAR_PA": bar,
+        "USB_INTID": intid,
+    }
+    for key, bdf in (("NVME", nvme_ep), ("USB", args.usb)):
+        seg = parse_bdf(bdf)[0]
+        if seg not in ecam or seg not in smmu:
+            sys.exit(f"segment {seg} has no ECAM or SMMUv3 in ACPI")
+        v[key + "_ECAM"], v[key + "_SMMU"] = ecam[seg], smmu[seg]
+    if parse_bdf(nvme_rp)[0] != parse_bdf(nvme_ep)[0]:
+        sys.exit("the NVMe's root port is on another segment")
+
+    print(f"# {args.name}: written by machine_conf.py on {datetime.date.today()} from ACPI, sysfs and the kernel log")
+    for key, val in v.items():
+        print(f"{key}={val:#x}" if isinstance(val, int) and key not in ("CPUS", "BOOT_FRAME", "CNTFRQ_HZ", "RAM_GIB",
+                                                                             "USB_INTID") else f"{key}={val}")
+
+
+if __name__ == "__main__":
+    main()
