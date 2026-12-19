@@ -1,40 +1,85 @@
 #!/bin/bash
-# Build PectinPolaris.bundle (the compute-only Metal device for Polaris GPUs)
-# and polaris-metal-test on the Mac, into build/polaris-metal.
-#
-# The bundle's blit kernels come from pectin-aco (tools/graphics/amdgpu/aco),
-# which must be built first; its libpaco.a (the same compiler as a library)
-# is linked in for compute pipelines, with the Mesa archives it lists and a
-# static LLVM, as graphics/metal does for PectinMetal.
-#
-# Like PectinMetal, the bundle is linked by ld64.lld and gets an arm64e slice
-# from graphics/metal/packaging (the arm64 code relabelled, no pointer
-# authentication), so arm64e processes can load it. Ad hoc signed: platform
-# processes need its CDHashes in the kernel's trust cache, which kernel/build.py
-# adds when this bundle exists (rebuild the kernel after rebuilding it).
-# Metal loads it from /Library/GPUBundles/PectinPolaris.bundle.
+# SPDX-License-Identifier: MIT
+# Builds the PectinPolaris Metal bundle for macOS on the Astra's Linux, without Apple's SDK.
+# - pectin's Mesa (ACO, NIR) and air2nir are cross-compiled with astra-gpu's zig and LLVM 21 (W).
+# - The Metal device is pectin's device.m against the declarations in sdk/.
+# - The fill and copy kernels come from pectin-aco.
+# Usage: build.sh W ACO_BUILD OUT  (W: astra-gpu's work directory; ACO_BUILD: pectin-aco's, already built)
 set -euo pipefail
-PROJECT="$(cd "$(dirname "$0")/../.." && pwd)"
-HERE="$PROJECT/graphics/polaris"
-OUT="$PROJECT/build/polaris-metal"
-ACO="$PROJECT/build/pectin-aco/pectin-aco"
-PACO="$PROJECT/build/pectin-aco/libpaco.a"
-LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
-BUNDLE="$OUT/PectinPolaris.bundle"
-mkdir -p "$OUT" "$BUNDLE/Contents/MacOS"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PECTIN="$(cd "$HERE/.." && pwd)"
+W="$(cd "$1" && pwd)"
+ACO="$(cd "$2" && pwd)"
+mkdir -p "$3"
+OUT="$(cd "$3" && pwd)"
+MESA="$ACO/mesa" # pectin-aco's tree, with pectin's patches applied
+BUILD="$OUT/mesa-macos"
 
-for f in "$ACO" "$PACO" "$PROJECT/build/pectin-aco/mesa.libs"; do
-    test -e "$f" || { echo "Missing $f: run tools/graphics/amdgpu/aco/build.sh first" >&2; exit 1; }
-done
-"$ACO" --builtin fill_buffer -o "$OUT/fill.paco"
-"$ACO" --builtin copy_bytes -o "$OUT/copy.paco"
-python3 - "$OUT" <<'EOF'
-import sys
+# pectin's macOS settings: its compat headers, and addrlib's portable build (HAVE_TSERVER).
+cat > "$OUT/pectin.ini" <<I
+[built-in options]
+c_args = ['-I$PECTIN/mesa/compat/include', '-DHAVE_TSERVER']
+cpp_args = ['-I$PECTIN/mesa/compat/include', '-DHAVE_TSERVER']
+objc_args = ['-I$PECTIN/mesa/compat/include']
+I
+if [ ! -f "$BUILD/build.ninja" ]; then
+  meson setup "$BUILD" "$MESA" --cross-file "$W/cross.ini" --cross-file "$OUT/pectin.ini" --wrap-mode=nodownload \
+    -Dbuildtype=release -Db_ndebug=true -Damd-compiler=true -Damd-use-llvm=false \
+    -Dvulkan-drivers=broadcom -Dgallium-drivers= -Dllvm=disabled -Dplatforms= \
+    -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=false -Dgles1=disabled -Dgles2=disabled \
+    -Dvulkan-layers= -Dtools= -Dzstd=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+    -Dlibunwind=disabled -Dlmsensors=disabled -Dvalgrind=disabled -Dbuild-tests=false \
+    -Dvideo-codecs= -Dperfetto=false > "$OUT/mesa-setup.log"
+fi
+LIBS=(src/amd/compiler/libaco.a src/amd/common/libamd_common.a src/amd/addrlib/libaddrlib.a src/compiler/nir/libnir.a
+      src/compiler/libcompiler.a src/util/libmesa_util.a src/util/blake3/libblake3.a src/c11/impl/libmesa_util_c11.a)
+ninja -C "$BUILD" "${LIBS[@]}" > "$OUT/mesa-build.log"
+echo "built pectin's Mesa for macOS in $BUILD"
+
+# libpaco: air2nir and pectin-aco's compile step, for macOS, with Mesa's own -D flags.
+CC="$W/bin/mac-cc"
+CXX="$W/bin/mac-c++"
+mapfile -t DEFS < <(python3 - "$BUILD/compile_commands.json" <<'PY'
+import json, shlex, sys
+for e in json.load(open(sys.argv[1])):
+    if "src/amd/common/ac_" in e["file"] and e["file"].endswith(".c"):
+        args = e.get("arguments") or shlex.split(e["command"])
+        print("\n".join(a for a in args if a.startswith("-D")))
+        break
+PY
+)
+INC=(-I"$PECTIN/mesa/compat/include" -I"$PECTIN/compiler" -I"$PECTIN/v3d" -I"$PECTIN/amdgpu"
+     -I"$MESA/include" -I"$MESA/src" -I"$MESA/src/compiler" -I"$MESA/src/compiler/nir" -I"$MESA/src/gallium/include"
+     -I"$MESA/src/mesa" -I"$MESA/src/amd" -I"$MESA/src/amd/common" -I"$MESA/src/amd/common/nir"
+     -I"$MESA/src/amd/compiler" -I"$BUILD/src" -I"$BUILD/src/compiler" -I"$BUILD/src/compiler/nir"
+     -I"$BUILD/src/amd/common" -I"$BUILD/src/amd/compiler")
+LLVM_INC=($("$W/bin/mac-llvm-config" --cppflags))
+CFLAGS=(-O2 -g -std=gnu11 -Wall -Wno-unused-function -Wno-missing-field-initializers "${DEFS[@]}" "${INC[@]}")
+OBJ="$OUT/obj"
+mkdir -p "$OBJ"
+"$CC" "${CFLAGS[@]}" "${LLVM_INC[@]}" -c "$PECTIN/compiler/air2nir.c" -o "$OBJ/air2nir.o"
+"$CXX" -O2 -g -std=c++17 -fno-rtti -fno-exceptions -DNDEBUG "${LLVM_INC[@]}" \
+    -c "$PECTIN/compiler/air2nir_passes.cpp" -o "$OBJ/air2nir_passes.o"
+"$CC" "${CFLAGS[@]}" -c "$MESA/src/amd/common/amdgpu_devices.c" -o "$OBJ/amdgpu_devices.o"
+"$CC" "${CFLAGS[@]}" -c "$PECTIN/amdgpu/aco/paco_compile.c" -o "$OBJ/paco_compile.o"
+rm -f "$OUT/libpaco.a"
+"$W/bin/mac-ar" rcs "$OUT/libpaco.a" "$OBJ"/{paco_compile,air2nir,air2nir_passes,amdgpu_devices}.o
+printf '%s\n' "${LIBS[@]/#/$BUILD/}" > "$OUT/mesa.libs"
+echo "built $OUT/libpaco.a"
+
+# The bundle: pectin's device.m against sdk/, linked by ld64.lld with zig's own libc++ (as astra-gpu's builds use),
+# exporting only the device class so its static LLVM and libc++ stay out of other images' way.
+Z="$W/zig/ziglang"
+LD64=/usr/lib/llvm-21/bin/ld64.lld
+python3 - "$ACO" "$OUT" <<'PY'
+import subprocess, sys
 from pathlib import Path
-out = Path(sys.argv[1])
-lines = ["/* Generated by graphics/polaris/build.sh from pectin-aco output; do not edit. */"]
-for name, file in [("kPolarisFillPaco", "fill.paco"), ("kPolarisCopyPaco", "copy.paco")]:
-    data = (out / file).read_bytes()
+aco, out = Path(sys.argv[1]), Path(sys.argv[2])
+lines = ["/* Generated by polaris/build.sh from pectin-aco's built-in kernels; do not edit. */"]
+for name, kernel in [("kPolarisFillPaco", "fill_buffer"), ("kPolarisCopyPaco", "copy_bytes")]:
+    f = out / f"{kernel}.paco"
+    subprocess.run([str(aco / "pectin-aco"), "--builtin", kernel, "-o", str(f)], check=True, stdout=subprocess.DEVNULL)
+    data = f.read_bytes()
     assert len(data) % 4 == 0
     words = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
     lines.append(f"static const uint32_t {name}[] = {{")
@@ -42,9 +87,26 @@ for name, file in [("kPolarisFillPaco", "fill.paco"), ("kPolarisCopyPaco", "copy
         lines.append("    " + ", ".join(f"0x{w:08x}" for w in words[i:i + 8]) + ",")
     lines.append("};")
 (out / "kernels.h").write_text("\n".join(lines) + "\n")
-EOF
-
-cat > "$BUNDLE/Contents/Info.plist" <<EOF
+PY
+OBJC=(-fobjc-runtime=macosx-15.0 -fblocks -O2 -g -std=gnu11 -I"$HERE/sdk" -I"$OUT" -I"$PECTIN/amdgpu")
+"$CC" "${OBJC[@]}" -fno-objc-arc -c "$HERE/device.m" -o "$OBJ/device.o"
+"$CC" "${OBJC[@]}" -fobjc-arc -c "$HERE/polaris_metal_test.m" -o "$OBJ/polaris_metal_test.o"
+# zig names the libc++ it builds for macOS only in its own link line.
+echo 'int pectin_libcxx;' > "$OBJ/libcxx.cpp"
+mapfile -t CXXLIBS < <("$Z/zig" build-lib -dynamic -O ReleaseFast -target aarch64-macos.15.0 -lc++ \
+    "$OBJ/libcxx.cpp" -femit-bin="$OBJ/libcxx.dylib" --verbose-link 2>&1 | tr ' ' '\n' | grep -E 'libc\+\+(abi)?\.a$')
+# zig's libSystem stub names arm64 "arm64e.x1", which lld 21 doesn't know.
+sed 's/arm64e\.x1-/arm64-/g' "$Z/lib/libc/darwin/libSystem.tbd" > "$OBJ/libSystem.tbd"
+STUBS=("$OBJ/libSystem.tbd" "$HERE"/sdk/{Foundation,Metal,IOKit,CoreFoundation,libobjc}.tbd)
+BUNDLE="$OUT/PectinPolaris.bundle"
+rm -rf "$BUNDLE"
+mkdir -p "$BUNDLE/Contents/MacOS"
+mapfile -t MESA_LIBS < "$OUT/mesa.libs"
+"$LD64" -arch arm64 -platform_version macos 15.0 15.0 -fixup_chains -bundle -adhoc_codesign \
+    "$OBJ/device.o" "$OUT/libpaco.a" "${MESA_LIBS[@]}" "$W"/llvm/lib/*.a "${CXXLIBS[@]}" "$W/zlib/libz.tbd" "${STUBS[@]}" \
+    -exported_symbol '_OBJC_CLASS_$_PectinPolarisDevice' -exported_symbol '_OBJC_METACLASS_$_PectinPolarisDevice' \
+    -o "$BUNDLE/Contents/MacOS/PectinPolaris"
+cat > "$BUNDLE/Contents/Info.plist" <<I
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -65,48 +127,7 @@ cat > "$BUNDLE/Contents/Info.plist" <<EOF
     <string>PectinPolarisDevice</string>
 </dict>
 </plist>
-EOF
-
-# Minimum macOS: 26, the version Homebrew's static LLVM libraries are built
-# for (with 15 here, ld64.lld warned once per LLVM object file). The code may
-# well run on older macOS versions, but it is only tested on macOS 27.
-MACOS_MIN=26.0
-COMMON=(-arch arm64 -mmacosx-version-min=$MACOS_MIN -O2 -g -Wall -Wextra -Wno-unused-parameter)
-LD64_LLD="${PECTIN_LD64_LLD:-/opt/homebrew/opt/lld/bin/ld64.lld}"
-test -x "$LD64_LLD" || { echo "Missing $LD64_LLD (brew install lld)" >&2; exit 1; }
-SDK="$(xcrun --sdk macosx --show-sdk-path)"
-RT="$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.osx.a"
-# Plain objc_msgSend calls: lld can't synthesize objc_msgSendClass stubs.
-OBJC_FLAGS=(-fno-objc-msgsend-selector-stubs)
-if xcrun clang -fno-objc-msgsend-class-selector-stubs -x objective-c -c /dev/null -o /dev/null 2>/dev/null; then
-    OBJC_FLAGS+=(-fno-objc-msgsend-class-selector-stubs)
-fi
-xcrun clang "${COMMON[@]}" -c "$PROJECT/graphics/compiler/mfcs_zstd_stubs.c" -o "$OUT/zstd_stubs.o"
-xcrun clang "${COMMON[@]}" -fno-objc-arc "${OBJC_FLAGS[@]}" -I"$OUT" -I"$PROJECT/tools/graphics/amdgpu" \
-    -c "$HERE/device.m" -o "$OUT/device.o"
-# One path per line, and Pectin checkouts have no spaces (bash 3.2: no mapfile).
-MESA_LIBS=($(cat "$PROJECT/build/pectin-aco/mesa.libs"))
-LLVM_LIBS=($("$LLVM_CONFIG" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target))
-# _MTLDevice is Metal's private device base class: not in the SDK's stubs,
-# so it is looked up when the bundle loads into a process that has Metal.
-# Only the device class is exported. Metal loads PectinMetal into the same
-# process, with its own static LLVM and Mesa: exported weak C++ definitions
-# would be coalesced across the two bundles by dyld.
-"$LD64_LLD" -arch arm64 -platform_version macos $MACOS_MIN $MACOS_MIN -fixup_chains -bundle -syslibroot "$SDK" \
-    "$OUT/device.o" "$PACO" "${MESA_LIBS[@]}" "$OUT/zstd_stubs.o" -L"$("$LLVM_CONFIG" --libdir)" "${LLVM_LIBS[@]}" \
-    -framework Foundation -framework Metal -framework IOKit -framework CoreFoundation \
-    -lc++ -lz -lexpat -lSystem "$RT" \
-    -U '_OBJC_CLASS_$__MTLDevice' -U '_OBJC_METACLASS_$__MTLDevice' \
-    -exported_symbol '_OBJC_CLASS_$_PectinPolarisDevice' -exported_symbol '_OBJC_METACLASS_$_PectinPolarisDevice' \
-    -o "$OUT/PectinPolaris.arm64"
-xcrun clang++ -std=c++20 -Wall -Wextra -Werror "$PROJECT/graphics/metal/packaging/slice.cpp" -o "$OUT/prepare-slice"
-"$OUT/prepare-slice" "$OUT/PectinPolaris.arm64" "$OUT/PectinPolaris.arm64e"
-rm -f "$BUNDLE/Contents/MacOS/PectinPolaris"
-xcrun lipo -create "$OUT/PectinPolaris.arm64" "$OUT/PectinPolaris.arm64e" -output "$BUNDLE/Contents/MacOS/PectinPolaris"
-codesign --force --sign - --timestamp=none "$BUNDLE"
-codesign --verify --strict --all-architectures "$BUNDLE"
-
-xcrun clang "${COMMON[@]}" -fobjc-arc "$HERE/polaris_metal_test.m" \
-    -framework Foundation -framework Metal -framework IOKit -o "$OUT/polaris-metal-test"
-codesign --force --sign - "$OUT/polaris-metal-test"
+I
+"$LD64" -arch arm64 -platform_version macos 15.0 15.0 -fixup_chains -execute -adhoc_codesign \
+    "$OBJ/polaris_metal_test.o" "${STUBS[@]}" -o "$OUT/polaris-metal-test"
 echo "built $BUNDLE and $OUT/polaris-metal-test"

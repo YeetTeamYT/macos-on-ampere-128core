@@ -53,8 +53,8 @@
 #include <string.h>
 
 #include "kernels.h" /* kPolarisFillPaco, kPolarisCopyPaco: PACO files (tools/graphics/amdgpu/paco.h) */
-#include "../../tools/graphics/amdgpu/paco.h"
-#include "../../tools/graphics/amdgpu/aco/paco_compile.h"
+#include "paco.h"
+#include "aco/paco_compile.h"
 
 @interface _MTLDevice : NSObject
 @end
