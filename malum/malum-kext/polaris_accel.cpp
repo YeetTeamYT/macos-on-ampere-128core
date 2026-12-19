@@ -198,18 +198,36 @@ IOReturn wait(Accel *a, uint32_t seq, uint64_t timeoutUs, uint64_t *last) {
     }
 }
 
+// Writes through the BAR wait in the HDP until this; the display engine reads VRAM behind it.
+void flush_hdp(void *ctx) {
+    auto *a = static_cast<Accel *>(ctx);
+    wr(a, kHdpFlush, 1);
+    (void)rd(a, kHdpFlush);
+}
+
 IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *,
                        OSObject *, void *) {
     Accel *a = owner(self);
-    static constexpr uint8_t kIn[] = {0, 2, 2, 8, 1, 1, 0}, kOut[] = {7, 1, 1, 0, 1, 0, 7};
-    if (!args || selector > 6 || args->scalarInputCount < kIn[selector] ||
+    static constexpr uint8_t kIn[] = {0, 2, 2, 8, 1, 1, 0, 4}, kOut[] = {7, 1, 1, 0, 1, 0, 7, 0};
+    if (!args || selector > 7 || args->scalarInputCount < kIn[selector] ||
         (kOut[selector] && (!args->scalarOutput || args->scalarOutputCount < kOut[selector])))
         return kIOReturnBadArgument;
     const uint64_t *in = args->scalarInput;
     uint64_t *out = args->scalarOutput;
-    if (selector == 3 && !is_root(self)) return kIOReturnNotPrivileged;
-    if (selector && selector != 3 && selector != 6 && !a->ready) return kIOReturnNotReady;
+    if ((selector == 3 || selector == 7) && !is_root(self)) return kIOReturnNotPrivileged;
+    if (selector && selector != 3 && selector < 6 && !a->ready) return kIOReturnNotReady;
     args->scalarOutputCount = kOut[selector];
+    if (selector == 7) {
+        // The display needs no ring: pectin-amdgpu modeset programs it from user space.
+        const uint64_t offset = in[0], width = in[1], height = in[2], pitch = in[3];
+        if (width && (offset % 8 || pitch % 8 || width > pitch / 4 || height > 4096 ||
+                      offset + pitch * height > a->vramBytes))
+            return kIOReturnBadArgument;
+        return altra::display::mirror(width ? a->vramCpu + offset : 0, uint32_t(width), uint32_t(height),
+                                      uint32_t(pitch), flush_hdp, a)
+                   ? kIOReturnSuccess
+                   : kIOReturnNoMemory;
+    }
     if (selector == 6) {
         const uint64_t ids[7] = {a->device, a->revision, a->subsystem & 0xffffu, a->subsystem >> 16, a->romBytes,
                                  a->regsBytes, a->vramBytes};

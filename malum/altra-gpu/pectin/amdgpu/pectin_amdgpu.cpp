@@ -1057,6 +1057,28 @@ Scanout current_scanout(const Device &d) {
     return {W, H, pitch, reinterpret_cast<volatile uint32_t *>(d.vram + surface)};
 }
 
+#ifdef PECTIN_MALUM
+// The Astra: the kernel copies its screen into the surface CRTC 0 scans out, next to the VGA (the accelerator's MIRROR).
+int mirror(const Device &d, bool on) {
+    uint64_t in[4] = {0, 0, 0, 0};
+    if (on) {
+        const Scanout so = current_scanout(d);
+        in[0] = uint64_t(reinterpret_cast<uintptr_t>(so.fb) - reinterpret_cast<uintptr_t>(d.vram));
+        in[1] = so.W;
+        in[2] = so.H;
+        in[3] = uint64_t(so.pitch) * 4;
+    }
+    const io_connect_t conn = open_accelerator();
+    const kern_return_t kr = IOConnectCallScalarMethod(conn, 7, in, 4, nullptr, nullptr);
+    IOServiceClose(conn);
+    if (kr != KERN_SUCCESS) die("MIRROR failed: 0x%x (a kernel without it?)", kr);
+    if (on) printf("The kernel now copies the screen to %llux%llu at VRAM +%llu MiB\n", (unsigned long long)in[1],
+                   (unsigned long long)in[2], (unsigned long long)(in[0] >> 20));
+    else printf("The kernel no longer copies the screen to the card\n");
+    return 0;
+}
+#endif
+
 int play(const Device &d, const Video &v) {
     const Scanout so = current_scanout(d);
     const uint32_t W = so.W, H = so.H, pitch = so.pitch;
@@ -1193,6 +1215,7 @@ void usage() {
             "usage: sudo pectin-amdgpu [options] info|modeset|pattern|off\n"
             "       sudo pectin-amdgpu play FILE|- [--size WxH] [--fps N] [--gray]\n"
             "       sudo pectin-amdgpu desktop [--fps N] [--left]   (macOS: extend the desktop onto the card)\n"
+            "       sudo pectin-amdgpu mirror | mirror-off   (the Astra, after modeset: show its screen on the card)\n"
             "       sudo pectin-amdgpu gfx-status | gfx-test [--fw DIR] [--chip NAME]\n"
             "       sudo pectin-amdgpu run-kernel FILE.paco [--check fill-buffer] [--fw DIR] [--chip NAME]\n"
             "       sudo pectin-amdgpu gfx-init [--fw DIR] [--chip NAME] [--no-pm]   (start the GPU with power management,\n"
@@ -1270,7 +1293,7 @@ int main(int argc, char **argv) {
     const std::string cmd = command;
     if (cmd != "info" && cmd != "modeset" && cmd != "pattern" && cmd != "off" && cmd != "play" &&
         cmd != "desktop" && cmd != "gfx-status" && cmd != "gfx-test" && cmd != "run-kernel" && cmd != "gfx-init" &&
-        cmd != "client-run" && cmd != "clocks" && cmd != "post")
+        cmd != "client-run" && cmd != "clocks" && cmd != "post" && cmd != "mirror" && cmd != "mirror-off")
         usage();
     if ((cmd == "play" || cmd == "run-kernel" || cmd == "client-run") != (video.path != nullptr)) usage();
     if (cmd == "client-run") return client_run_kernel(video.path, check);
@@ -1353,6 +1376,15 @@ int main(int argc, char **argv) {
 #else
         (void)left;
         die("desktop needs macOS");
+#endif
+    }
+    if (cmd == "mirror" || cmd == "mirror-off") {
+#ifdef PECTIN_MALUM
+        const int r = mirror(dev, cmd == "mirror");
+        atom::destroy(ctx);
+        return r;
+#else
+        die("mirror needs the Astra's kernel");
 #endif
     }
     if (cmd == "play") {

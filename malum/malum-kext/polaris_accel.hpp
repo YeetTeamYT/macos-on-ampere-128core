@@ -30,13 +30,15 @@
  *   5 FREE:    in[0] VRAM offset ALLOC returned
  *   6 IDS:     out[0] PCI device, [1] revision, [2] subsystem vendor, [3] subsystem, [4] ROM copy bytes,
  *              [5] register BAR bytes, [6] VRAM aperture bytes (the Astra: pectin-amdgpu's macOS backend)
+ *   7 MIRROR:  root only. in[0] aperture offset of a linear XRGB8888 surface the card scans out, [1] width,
+ *              [2] height, [3] bytes per row: the Astra's display copies its frames there too. Width 0 stops it
  * A new HANDOFF forgets all allocations.
  * clientMemoryForType(0): the VRAM aperture, write-combined; (1) the register BAR, uncached, root only;
  * (2) the kext's copy of the option ROM.
  *
  * On the Astra the kext lists the card (gpu_pci_altra.cpp) and pectin-amdgpu, as root, posts it and loads its
- * firmware through types 1 and 2 before the handoff. The service is an IOAccelerator with no Metal plug-in yet, so
- * WindowServer keeps Malum's own device and the VGA output.
+ * firmware through types 1 and 2 before the handoff. The service is an IOAccelerator, never an IOGPU, and its Metal
+ * device (PectinPolaris) is headless, so WindowServer keeps Malum's own device and the VGA output.
  */
 
 #include "vma2_kpi.hpp"
@@ -56,3 +58,11 @@ void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regs
              uint32_t romBytes) noexcept;
 
 } // namespace pectin::pci::polaris
+
+namespace altra::display {
+// Also copies the Astra's screen to `width` x `height` pixels at CPU physical address `phys`, `pitch` bytes per row
+// (graphics_altra.cpp), calling flush(ctx) after each pass that wrote something; phys 0 stops. False when the copy
+// cannot be set up.
+bool mirror(uint64_t phys, uint32_t width, uint32_t height, uint32_t pitch, void (*flush)(void *),
+            void *ctx) noexcept;
+} // namespace altra::display
