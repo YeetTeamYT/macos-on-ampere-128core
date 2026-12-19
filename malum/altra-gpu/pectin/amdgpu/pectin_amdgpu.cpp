@@ -37,7 +37,14 @@
 #include <string>
 #include <vector>
 
-#ifdef __APPLE__
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
+#if defined(__APPLE__) && defined(PECTIN_MALUM)
+#include "malum_iokit.h"
+#elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
@@ -221,6 +228,36 @@ void card_wr(void *cookie, uint32_t reg, uint32_t value) { static_cast<Device *>
 }
 
 #ifdef __APPLE__
+#ifdef PECTIN_MALUM
+io_connect_t open_accelerator();
+// The Astra's kext (malum-kext/polaris_accel.cpp): selector 6 gives the IDs and sizes, memory type 1 the register
+// BAR (root only), 2 the kext's copy of the option ROM and 0 the VRAM aperture.
+void open_hardware(Device &dev) {
+    const io_connect_t conn = open_accelerator();
+    uint64_t ids[7] = {};
+    uint32_t n = 7;
+    if (IOConnectCallScalarMethod(conn, 6, nullptr, 0, ids, &n) != KERN_SUCCESS) die("IDS failed");
+    dev.deviceId = uint16_t(ids[0]);
+    dev.revision = uint8_t(ids[1]);
+    dev.subsystemVendor = uint16_t(ids[2]);
+    dev.subsystemId = uint16_t(ids[3]);
+    auto map = [&](uint32_t type, const char *what, uint64_t &size) -> void * {
+        mach_vm_address_t addr = 0;
+        mach_vm_size_t sz = 0;
+        if (IOConnectMapMemory64(conn, type, mach_task_self(), &addr, &sz, kIOMapAnywhere) != KERN_SUCCESS)
+            die("could not map the %s (the registers need root)", what);
+        size = sz;
+        return reinterpret_cast<void *>(addr);
+    };
+    uint64_t romSize = 0;
+    dev.regs = static_cast<volatile uint32_t *>(map(1, "register BAR", dev.regsSize));
+    dev.vram = static_cast<volatile uint8_t *>(map(0, "VRAM aperture", dev.vramSize));
+    const auto *rom = static_cast<const uint8_t *>(map(2, "option ROM copy", romSize));
+    dev.rom.assign(rom, rom + std::min<uint64_t>(romSize, ids[4]));
+    printf("Mapped the register BAR (%llu KiB), VRAM aperture (%llu MiB) and ROM (%zu bytes)\n",
+           (unsigned long long)dev.regsSize >> 10, (unsigned long long)dev.vramSize >> 20, dev.rom.size());
+}
+#else
 uint64_t cf_number(CFDictionaryRef dict, const char *key) {
     CFStringRef k = CFStringCreateWithCString(nullptr, key, kCFStringEncodingUTF8);
     auto n = static_cast<CFNumberRef>(CFDictionaryGetValue(dict, k));
@@ -301,6 +338,7 @@ void open_hardware(Device &dev) {
     printf("Mapped BAR%d registers (%llu KiB) and BAR%d VRAM aperture (%llu MiB)\n", regsBar,
            (unsigned long long)dev.regsSize >> 10, vramBar, (unsigned long long)dev.vramSize >> 20);
 }
+#endif
 
 // PectinPolarisAccelerator (drivers/pci/polaris_accel.hpp): any user can open it.
 io_connect_t open_accelerator() {
@@ -367,7 +405,58 @@ int client_run_kernel(const char *path, const char *check) {
     return pectin::amdgpu::gfx_client_run_kernel(bus, path, check);
 }
 #else
+#ifdef __linux__
+// Linux test backend (Astra): the card at PECTIN_PCI (DDDD:BB:DD.F) with no driver bound, BARs through sysfs.
+void *map_sysfs(const std::string &path, uint64_t &size) {
+    const int fd = ::open(path.c_str(), O_RDWR | O_SYNC);
+    if (fd < 0) die("open %s: %s", path.c_str(), strerror(errno));
+    struct stat st{};
+    fstat(fd, &st);
+    size = uint64_t(st.st_size);
+    void *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    ::close(fd);
+    if (p == MAP_FAILED) die("mmap %s: %s", path.c_str(), strerror(errno));
+    return p;
+}
+void open_hardware(Device &dev) {
+    const char *pci = getenv("PECTIN_PCI");
+    if (!pci) die("set PECTIN_PCI to the card's address, e.g. 0004:01:00.0");
+    const std::string base = std::string("/sys/bus/pci/devices/") + pci + "/";
+    uint8_t cfg[64] = {};
+    FILE *f = fopen((base + "config").c_str(), "rb");
+    if (!f || fread(cfg, 1, sizeof cfg, f) != sizeof cfg) die("could not read %sconfig", base.c_str());
+    fclose(f);
+    dev.deviceId = uint16_t(cfg[2] | cfg[3] << 8);
+    dev.revision = cfg[8];
+    dev.subsystemVendor = uint16_t(cfg[0x2c] | cfg[0x2d] << 8);
+    dev.subsystemId = uint16_t(cfg[0x2e] | cfg[0x2f] << 8);
+    const char *romFile = getenv("PECTIN_ROM");
+    if (romFile) {
+        f = fopen(romFile, "rb");
+    } else {
+        FILE *en = fopen((base + "rom").c_str(), "w");
+        if (en) fputs("1", en), fclose(en);
+        f = fopen((base + "rom").c_str(), "rb");
+    }
+    if (f) {
+        uint8_t buf[65536];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) dev.rom.insert(dev.rom.end(), buf, buf + n);
+        fclose(f);
+    }
+    if (!romFile) {
+        FILE *en = fopen((base + "rom").c_str(), "w");
+        if (en) fputs("0", en), fclose(en);
+    }
+    if (dev.rom.size() < 512 || dev.rom[0] != 0x55 || dev.rom[1] != 0xaa) die("no option ROM (set PECTIN_ROM)");
+    dev.regs = static_cast<volatile uint32_t *>(map_sysfs(base + "resource5", dev.regsSize));
+    dev.vram = static_cast<volatile uint8_t *>(map_sysfs(base + "resource0", dev.vramSize));
+    printf("Mapped BAR5 registers (%llu KiB) and BAR0 VRAM aperture (%llu MiB), ROM %zu bytes\n",
+           (unsigned long long)dev.regsSize >> 10, (unsigned long long)dev.vramSize >> 20, dev.rom.size());
+}
+#else
 void open_hardware(Device &) { die("hardware access needs macOS; use --rom FILE"); }
+#endif
 void hand_off(const pectin::amdgpu::Handoff &) { die("needs macOS"); }
 int client_run_kernel(const char *, const char *) { die("needs macOS"); }
 #endif
@@ -1181,7 +1270,7 @@ int main(int argc, char **argv) {
     const std::string cmd = command;
     if (cmd != "info" && cmd != "modeset" && cmd != "pattern" && cmd != "off" && cmd != "play" &&
         cmd != "desktop" && cmd != "gfx-status" && cmd != "gfx-test" && cmd != "run-kernel" && cmd != "gfx-init" &&
-        cmd != "client-run" && cmd != "clocks")
+        cmd != "client-run" && cmd != "clocks" && cmd != "post")
         usage();
     if ((cmd == "play" || cmd == "run-kernel" || cmd == "client-run") != (video.path != nullptr)) usage();
     if (cmd == "client-run") return client_run_kernel(video.path, check);
@@ -1197,6 +1286,14 @@ int main(int argc, char **argv) {
     atom::Context *ctx = atom::parse(card, dev.rom.data(), uint32_t(dev.rom.size()));
     if (!ctx) die("the VBIOS is not a usable AtomBIOS image");
 
+    if (cmd == "post") { // ASIC_Init, for a card the firmware left unposted (the Astra's UEFI does)
+        printf("CONFIG_MEMSIZE before 0x%x\n", dev.rd(0x150a));
+        const int r = atom::asic_init(ctx);
+        printf("ASIC_Init %s (%d): %u tables, %u problems; CONFIG_MEMSIZE 0x%x\n", r ? "failed" : "finished", r,
+               atom::tables_run(ctx), atom::errors(ctx), dev.rd(0x150a));
+        atom::destroy(ctx);
+        return r;
+    }
     if (!dev.offline) {
         const uint32_t memsize = dev.rd(mmCONFIG_MEMSIZE);
         printf("CONFIG_MEMSIZE %u MiB, FB at MC 0x%llx\n", memsize, (unsigned long long)fb_base(dev));
@@ -1246,7 +1343,7 @@ int main(int argc, char **argv) {
         return r;
     }
     if (cmd == "desktop") {
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(PECTIN_MALUM)
         const Scanout so = current_scanout(dev);
         const pectin_desktop::Target target{so.fb, so.W, so.H, so.pitch,
                                             [](void *c) { flush_hdp(*static_cast<const Device *>(c)); }, &dev};

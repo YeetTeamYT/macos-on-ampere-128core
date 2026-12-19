@@ -1,4 +1,7 @@
+// SPDX-License-Identifier: MIT
 #include "polaris_accel.hpp"
+
+using namespace ravyn;
 
 namespace pectin::pci::polaris {
 namespace {
@@ -9,6 +12,7 @@ constexpr uint32_t kHdpDebug0 = 0xbcc;          // mmHDP_DEBUG0: invalidate the 
 constexpr uint32_t kHdpFlush = 0x1520;          // mmHDP_MEM_COHERENCY_FLUSH_CNTL
 constexpr uint32_t kRb0Rptr = 0x21c0;           // mmCP_RB0_RPTR
 constexpr uint32_t kRb0Wptr = 0x3045;           // mmCP_RB0_WPTR
+constexpr uint32_t kConfigMemsize = 0x150a;     // mmCONFIG_MEMSIZE: VRAM MiB once posted
 constexpr uint32_t kIndirectBuffer = 0x3f, kEventWriteEop = 0x47, kNop = 0x10;
 constexpr uint32_t packet3(uint32_t op, uint32_t count) { return 3u << 30 | (count & 0x3fffu) << 16 | op << 8; }
 // gfx_v8_0_ring_emit_fence_gfx: flush and invalidate TC L1/L2, then write a
@@ -16,6 +20,7 @@ constexpr uint32_t packet3(uint32_t op, uint32_t count) { return 3u << 30 | (cou
 constexpr uint32_t kEopFlush = 1u << 15 | 1u << 16 | 1u << 17 | 0x14u | 5u << 8;
 
 constexpr IOReturn kIOReturnTimeout = static_cast<IOReturn>(0xe00002d6U); // IOReturn.h
+constexpr IOReturn kIOReturnNotPrivileged = static_cast<IOReturn>(0xe00002c1U); // IOReturn.h
 constexpr unsigned kSvcBytes = 0x400, kClientBytes = 0x200;
 constexpr unsigned kClientRoot = 0x1f8; // after the IOUserClient fields
 
@@ -32,7 +37,12 @@ struct Accel {
     void (*clientBaseDtor)(void *);
     IOLock *lock;
     MmioRegion regs, ring, fence;
-    uint64_t vramCpu, vramBytes, fbMc, clientOffset, clientBytes;
+    uint64_t vramCpu, vramBytes, regsCpu, fbMc, clientOffset, clientBytes;
+    uint32_t regsBytes, romBytes, subsystem;
+    uint16_t device;
+    uint8_t revision;
+    IOMemoryDescriptor *rom;
+    IOService *service, *nub;
     uint64_t ringOffset, fenceOffset;
     uint32_t vramMiB, ringMask, wptr, seq;
     bool ready;
@@ -102,11 +112,19 @@ IOReturn client_close(void *self) {
 }
 IOReturn client_memory(void *self, uint32_t type, IOOptionBits *options, IOMemoryDescriptor **memory) {
     Accel *a = owner(self);
-    if (!memory || type) return kIOReturnBadArgument;
-    auto *md = kpi_IOMemoryDescriptor_withPhysicalAddress(a->vramCpu, a->vramBytes, kIODirectionInOut);
+    if (!memory || type > 2) return kIOReturnBadArgument;
+    if (type == 1 && !is_root(self)) return kIOReturnNotPrivileged;
+    if (type == 2) {
+        if (!a->rom) return kIOReturnNotReady;
+        kpi_OSObject_retain(reinterpret_cast<const OSObject *>(a->rom)); // the caller releases it
+        *memory = a->rom;
+        return kIOReturnSuccess;
+    }
+    auto *md = type ? kpi_IOMemoryDescriptor_withPhysicalAddress(a->regsCpu, a->regsBytes, kIODirectionInOut)
+                    : kpi_IOMemoryDescriptor_withPhysicalAddress(a->vramCpu, a->vramBytes, kIODirectionInOut);
     if (!md) return kIOReturnNoMemory;
     *memory = md;
-    if (options) *options = 0x400u; // kIOMapWriteCombineCache
+    if (options) *options = type ? 0x100u : 0x400u; // kIOMapInhibitCache, kIOMapWriteCombineCache
     return kIOReturnSuccess;
 }
 
@@ -131,6 +149,13 @@ IOReturn handoff(Accel *a, const uint64_t *in) {
     a->clientOffset = in[6];
     a->clientBytes = in[7];
     a->blockCount = 0; // a new GPU start: earlier allocations are gone
+    // The card was posted after publish(): CONFIG_MEMSIZE is valid now.
+    const uint32_t mib = rd(a, kConfigMemsize);
+    if (mib && mib != 0xffffffffu && mib != a->vramMiB) {
+        a->vramMiB = mib;
+        kpi_IORegistryEntry_setPropU64(a->nub, "VRAM,totalMB", mib, 32);
+        kpi_IORegistryEntry_setPropU64(a->service, "VRAM,totalMB", mib, 32);
+    }
     a->ready = true;
     return kIOReturnSuccess;
 }
@@ -176,15 +201,21 @@ IOReturn wait(Accel *a, uint32_t seq, uint64_t timeoutUs, uint64_t *last) {
 IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *,
                        OSObject *, void *) {
     Accel *a = owner(self);
-    static constexpr uint8_t kIn[] = {0, 2, 2, 8, 1, 1}, kOut[] = {7, 1, 1, 0, 1, 0};
-    if (!args || selector > 5 || args->scalarInputCount < kIn[selector] ||
+    static constexpr uint8_t kIn[] = {0, 2, 2, 8, 1, 1, 0}, kOut[] = {7, 1, 1, 0, 1, 0, 7};
+    if (!args || selector > 6 || args->scalarInputCount < kIn[selector] ||
         (kOut[selector] && (!args->scalarOutput || args->scalarOutputCount < kOut[selector])))
         return kIOReturnBadArgument;
     const uint64_t *in = args->scalarInput;
     uint64_t *out = args->scalarOutput;
     if (selector == 3 && !is_root(self)) return kIOReturnNotPrivileged;
-    if (selector && selector != 3 && !a->ready) return kIOReturnNotReady;
+    if (selector && selector != 3 && selector != 6 && !a->ready) return kIOReturnNotReady;
     args->scalarOutputCount = kOut[selector];
+    if (selector == 6) {
+        const uint64_t ids[7] = {a->device, a->revision, a->subsystem & 0xffffu, a->subsystem >> 16, a->romBytes,
+                                 a->regsBytes, a->vramBytes};
+        for (unsigned i = 0; i < 7; ++i) out[i] = ids[i];
+        return kIOReturnSuccess;
+    }
     if (selector == 2) return wait(a, uint32_t(in[0]), in[1], out); // no lock: reads only
     kpi_IOLockLock(a->lock);
     IOReturn r = kIOReturnSuccess;
@@ -284,20 +315,28 @@ bool prepare(Accel *a, bool gpu) {
 } // namespace
 
 void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regsCpu, uint32_t regsBytes,
-             uint32_t vramMiB, uint16_t device, uint8_t revision) noexcept {
+             uint32_t vramMiB, uint16_t device, uint8_t revision, uint32_t subsystem, IOMemoryDescriptor *rom,
+             uint32_t romBytes) noexcept {
     auto *a = static_cast<Accel *>(kpi_IOMallocData(sizeof(Accel)));
     if (!a) return;
     mem_zero(a, sizeof(Accel));
-    // Like PectinV3DAccelerator: an IOGPU when IOGPUFamily is available.
-    const bool gpu = !kpi_OSKextLoadKextWithIdentifier("com.apple.iokit.IOGPUFamily") &&
-                     *reinterpret_cast<const volatile uint64_t *>(&kpi_gMetaClass_IOGPU);
+    // An IOAccelerator, never an IOGPU: on the Astra Malum's IOGPU drives WindowServer and the VGA output.
+    const bool gpu = false;
+    a->regsCpu = regsCpu;
+    a->regsBytes = regsBytes;
+    a->device = device;
+    a->revision = revision;
+    a->subsystem = subsystem;
+    a->rom = rom;
+    a->romBytes = romBytes;
+    a->nub = nub;
     a->lock = kpi_IOLockAlloc();
     a->blocks = static_cast<Block *>(kpi_IOMallocData(kMaxBlocks * sizeof(Block)));
     a->vramCpu = vramCpu;
     a->vramBytes = vramBytes;
     a->vramMiB = vramMiB;
     if (!a->lock || !a->blocks || !a->regs.map(regsCpu, regsBytes) || !prepare(a, gpu)) {
-        klog("[pectin:pci] PectinPolarisAccelerator not published\n");
+        klog("[ALTRA-GPU] PectinPolarisAccelerator not published\n");
         return;
     }
     auto *svc = static_cast<IOService *>(kpi_IOMallocData(kSvcBytes));
@@ -311,11 +350,8 @@ void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regs
     kpi_IORegistryEntry_setPropStr(svc, "IOClass", "PectinPolarisAccelerator");
     kpi_IORegistryEntry_setPropStr(svc, "IOUserClientClass", "PectinPolarisUserClient");
     kpi_IORegistryEntry_setPropStr(svc, "IOMatchCategory", "IOAccelerator");
-    // Metal loads /Library/GPUBundles/PectinPolaris.bundle for this service.
-    // The device it makes is headless and removable, so it is never the
-    // system default, and it is nil until pectin-amdgpu gfx-init has run.
-    kpi_IORegistryEntry_setPropStr(svc, "MetalPluginName", "PectinPolaris");
-    kpi_IORegistryEntry_setPropStr(svc, "MetalPluginClassName", "PectinPolarisDevice");
+    // No MetalPluginName until the Astra has the PectinPolaris bundle.
+    a->service = svc;
     // System Information: the PCI list shows the nub's model; VRAM,totalMB is
     // what it reads for a discrete GPU's memory.
     char model[40];
@@ -328,12 +364,14 @@ void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regs
         kpi_IORegistryEntry_setPropObj(nub, "model", value);
         kpi_OSObject_release(value);
     }
-    kpi_IORegistryEntry_setPropU64(nub, "VRAM,totalMB", vramMiB, 32);
-    kpi_IORegistryEntry_setPropU64(svc, "VRAM,totalMB", vramMiB, 32);
+    if (vramMiB) {
+        kpi_IORegistryEntry_setPropU64(nub, "VRAM,totalMB", vramMiB, 32);
+        kpi_IORegistryEntry_setPropU64(svc, "VRAM,totalMB", vramMiB, 32);
+    }
     if (!kpi_IOService_attach(svc, nub)) return;
     (void)kpi_IOService_start(svc, nub);
     kpi_IOService_registerService(svc, 0);
-    klog("[pectin:pci] PectinPolarisAccelerator published (%s)\n", gpu ? "IOGPU" : "IOAccelerator");
+    klog("[ALTRA-GPU] PectinPolarisAccelerator published (%s)\n", gpu ? "IOGPU" : "IOAccelerator");
 }
 
 } // namespace pectin::pci::polaris

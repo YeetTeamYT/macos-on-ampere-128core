@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 #pragma once
 /* PectinPolarisAccelerator: the kernel side of Metal compute on an AMD Polaris
  * (GFX8) card behind PCIe1.
@@ -27,18 +28,31 @@
  *              through the aperture); flag 1 puts it in the VRAM above the
  *              aperture, up to 16 MiB below the top: GPU-only memory
  *   5 FREE:    in[0] VRAM offset ALLOC returned
+ *   6 IDS:     out[0] PCI device, [1] revision, [2] subsystem vendor, [3] subsystem, [4] ROM copy bytes,
+ *              [5] register BAR bytes, [6] VRAM aperture bytes (the Astra: pectin-amdgpu's macOS backend)
  * A new HANDOFF forgets all allocations.
- * clientMemoryForType(0): the VRAM aperture, write-combined.
+ * clientMemoryForType(0): the VRAM aperture, write-combined; (1) the register BAR, uncached, root only;
+ * (2) the kext's copy of the option ROM.
+ *
+ * On the Astra the kext lists the card (gpu_pci_altra.cpp) and pectin-amdgpu, as root, posts it and loads its
+ * firmware through types 1 and 2 before the handoff. The service is an IOAccelerator with no Metal plug-in yet, so
+ * WindowServer keeps Malum's own device and the VGA output.
  */
 
 #include "vma2_kpi.hpp"
 
 namespace pectin::pci::polaris {
 
-// Publishes the accelerator under `nub` (the GPU's PCIe1 nub). `vramCpu` and
+using ravyn::IOMemoryDescriptor;
+using ravyn::IOService;
+
+// Publishes the accelerator under `nub` (the GPU's PCI nub). `vramCpu` and
 // `regsCpu` are CPU physical addresses of the VRAM aperture and register BAR;
 // device and revision are the GPU's PCI IDs (they pick the model name).
+// `rom` is a copy of the option ROM, which the accelerator keeps. vramMiB may be 0 for a card not posted yet: the
+// handoff reads it again.
 void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regsCpu, uint32_t regsBytes,
-             uint32_t vramMiB, uint16_t device, uint8_t revision) noexcept;
+             uint32_t vramMiB, uint16_t device, uint8_t revision, uint32_t subsystem, IOMemoryDescriptor *rom,
+             uint32_t romBytes) noexcept;
 
 } // namespace pectin::pci::polaris
