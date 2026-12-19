@@ -898,11 +898,12 @@ const char *ac_drm_get_marketing_name(ac_drm_device *dev)
       return NULL;
    return name;
 }
-/* AC_PECTIN_LOW32=1, an experiment: 32-bit buffers (descriptors, constants) live in the host window, below 4 GiB,
- * so the GPU reads them from coherent host RAM instead of VRAM written through the BAR */
+/* 32-bit buffers (descriptors, constants) live in the host window, below 4 GiB: in VRAM the desktop hangs (boots
+ * 30-34, 38). AC_PECTIN_LOW32=0 puts them back in VRAM. */
 static bool low32(const struct ac_drm_device *d)
 {
-   return d->host && getenv("AC_PECTIN_LOW32");
+   const char *e = getenv("AC_PECTIN_LOW32");
+   return d->host && !(e && e[0] == '0');
 }
 
 int ac_drm_query_sw_info(ac_drm_device *dev, enum amdgpu_sw_info what, void *value)
