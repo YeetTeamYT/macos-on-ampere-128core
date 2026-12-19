@@ -237,6 +237,10 @@ uint32_t g_window_unchanged = 0u;
 #endif
 uint32_t g_cursor_logs = 0u;
 uint64_t g_compose_us = 0u;
+#if TARGET_ALTRA
+uint64_t g_wait_us = 0u; /* in wait_frame, by swaps that changed something */
+uint32_t g_pace = 0u;    /* malum_iomfb_pace: 0 wait for the tick, then compose; 1 compose, then wait; 2 no wait */
+#endif
 uint64_t g_window_start_us = 0u;
 uint32_t g_window_swaps = 0u;
 uint32_t g_window_full = 0u;
@@ -629,7 +633,11 @@ void program_swap(void *self, void *req) noexcept {
 
     if (g_out.lock) kpi_IOLockLock(g_out.lock);
     const uint64_t t0 = now_usec();
+#if TARGET_ALTRA
+    if (!g_out.double_buffered && g_pace == 0u) wait_frame();
+#else
     if (!g_out.double_buffered) wait_frame();
+#endif
     const uint64_t t1 = now_usec();
     /* Drawn whatever the power state: AppleParavirtDisplay also programs every swap, and a power-off only
      * blanks the HDMI output. */
@@ -658,10 +666,19 @@ void program_swap(void *self, void *req) noexcept {
     }
     const uint64_t t2 = now_usec();
     if (g_out.lock) kpi_IOLockUnlock(g_out.lock);
+#if TARGET_ALTRA
+    if (!g_out.double_buffered && g_pace == 1u) { /* complete on the tick, as a display's vblank would */
+        wait_frame();
+        g_wait_us += now_usec() - t2;
+    }
+#endif
 
     kpi_IOMFBLegacy_note_vbl_ISR(self, g_period_ns);
 
     g_compose_us += t2 - t1;
+#if TARGET_ALTRA
+    g_wait_us += t1 - t0;
+#endif
     ++g_window_swaps;
     if (g_window_start_us == 0u) g_window_start_us = t0;
     if (t2 - g_window_start_us >= 10000000u) {
@@ -671,7 +688,9 @@ void program_swap(void *self, void *req) noexcept {
              static_cast<unsigned long long>(g_compose_us / (g_window_swaps ? g_window_swaps : 1u)),
              g_vsync_hw ? "firmware" : "clock");
 #if TARGET_ALTRA
-        klog("[MALUM-IOMFB] and %u swaps of an unchanged frame skipped\n", g_window_unchanged);
+        klog("[MALUM-IOMFB] and %u swaps of an unchanged frame skipped; frame wait avg %llu us\n", g_window_unchanged,
+             static_cast<unsigned long long>(g_wait_us / (g_window_swaps ? g_window_swaps : 1u)));
+        g_wait_us = 0u;
         g_window_unchanged = 0u;
 #endif
         g_window_start_us = t2;
@@ -1152,6 +1171,9 @@ IOService *start(IOService *provider, const Scanout &scanout) noexcept {
     uint32_t linear = 0u;
     (void)kpi_PE_parse_boot_argn("malum_iomfb_linear", &linear, sizeof(linear));
     g_half_linear = linear != 0u;
+#if TARGET_ALTRA
+    (void)kpi_PE_parse_boot_argn("malum_iomfb_pace", &g_pace, sizeof(g_pace));
+#endif
     build_half_lut();
 
     set_vslot(g_vptr, kpi::kSlotDtorD1, dtor_noop);

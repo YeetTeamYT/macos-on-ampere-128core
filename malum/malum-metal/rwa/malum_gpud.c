@@ -1289,6 +1289,12 @@ static void dump_textures(void) {
  * pectin-amdgpu's modeset scans out), before the copy to the CPU that WindowServer gets. */
 static struct rwa_texture *scanout;
 static unsigned scanout_mib, scanout_w, scanout_h;
+static int scanout_only; /* MALUM_GPU_SCANOUT_ONLY=1: no copy for WindowServer, so VGA stops changing */
+
+/* Per present, in ms: since the last one, the draws' wait, the scanout blit, the copy to the CPU. Averages are
+ * printed with the "present #" line, for docs/METRICS.md. */
+static double tm_last, tm_sum[5], tm_busy; /* tm_busy: in other requests since the last present */
+static unsigned tm_n;
 static void scanout_copy(struct tex *e, unsigned x, unsigned y, unsigned w, unsigned h) {
     static int tried;
     char why[300] = "";
@@ -1296,6 +1302,8 @@ static void scanout_copy(struct tex *e, unsigned x, unsigned y, unsigned w, unsi
         tried = 1;
         const char *v = getenv("MALUM_GPU_SCANOUT");
         scanout_mib = v ? (unsigned)strtoul(v, NULL, 0) : 0;
+        v = getenv("MALUM_GPU_SCANOUT_ONLY");
+        scanout_only = scanout_mib && v && v[0] == '1';
     }
     if (!scanout_mib) return;
     if (!scanout) {
@@ -1326,7 +1334,18 @@ static void scanout_copy(struct tex *e, unsigned x, unsigned y, unsigned w, unsi
 static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     char why[300] = "";
     memset(rep, 0, sizeof *rep);
+#if TARGET_ALTRA
+    double t0 = now_ms();
+    const int timed = !m->dw && tm_last && t0 - tm_last < 100; /* while things move, not after a pause */
+    if (timed) tm_sum[0] += t0 - tm_last, tm_sum[4] += tm_busy, tm_n++;
+    if (!m->dw) tm_busy = 0;
+    if (!m->dw) tm_last = t0;
+#endif
     finish();
+#if TARGET_ALTRA
+    double t1 = now_ms();
+    if (timed) tm_sum[1] += t1 - t0;
+#endif
     rep->draws = n_draws;
     rep->drawn = n_ok;
     rep->refused = n_refused;
@@ -1371,15 +1390,21 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         return;
     }
 #if TARGET_ALTRA
+    double t2 = now_ms();
     if (!m->dw) scanout_copy(e, x, y, w, h);
+    const int to_cpu = m->dw || !scanout_only; /* else WindowServer keeps its old pixels: the screen is the card's */
+    if (!to_cpu && rwa_finish(dev, why, sizeof why)) printf("scanout finish: %s\n", why);
+    double t3 = now_ms();
+    if (timed) tm_sum[2] += t3 - t2;
     /* straight into the shared frame: a 16 MB half-float screen is a copy saved per frame */
     unsigned f3[3] = {x, y, 0}, fs3[3] = {w, h, 1};
-    if (rwa_texture_read(e->t, 0, 0, f3, fs3, fb_map + (size_t)y * MG_FB_STRIDE + (size_t)x * e->bpp, MG_FB_STRIDE,
-                         why, sizeof why)) {
+    if (to_cpu && rwa_texture_read(e->t, 0, 0, f3, fs3, fb_map + (size_t)y * MG_FB_STRIDE + (size_t)x * e->bpp,
+                                   MG_FB_STRIDE, why, sizeof why)) {
         printf("present read: %s\n", why);
         rep->status = 6;
         return;
     }
+    if (timed) tm_sum[3] += now_ms() - t3;
 #else
     size_t need = (size_t)w * h * e->bpp;
     if (need > rb_cap) {
@@ -1403,10 +1428,16 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         memcpy(fb_map + (size_t)(y + r) * MG_FB_STRIDE + (size_t)x * e->bpp, rb_buf + (size_t)r * w * e->bpp,
                (size_t)w * e->bpp);
 #endif
-    rep->x = x;
-    rep->y = y;
-    rep->w = w;
-    rep->h = h;
+#if TARGET_ALTRA
+    if (to_cpu) {
+#endif
+        rep->x = x;
+        rep->y = y;
+        rep->w = w;
+        rep->h = h;
+#if TARGET_ALTRA
+    }
+#endif
     if ((rep->drawn && !logged_drawn) || (frame_no % 30) == 1)
         printf(
 #if TARGET_ALTRA
@@ -1420,6 +1451,15 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
                (unsigned long long)frame_no, e->w, e->h, x, y, w, h, rep->draws, rep->drawn, rep->refused,
                ntex, (unsigned long long)(tex_bytes() >> 20), (unsigned long long)textures_released);
     if (rep->drawn) logged_drawn = 1;
+#if TARGET_ALTRA
+    if (tm_n >= 300) {
+        printf("present times, mean of %u: every %.1f ms; other requests %.2f, draws' wait %.2f, scanout %.2f, copy to "
+               "CPU %.2f ms\n",
+               tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n);
+        memset(tm_sum, 0, sizeof tm_sum);
+        tm_n = 0;
+    }
+#endif
     pool_reset();
     evict();
 }
@@ -1719,7 +1759,13 @@ static int serve(int rfd, int fd, int keeper) {
                 reset_pending = 0;
             }
             if (!locks_itself(h.type)) pipe_enter();
+#if TARGET_ALTRA
+            const double td = h.type == MG_PRESENT ? 0 : now_ms();
+#endif
             reply = dispatch(&h, buf, &rep);
+#if TARGET_ALTRA
+            if (h.type != MG_PRESENT) tm_busy += now_ms() - td;
+#endif
             if (!locks_itself(h.type)) pipe_leave();
         }
         if (reply < 0) return 1;
