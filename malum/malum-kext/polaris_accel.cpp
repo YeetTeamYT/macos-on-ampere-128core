@@ -13,6 +13,9 @@ constexpr uint32_t kHdpFlush = 0x1520;          // mmHDP_MEM_COHERENCY_FLUSH_CNT
 constexpr uint32_t kRb0Rptr = 0x21c0;           // mmCP_RB0_RPTR
 constexpr uint32_t kRb0Wptr = 0x3045;           // mmCP_RB0_WPTR
 constexpr uint32_t kConfigMemsize = 0x150a;     // mmCONFIG_MEMSIZE: VRAM MiB once posted
+constexpr uint32_t kAgpTop = 0x80a, kAgpBot = 0x80b, kAgpBase = 0x80c; // mmMC_VM_AGP_*, as gfx8.cpp has them
+constexpr uint32_t kApertureLow = 0x80d;        // mmMC_VM_SYSTEM_APERTURE_LOW_ADDR
+constexpr uint64_t kHostOffset = 1ull << 48;    // ALLOC's offsets in the host window start here
 constexpr uint32_t kIndirectBuffer = 0x3f, kEventWriteEop = 0x47, kNop = 0x10;
 constexpr uint32_t packet3(uint32_t op, uint32_t count) { return 3u << 30 | (count & 0x3fffu) << 16 | op << 8; }
 // gfx_v8_0_ring_emit_fence_gfx: flush and invalidate TC L1/L2, then write a
@@ -77,11 +80,13 @@ void client_dtor_d0(void *self) {
 constexpr uint64_t kTopReserve = 16u << 20;
 // First fit in the client area, or with `high` in the VRAM above the CPU's
 // aperture (GPU-only); 64 KiB granules.
-IOReturn alloc(Accel *a, const void *client, uint64_t bytes, bool high, uint64_t *offset) {
+IOReturn alloc(Accel *a, const void *client, uint64_t bytes, uint64_t flags, uint64_t *offset) {
     const uint64_t size = (bytes + 0xffff) & ~uint64_t(0xffff);
     const uint64_t vramEnd = uint64_t(a->vramMiB) << 20;
-    const uint64_t lo = high ? a->vramBytes : a->clientOffset;
-    const uint64_t hi = high ? (vramEnd > lo + kTopReserve ? vramEnd - kTopReserve : lo) : lo + a->clientBytes;
+    const bool high = flags & 1, host = flags & 2;
+    uint64_t lo = high ? a->vramBytes : a->clientOffset;
+    uint64_t hi = high ? (vramEnd > lo + kTopReserve ? vramEnd - kTopReserve : lo) : lo + a->clientBytes;
+    if (host) lo = kHostOffset, hi = kHostOffset + a->hostBytes;
     if (!bytes || size > hi - lo || a->blockCount == kMaxBlocks) return kIOReturnNoMemory;
     uint64_t at = lo;
     unsigned i = 0;
@@ -112,14 +117,14 @@ IOReturn client_close(void *self) {
 }
 IOReturn client_memory(void *self, uint32_t type, IOOptionBits *options, IOMemoryDescriptor **memory) {
     Accel *a = owner(self);
-    if (!memory || type > 4) return kIOReturnBadArgument;
-    if ((type == 1 || type >= 3) && !is_root(self)) return kIOReturnNotPrivileged;
-    if (type >= 3) {
+    if (!memory || type > 3) return kIOReturnBadArgument;
+    if (type == 1 && !is_root(self)) return kIOReturnNotPrivileged;
+    if (type == 3) {
         if (!a->hostBytes) return kIOReturnNotReady;
         auto *md = kpi_IOMemoryDescriptor_withPhysicalAddress(a->hostPa, a->hostBytes, kIODirectionInOut);
         if (!md) return kIOReturnNoMemory;
         *memory = md;
-        if (options) *options = type == 3 ? 0x400u : 0x300u; // kIOMapWriteCombineCache, kIOMapCopybackCache
+        if (options) *options = 0; // the default: write-back, from pmap-io-ranges; the GPU's DMA snoops (boot 23)
         return kIOReturnSuccess;
     }
     if (type == 2) {
@@ -157,6 +162,14 @@ IOReturn handoff(Accel *a, const uint64_t *in) {
     a->clientOffset = in[6];
     a->clientBytes = in[7];
     a->blockCount = 0; // a new GPU start: earlier allocations are gone
+    if (a->hostBytes) {
+        // GPU address = host physical address in the window (address - BOT + BASE, 4 MiB units). The system
+        // aperture must cover it as well as VRAM, or the writes go nowhere (boot 22).
+        wr(a, kAgpBase, uint32_t(a->hostPa >> 22));
+        wr(a, kAgpBot, uint32_t(a->hostPa >> 22));
+        wr(a, kAgpTop, uint32_t((a->hostPa + a->hostBytes - 1) >> 22));
+        if (rd(a, kApertureLow) > a->hostPa >> 12) wr(a, kApertureLow, uint32_t(a->hostPa >> 12));
+    }
     // The card was posted after publish(): CONFIG_MEMSIZE is valid now.
     const uint32_t mib = rd(a, kConfigMemsize);
     if (mib && mib != 0xffffffffu && mib != a->vramMiB) {
@@ -257,7 +270,7 @@ IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments 
     } else if (selector == 1) {
         r = submit(a, in[0], in[1], out);
     } else if (selector == 4) {
-        r = alloc(a, self, in[0], args->scalarInputCount > 1 && (in[1] & 1), out);
+        r = alloc(a, self, in[0], args->scalarInputCount > 1 ? in[1] : 0, out);
     } else if (selector == 5) {
         release(a, self, in[0], false);
     } else {

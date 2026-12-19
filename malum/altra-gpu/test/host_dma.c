@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-/* host_dma: can the RX 460 read and write host RAM on macOS? As root, after `astra-polaris start`.
- * Opens the MC's AGP aperture over the kext's host window (HOST, selector 8), so that GPU address = physical address
- * there, then checks a CP WRITE_DATA, CP DMA copies both ways, their speed, CPU reads of the window, and whether a
- * cached CPU mapping sees GPU writes. Packet fields from Mesa's sid.h and registers/pkt3.json (MIT); MC registers
- * from pectin's gfx8.cpp. */
+/* host_dma: can the RX 460 read and write host RAM on macOS? Any user, after `astra-polaris start`.
+ * The kext's HANDOFF opens the MC's AGP aperture over its host window (HOST, selector 8), so that GPU address =
+ * physical address there. Checks a CP WRITE_DATA, CP DMA copies both ways and their speed, CPU reads of the window,
+ * and whether the GPU's DMA and the CPU's caches agree. Packet fields from Mesa's sid.h and registers/pkt3.json
+ * (MIT). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,14 +19,13 @@ int IOConnectCallScalarMethod(io_connect_t c, uint32_t sel, const uint64_t *in, 
                               uint32_t *nout);
 int IOConnectMapMemory64(io_connect_t c, uint32_t type, unsigned task, uint64_t *addr, uint64_t *size, uint32_t opt);
 
-enum { MC_VM_AGP_TOP = 0x80a, MC_VM_AGP_BOT = 0x80b, MC_VM_AGP_BASE = 0x80c, MC_VM_SYSTEM_APERTURE_LOW = 0x80d };
 enum { PKT3_WRITE_DATA = 0x37, PKT3_DMA_DATA = 0x50 };
 #define PKT3(op, n) (3u << 30 | ((uint32_t)(n) & 0x3fff) << 16 | (uint32_t)(op) << 8)
 #define CP_SYNC (1u << 31)
 #define CHUNK (1u << 20) /* DMA_DATA's BYTE_COUNT has 21 bits */
 
 static io_connect_t conn;
-static volatile uint32_t *regs, *ib;
+static volatile uint32_t *ib;
 static uint64_t fb_mc, ib_mc, ib_off;
 static unsigned ndw;
 
@@ -122,9 +121,8 @@ static int agp_test(uint64_t pa, volatile uint32_t *host)
    return ok == 4;
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-   (void)argv;
    io_object_t svc = IOServiceGetMatchingService(0, IOServiceMatching("PectinPolarisAccelerator"));
    if (!svc || IOServiceOpen(svc, mach_task_self_, 0, &conn)) {
       printf("no PectinPolarisAccelerator\n");
@@ -142,46 +140,34 @@ int main(int argc, char **argv)
       return 1;
    }
    fb_mc = info[3];
-   const uint64_t pa = host_info[0], bytes = host_info[1];
-   printf("host window 0x%llx + %llu MiB, VRAM at MC 0x%llx\n", (unsigned long long)pa,
+   const uint64_t bytes = host_info[1];
+   printf("host window 0x%llx + %llu MiB, VRAM at MC 0x%llx\n", (unsigned long long)host_info[0],
           (unsigned long long)(bytes >> 20), (unsigned long long)fb_mc);
 
-   uint64_t a_regs = 0, s_regs = 0, a_vram = 0, s_vram = 0, a_wc = 0, s_wc = 0, a_wb = 0, s_wb = 0;
+   uint64_t a_vram = 0, s_vram = 0, a_host = 0, s_host = 0, want[2] = {160u << 20, 2}, hoff = 0;
    n = 1;
-   if (IOConnectMapMemory64(conn, 1, mach_task_self_, &a_regs, &s_regs, 1) ||
-       IOConnectMapMemory64(conn, 0, mach_task_self_, &a_vram, &s_vram, 1) ||
-       IOConnectMapMemory64(conn, 3, mach_task_self_, &a_wc, &s_wc, 1) ||
-       IOConnectMapMemory64(conn, 4, mach_task_self_, &a_wb, &s_wb, 1) ||
-       IOConnectCallScalarMethod(conn, 4, &mb, 1, &off, &n)) {
-      printf("mapping or ALLOC failed (run as root)\n");
+   if (IOConnectMapMemory64(conn, 0, mach_task_self_, &a_vram, &s_vram, 1) ||
+       IOConnectMapMemory64(conn, 3, mach_task_self_, &a_host, &s_host, 1) ||
+       IOConnectCallScalarMethod(conn, 4, &mb, 1, &off, &n) ||
+       IOConnectCallScalarMethod(conn, 4, want, 2, &hoff, &n)) {
+      printf("mapping or ALLOC failed\n");
       return 1;
    }
-   regs = (volatile uint32_t *)a_regs;
    ib_off = off;
    ib = (volatile uint32_t *)(a_vram + off);
    ib_mc = fb_mc + off;
    const uint64_t scratch_mc = ib_mc + (4u << 20);
    volatile uint64_t *scratch = (volatile uint64_t *)(a_vram + off + (4u << 20));
-   volatile uint32_t *wc = (volatile uint32_t *)a_wc;
-   volatile uint64_t *wc64 = (volatile uint64_t *)a_wc, *wb64 = (volatile uint64_t *)a_wb;
+   /* This process's 160 MiB of the window (ALLOC flag 2): GPU address pa, CPU address host. */
+   hoff -= 1ull << 48;
+   const uint64_t pa = host_info[0] + hoff;
+   volatile uint32_t *wc = (volatile uint32_t *)(a_host + hoff);
+   volatile uint64_t *wc64 = (volatile uint64_t *)wc, *wb64 = wc64;
+   printf("this test's block: window +%llu MiB\n", (unsigned long long)(hoff >> 20));
 
-   printf("before: AGP base 0x%x bot 0x%x top 0x%x, system aperture low 0x%x high 0x%x\n", regs[MC_VM_AGP_BASE],
-          regs[MC_VM_AGP_BOT], regs[MC_VM_AGP_TOP], regs[MC_VM_SYSTEM_APERTURE_LOW], regs[MC_VM_SYSTEM_APERTURE_LOW + 1]);
-   /* Host address = GPU address - BOT + BASE, in 4 MiB units (radeon's r600_mc_program sets BASE to the aperture's bus
-    * address): the window maps to itself, and nothing else reaches the host. */
-   regs[MC_VM_AGP_BASE] = (uint32_t)(pa >> 22);
-   regs[MC_VM_AGP_BOT] = (uint32_t)(pa >> 22);
-   regs[MC_VM_AGP_TOP] = (uint32_t)((pa + bytes - 1) >> 22);
-   printf("AGP base 0x%x bot 0x%x top 0x%x\n", regs[MC_VM_AGP_BASE], regs[MC_VM_AGP_BOT], regs[MC_VM_AGP_TOP]);
    int ok = agp_test(pa, wc);
-   if (!ok && argc < 2) {
-      const uint32_t low = regs[MC_VM_SYSTEM_APERTURE_LOW];
-      regs[MC_VM_SYSTEM_APERTURE_LOW] = (uint32_t)(pa >> 12);
-      printf("system aperture low 0x%x -> 0x%x\n", low, regs[MC_VM_SYSTEM_APERTURE_LOW]);
-      ok = agp_test(pa + 64, wc + 16);
-   }
    if (!ok) {
-      printf("RESULT: the GPU did not write host RAM\n");
+      printf("RESULT: the GPU did not write host RAM (the kext sets AGP up at HANDOFF: astra-polaris start)\n");
       return 1;
    }
 
@@ -206,12 +192,11 @@ int main(int argc, char **argv)
           big / t_out / 1e6, t_in * 1e3, big / t_in / 1e6);
 
    /* CPU reads of what the GPU wrote. */
-   printf("CPU reads 64 MiB of the window: write-combined %.0f MB/s, cached %.0f MB/s\n",
-          read_rate(wc64 + (32u << 20) / 8, big), read_rate(wb64 + (32u << 20) / 8, big));
+   printf("CPU reads 64 MiB of the window: %.0f MB/s\n", read_rate(wb64 + (32u << 20) / 8, big));
    (void)scratch;
 
    /* Coherency: does a cached mapping see a GPU write to a line it holds, and the GPU a cached CPU write? */
-   volatile uint32_t *wb = (volatile uint32_t *)a_wb + (128u << 20) / 4;
+   volatile uint32_t *wb = wc + (128u << 20) / 4;
    wb[0] = 1;
    __asm__ volatile("dsb sy" ::: "memory");
    (void)wb[0];

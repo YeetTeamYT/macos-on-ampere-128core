@@ -6,6 +6,8 @@
  * - The GPU runs VMID 0 without page tables, so a buffer's GPU address is its VRAM's MC address. Each process takes
  *   one large block of VRAM from the kernel and hands out buffers inside it. The whole of VRAM is in the CPU's
  *   aperture, so every buffer can be mapped, and all of it shares one upper 32-bit half (address32_hi).
+ * - GTT is a block of the kext's host window (RAM below 4 GiB the GPU reaches through its AGP aperture), cached for
+ *   the CPU, so readbacks are fast; buffers that need a 32-bit address stay in VRAM.
  * - Queries replay amdgpu's own replies, recorded on the Astra's Linux by test/si_probe.c ($AC_DRM_REPLAY), except
  *   the few that describe Linux's virtual memory or rings we don't have.
  * - Everything runs on the one GFX ring the kernel owns: a submission's IBs go to SUBMIT in order, and fences and
@@ -40,7 +42,7 @@ int IOConnectMapMemory64(io_connect_t c, uint32_t type, unsigned task, uint64_t 
 
 void vram_fixup_install(void *base, uint64_t size); /* vram_fixup.c */
 
-enum { SEL_INFO = 0, SEL_SUBMIT = 1, SEL_WAIT = 2, SEL_ALLOC = 4, SEL_FREE = 5 };
+enum { SEL_INFO = 0, SEL_SUBMIT = 1, SEL_WAIT = 2, SEL_ALLOC = 4, SEL_FREE = 5, SEL_HOST = 8 };
 #define IO_TIMEOUT 0xe00002d6 /* kIOReturnTimeout */
 #define IO_BUSY 0xe00002d5    /* kIOReturnBusy */
 
@@ -113,6 +115,8 @@ struct ac_drm_device {
    uint64_t fb_mc;        /* MC address of aperture offset 0 */
    uint64_t heap_offset;  /* this process's block, in aperture offsets */
    uint64_t heap_size;
+   uint8_t *host;         /* CPU mapping of the kext's host window: cached, and the GPU's DMA snoops */
+   uint64_t host_mc;      /* its GPU address, which is its physical address (AGP) */
    pthread_mutex_t lock;
    struct util_sync_provider sync;
 };
@@ -124,18 +128,29 @@ struct range {
    uint64_t offset, size;
    struct range *next;
 };
-static struct range *free_list;
+static struct range *free_list, *gtt_free_list;
 
-static bool heap_alloc(struct ac_drm_device *d, uint64_t size, uint64_t align, uint64_t *offset)
+/* Offsets from HOST_OFFSET on are in the host window (the kext's ALLOC flag 2 returns them so): GTT. */
+#define HOST_OFFSET (1ull << 48)
+static uint64_t mc_of(const struct ac_drm_device *d, uint64_t offset)
+{
+   return offset >= HOST_OFFSET ? d->host_mc + (offset - HOST_OFFSET) : d->fb_mc + offset;
+}
+static uint8_t *cpu_of(const struct ac_drm_device *d, uint64_t offset)
+{
+   return offset >= HOST_OFFSET ? d->host + (offset - HOST_OFFSET) : d->aperture + offset;
+}
+
+static bool heap_alloc(struct ac_drm_device *d, bool gtt, uint64_t size, uint64_t align, uint64_t *offset)
 {
    size = (size + 4095) & ~4095ull;
    if (align < 4096)
       align = 4096;
    pthread_mutex_lock(&d->lock);
-   for (struct range **p = &free_list; *p; p = &(*p)->next) {
+   for (struct range **p = gtt ? &gtt_free_list : &free_list; *p; p = &(*p)->next) {
       struct range *r = *p;
       /* align the GPU (MC) address, which is what the hardware sees */
-      uint64_t mc = d->fb_mc + r->offset;
+      uint64_t mc = mc_of(d, r->offset);
       uint64_t start = r->offset + (((mc + align - 1) & ~(align - 1)) - mc);
       if (start + size > r->offset + r->size)
          continue;
@@ -165,7 +180,7 @@ static void heap_free(struct ac_drm_device *d, uint64_t offset, uint64_t size)
 {
    size = (size + 4095) & ~4095ull;
    pthread_mutex_lock(&d->lock);
-   struct range **p = &free_list;
+   struct range **list = offset >= HOST_OFFSET ? &gtt_free_list : &free_list, **p = list;
    while (*p && (*p)->offset < offset)
       p = &(*p)->next;
    struct range *r = malloc(sizeof(*r));
@@ -178,7 +193,7 @@ static void heap_free(struct ac_drm_device *d, uint64_t offset, uint64_t size)
       r->next = n->next;
       free(n);
    }
-   for (struct range *q = free_list; q && q != r; q = q->next) {
+   for (struct range *q = *list; q && q != r; q = q->next) {
       if (q->next == r && q->offset + q->size == r->offset) {
          q->size += r->size;
          q->next = r->next;
@@ -192,7 +207,7 @@ static void heap_free(struct ac_drm_device *d, uint64_t offset, uint64_t size)
 /* --- buffers ----------------------------------------------------------------------------------------------- */
 
 struct amdgpu_bo {
-   uint64_t offset, size; /* in the aperture */
+   uint64_t offset, size, align; /* offset: in the aperture, or from HOST_OFFSET in the host window */
    uint32_t handle;
    bool has_va;
 };
@@ -300,10 +315,10 @@ static bool reclaim(struct ac_drm_device *d, bool wait)
    }
 }
 
-static bool vram_alloc(struct ac_drm_device *d, uint64_t size, uint64_t align, uint64_t *offset)
+static bool vram_alloc(struct ac_drm_device *d, bool gtt, uint64_t size, uint64_t align, uint64_t *offset)
 {
    reclaim(d, false);
-   while (!heap_alloc(d, size, align, offset))
+   while (!heap_alloc(d, gtt, size, align, offset))
       if (!reclaim(d, true))
          return false;
    return true;
@@ -540,6 +555,22 @@ int ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major, uint32_t *
    }
    free_list = calloc(1, sizeof(*free_list));
    *free_list = (struct range){d->heap_offset, d->heap_size, NULL};
+   /* GTT: a block of the host window, when the kext has one (AC_PECTIN_GTT_MB, 0 for none) */
+   uint64_t host[2] = {0}, gtt = (getenv("AC_PECTIN_GTT_MB") ? strtoull(getenv("AC_PECTIN_GTT_MB"), NULL, 0) : 64) << 20;
+   n = 2;
+   if (gtt && !IOConnectCallScalarMethod(d->conn, SEL_HOST, NULL, 0, host, &n) && host[1] &&
+       !IOConnectMapMemory64(d->conn, 3, mach_task_self_, &addr, &size, 1)) {
+      uint64_t want[2] = {gtt, 2}, off = 0;
+      n = 1;
+      if (!IOConnectCallScalarMethod(d->conn, SEL_ALLOC, want, 2, &off, &n)) {
+         d->host = (uint8_t *)(uintptr_t)addr;
+         d->host_mc = host[0];
+         gtt_free_list = calloc(1, sizeof(*gtt_free_list));
+         *gtt_free_list = (struct range){off, gtt, NULL};
+         LOG("GTT: %llu MiB of host RAM at 0x%llx\n", (unsigned long long)(gtt >> 20),
+             (unsigned long long)mc_of(d, off));
+      }
+   }
    if (((d->fb_mc + d->heap_offset) >> 32) != ((d->fb_mc + d->heap_offset + d->heap_size - 1) >> 32))
       LOG("warning: the heap crosses a 4 GiB boundary; 32-bit addresses may break\n");
    d->sync = (struct util_sync_provider){
@@ -590,8 +621,8 @@ int ac_drm_bo_va_op_raw(ac_drm_device *dev, uint32_t h, uint64_t offset, uint64_
 {
    (void)size, (void)flags;
    /* No page tables: a buffer can only be "mapped" at its own VRAM's address. */
-   if (ops == AMDGPU_VA_OP_MAP && h < nbos && bos[h] && dev->fb_mc + bos[h]->offset + offset != addr) {
-      LOG("buffer %u is at 0x%llx, not at 0x%llx\n", h, (unsigned long long)(dev->fb_mc + bos[h]->offset),
+   if (ops == AMDGPU_VA_OP_MAP && h < nbos && bos[h] && mc_of(dev, bos[h]->offset) + offset != addr) {
+      LOG("buffer %u is at 0x%llx, not at 0x%llx\n", h, (unsigned long long)mc_of(dev, bos[h]->offset),
           (unsigned long long)addr);
       return -EINVAL;
    }
@@ -706,7 +737,7 @@ int ac_drm_cs_submit_raw2(ac_drm_device *dev, uint32_t ctx_id, uint32_t bo_list,
       if (c->chunk_id == AMDGPU_CHUNK_ID_FENCE) {
          struct drm_amdgpu_cs_chunk_fence *f = data;
          if (f->handle < nbos && bos[f->handle] && nuser_fences < 16) {
-            uint64_t *slot = (uint64_t *)(dev->aperture + bos[f->handle]->offset + f->offset);
+            uint64_t *slot = (uint64_t *)(cpu_of(dev, bos[f->handle]->offset) + f->offset);
             bool known = false;
             for (unsigned k = 0; k < nuser_fences; k++)
                known |= user_fences[k] == slot;
@@ -882,7 +913,9 @@ void ac_drm_query_has_vm_always_valid(ac_drm_device *dev, struct radeon_info *in
 int ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *req, ac_drm_bo *bo)
 {
    uint64_t offset;
-   if (!vram_alloc(dev, req->alloc_size, req->phys_alignment, &offset)) {
+   const bool gtt = gtt_free_list && req->preferred_heap == AMDGPU_GEM_DOMAIN_GTT;
+   if (!(gtt && vram_alloc(dev, true, req->alloc_size, req->phys_alignment, &offset)) &&
+       !vram_alloc(dev, false, req->alloc_size, req->phys_alignment, &offset)) {
       LOG("out of VRAM for %llu bytes (AC_PECTIN_HEAP_MB is %llu)\n", (unsigned long long)req->alloc_size,
           (unsigned long long)(dev->heap_size >> 20));
       return -ENOMEM;
@@ -890,6 +923,7 @@ int ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *req, ac_
    struct amdgpu_bo *b = calloc(1, sizeof(*b));
    b->offset = offset;
    b->size = req->alloc_size;
+   b->align = req->phys_alignment;
    pthread_mutex_lock(&dev->lock);
    uint32_t h = 1;
    while (h < nbos && bos[h])
@@ -925,7 +959,7 @@ int ac_drm_bo_import(ac_drm_device *dev, enum amdgpu_bo_handle_type type, uint32
 int ac_drm_create_bo_from_user_mem(ac_drm_device *dev, void *cpu, uint64_t size, ac_drm_bo *bo)
 {
    (void)dev, (void)cpu, (void)size, (void)bo;
-   return -ENOSYS; /* the GPU reaches only VRAM: bus mastering stays off */
+   return -ENOSYS; /* the GPU reaches only the kext's host window, not arbitrary memory */
 }
 int ac_drm_bo_free(ac_drm_device *dev, ac_drm_bo bo)
 {
@@ -943,7 +977,7 @@ int ac_drm_bo_free(ac_drm_device *dev, ac_drm_bo bo)
 }
 int ac_drm_bo_cpu_map(ac_drm_device *dev, ac_drm_bo bo, void **cpu)
 {
-   *cpu = dev->aperture + ((struct amdgpu_bo *)bo.abo)->offset;
+   *cpu = cpu_of(dev, ((struct amdgpu_bo *)bo.abo)->offset);
    return 0;
 }
 int ac_drm_bo_cpu_unmap(ac_drm_device *dev, ac_drm_bo bo)
@@ -955,17 +989,24 @@ int ac_drm_bo_cpu_unmap(ac_drm_device *dev, ac_drm_bo bo)
 int ac_drm_va_range_alloc(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uint64_t size, uint64_t align,
                           uint64_t required, uint64_t *va_out, amdgpu_va_handle *handle, uint64_t flags)
 {
-   (void)type, (void)flags;
+   (void)type;
    struct amdgpu_va *va = calloc(1, sizeof(*va));
    if (pending && !required) {
-      /* the buffer this thread just allocated: its address is fixed already */
+      /* the buffer this thread just allocated: its address is fixed already, but a 32-bit one must share VRAM's
+       * upper half (address32_hi), so out of host memory it goes, while it has no contents yet */
+      uint64_t offset;
+      if (pending->offset >= HOST_OFFSET && (flags & AMDGPU_VA_RANGE_32_BIT) &&
+          vram_alloc(dev, false, pending->size, pending->align, &offset)) {
+         heap_free(dev, pending->offset, pending->size);
+         pending->offset = offset;
+      }
       *va = (struct amdgpu_va){pending->offset, size, false};
-      *va_out = dev->fb_mc + pending->offset;
+      *va_out = mc_of(dev, pending->offset);
       pending = NULL;
    } else {
       /* an address range without a buffer behind it: give it VRAM of its own */
       uint64_t offset;
-      if (!vram_alloc(dev, size, align, &offset)) {
+      if (!vram_alloc(dev, false, size, align, &offset)) {
          free(va);
          return -ENOMEM;
       }
@@ -1077,6 +1118,6 @@ void drmFreeDevice(drmDevicePtr *device)
 uint64_t amdgpu_va_get_start_addr(amdgpu_va_handle handle)
 {
    struct amdgpu_va *va = handle;
-   return the_dev->fb_mc + va->offset;
+   return mc_of(the_dev, va->offset);
 }
 int amdgpu_va_range_free(amdgpu_va_handle handle) { return ac_drm_va_range_free(handle); }

@@ -26,8 +26,9 @@
  *              block (64 KiB granules), the client's until FREE or it closes.
  *              Without flags the block is in the client area (CPU-visible
  *              through the aperture); flag 1 puts it in the VRAM above the
- *              aperture, up to 16 MiB below the top: GPU-only memory
- *   5 FREE:    in[0] VRAM offset ALLOC returned
+ *              aperture, up to 16 MiB below the top: GPU-only memory. Flag 2 puts it in the HOST window
+ *              instead: offset 1<<48 + x is window offset x
+ *   5 FREE:    in[0] offset ALLOC returned
  *   6 IDS:     out[0] PCI device, [1] revision, [2] subsystem vendor, [3] subsystem, [4] ROM copy bytes,
  *              [5] register BAR bytes, [6] VRAM aperture bytes (the Astra: pectin-amdgpu's macOS backend)
  *   7 MIRROR:  root only. in[0] aperture offset of a linear XRGB8888 surface the card scans out, [1] width,
@@ -35,7 +36,7 @@
  *   8 HOST:    out[0] physical (and bus) address of host RAM the GPU may reach, [1] its size; 0 when there is none
  * A new HANDOFF forgets all allocations.
  * clientMemoryForType(0): the VRAM aperture, write-combined; (1) the register BAR, uncached, root only;
- * (2) the kext's copy of the option ROM; (3) the HOST window write-combined and (4) cached, both root only.
+ * (2) the kext's copy of the option ROM; (3) the HOST window, cached (the GPU's DMA is coherent).
  *
  * On the Astra the kext lists the card (gpu_pci_altra.cpp) and pectin-amdgpu, as root, posts it and loads its
  * firmware through types 1 and 2 before the handoff. The service is an IOAccelerator, never an IOGPU, and its Metal
