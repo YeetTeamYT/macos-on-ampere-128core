@@ -483,17 +483,18 @@ static void program_tiling(struct ac_drm_device *d)
        gi.gb_addr_cfg);
 }
 
-/* DCC-compressed textures read back wrong here, every time (boot 18, m13-render5), though Linux's amdgpu passes the
- * same test without SDMA; radeonsi reads AMD_DEBUG before it opens the device, so set it before main.
- * AC_PECTIN_DCC=1 leaves DCC on, to test a fix. */
-__attribute__((constructor)) static void no_dcc(void)
+/* Two kinds of surface still go wrong here and not under Linux's amdgpu, so radeonsi is told to avoid them (it reads
+ * AMD_DEBUG before it opens the device, hence before main):
+ * - DCC compression: tiled textures read back scrambled, every time (boot 18, m13-render5), even without SDMA;
+ *   AC_PECTIN_DCC=1 keeps it.
+ * - 2D (macro) tiling: a cleared texture keeps 7 of its tiles unwritten (boots 19-20); AC_PECTIN_2D=1 keeps it. */
+__attribute__((constructor)) static void avoid_broken_surfaces(void)
 {
-   if (getenv("AC_PECTIN_DCC"))
-      return;
    const char *was = getenv("AMD_DEBUG");
    char flags[256];
-   snprintf(flags, sizeof(flags), "%s%snodcc", was ? was : "", was && *was ? "," : "");
-   setenv("AMD_DEBUG", flags, 1);
+   snprintf(flags, sizeof(flags), "%s%s%s", was ? was : "", getenv("AC_PECTIN_DCC") ? "" : ",nodcc",
+            getenv("AC_PECTIN_2D") ? "" : ",no2d");
+   setenv("AMD_DEBUG", flags[0] == ',' ? flags + 1 : flags, 1);
 }
 
 /* ------------------------------------------------------------------------------------------- ac_linux_drm.h */
