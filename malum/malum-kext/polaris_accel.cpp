@@ -14,7 +14,7 @@ constexpr uint32_t kRb0Rptr = 0x21c0;           // mmCP_RB0_RPTR
 constexpr uint32_t kRb0Wptr = 0x3045;           // mmCP_RB0_WPTR
 constexpr uint32_t kConfigMemsize = 0x150a;     // mmCONFIG_MEMSIZE: VRAM MiB once posted
 constexpr uint32_t kAgpTop = 0x80a, kAgpBot = 0x80b, kAgpBase = 0x80c; // mmMC_VM_AGP_*, as gfx8.cpp has them
-constexpr uint32_t kApertureLow = 0x80d;        // mmMC_VM_SYSTEM_APERTURE_LOW_ADDR
+constexpr uint32_t kApertureLow = 0x80d, kApertureHigh = 0x80e; // mmMC_VM_SYSTEM_APERTURE_LOW/HIGH_ADDR
 constexpr uint64_t kHostOffset = 1ull << 48;    // ALLOC's offsets in the host window start here
 constexpr uint32_t kIndirectBuffer = 0x3f, kEventWriteEop = 0x47, kNop = 0x10;
 constexpr uint32_t packet3(uint32_t op, uint32_t count) { return 3u << 30 | (count & 0x3fffu) << 16 | op << 8; }
@@ -168,8 +168,12 @@ IOReturn handoff(Accel *a, const uint64_t *in) {
         wr(a, kAgpBase, uint32_t(a->hostPa >> 22));
         wr(a, kAgpBot, uint32_t(a->hostPa >> 22));
         wr(a, kAgpTop, uint32_t((a->hostPa + a->hostBytes - 1) >> 22));
-        if (rd(a, kApertureLow) > a->hostPa >> 12) wr(a, kApertureLow, uint32_t(a->hostPa >> 12));
     }
+    // VMID 0 has no page table: an access outside the system aperture goes out as a raw bus address and never
+    // completes, hanging the GPU (boots 27-28). Spanning all 40 bits sends every miss of VRAM and the window to
+    // pectin's scratch page (MC_VM_SYSTEM_APERTURE_DEFAULT_ADDR) instead (boot 29).
+    wr(a, kApertureLow, 0);
+    wr(a, kApertureHigh, 0x0fffffffu);
     // The card was posted after publish(): CONFIG_MEMSIZE is valid now.
     const uint32_t mib = rd(a, kConfigMemsize);
     if (mib && mib != 0xffffffffu && mib != a->vramMiB) {
