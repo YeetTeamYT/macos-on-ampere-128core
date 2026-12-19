@@ -350,7 +350,10 @@ void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regs
     kpi_IORegistryEntry_setPropStr(svc, "IOClass", "PectinPolarisAccelerator");
     kpi_IORegistryEntry_setPropStr(svc, "IOUserClientClass", "PectinPolarisUserClient");
     kpi_IORegistryEntry_setPropStr(svc, "IOMatchCategory", "IOAccelerator");
-    // No MetalPluginName until the Astra has the PectinPolaris bundle.
+    // Metal loads /Library/GPUBundles/PectinPolaris.bundle for it. The device is
+    // headless and removable, so never the default, and WindowServer gets none.
+    kpi_IORegistryEntry_setPropStr(svc, "MetalPluginName", "PectinPolaris");
+    kpi_IORegistryEntry_setPropStr(svc, "MetalPluginClassName", "PectinPolarisDevice");
     a->service = svc;
     // System Information: the PCI list shows the nub's model; VRAM,totalMB is
     // what it reads for a discrete GPU's memory.
