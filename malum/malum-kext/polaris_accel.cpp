@@ -39,7 +39,7 @@ struct Accel {
     uint64_t *svcMethods, *clientMethods;
     void (*clientBaseDtor)(void *);
     IOLock *lock;
-    MmioRegion regs, ring, fence;
+    MmioRegion regs, ring, fence, cursor;
     uint64_t vramCpu, vramBytes, regsCpu, fbMc, clientOffset, clientBytes, hostPa, hostBytes;
     uint32_t regsBytes, romBytes, subsystem;
     uint16_t device;
@@ -49,6 +49,7 @@ struct Accel {
     uint64_t ringOffset, fenceOffset;
     uint32_t vramMiB, ringMask, wptr, seq;
     bool ready;
+    uint64_t cursorSum; // of the glyph in VRAM, so a move alone writes no pixels
     uint32_t blockCount;
     Block *blocks; // kMaxBlocks
 };
@@ -230,6 +231,15 @@ void flush_hdp(void *ctx) {
     (void)rd(a, kHdpFlush);
 }
 
+// CRTC0's cursor (dce_11_2_d.h, dce_11_2_sh_mask.h, dce_11_2_enum.h: AMD, MIT).
+constexpr uint32_t kGrphEnable = 0x1a00, kCurControl = 0x1a66, kCurSurfaceAddress = 0x1a67, kCurSize = 0x1a68,
+                   kCurSurfaceAddressHigh = 0x1a69, kCurPosition = 0x1a6a, kCurHotSpot = 0x1a6b, kCurUpdate = 0x1a6e;
+constexpr uint32_t kCursorEn = 1u, kCursorPremultiplied = 2u << 8, kCursorUpdateLock = 1u << 16;
+// Between pectin-amdgpu's scanout (VRAM +16 MiB, under 38 MiB even at 4096x2304) and the clients (+64 MiB).
+constexpr uint64_t kCursorOffset = 60u << 20;
+constexpr uint32_t kCursorSide = 128u; // the largest cursor; always the whole square, so its pitch is never in doubt
+
+
 IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *,
                        OSObject *, void *) {
     Accel *a = owner(self);
@@ -361,6 +371,43 @@ bool prepare(Accel *a, bool gpu) {
 }
 
 } // namespace
+
+void hw_cursor(void *ctx, const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept {
+    auto *a = static_cast<Accel *>(ctx);
+    if (!a || !a->ready || !(rd(a, kGrphEnable) & 1u)) return; // nothing scanned out on CRTC0
+    wr(a, kCurUpdate, kCursorUpdateLock);                    // all of it takes effect at once
+    if (!px || !w || !h) {
+        wr(a, kCurControl, 0);
+    } else {
+        uint64_t mapped = ~0ull;
+        if (!a->cursor.valid() && !map(a, a->cursor, mapped, kCursorOffset, kCursorSide * kCursorSide * 4u)) {
+            wr(a, kCurUpdate, 0);
+            return;
+        }
+        uint64_t sum = 0xcbf29ce484222325ull ^ (uint64_t(w) << 32 | h); // FNV-1a over the glyph
+        for (uint32_t r = 0; r < h; ++r)
+            for (uint32_t c = 0; c < w; ++c)
+                sum = (sum ^ reinterpret_cast<const uint32_t *>(px + size_t(r) * stride)[c]) * 0x100000001b3ull;
+        if (sum != a->cursorSum) {
+            for (uint32_t r = 0; r < kCursorSide; ++r)
+                for (uint32_t c = 0; c < kCursorSide; ++c)
+                    a->cursor.wr32((r * kCursorSide + c) * 4u,
+                                   r < h && c < w ? reinterpret_cast<const uint32_t *>(px + size_t(r) * stride)[c] : 0u);
+            flush_hdp(a);
+            a->cursorSum = sum;
+        }
+        const uint64_t mc = a->fbMc + kCursorOffset;
+        // The position is unsigned: a cursor past the left or top edge moves its hot spot instead.
+        const uint32_t hx = x < 0 ? uint32_t(x < -127 ? 127 : -x) : 0u, hy = y < 0 ? uint32_t(y < -127 ? 127 : -y) : 0u;
+        wr(a, kCurSurfaceAddressHigh, uint32_t(mc >> 32));
+        wr(a, kCurSurfaceAddress, uint32_t(mc));
+        wr(a, kCurSize, (kCursorSide - 1u) << 16 | (kCursorSide - 1u));
+        wr(a, kCurPosition, uint32_t(x < 0 ? 0 : x) << 16 | uint32_t(y < 0 ? 0 : y));
+        wr(a, kCurHotSpot, hx << 16 | hy);
+        wr(a, kCurControl, kCursorEn | kCursorPremultiplied);
+    }
+    wr(a, kCurUpdate, 0);
+}
 
 void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regsCpu, uint32_t regsBytes,
              uint32_t vramMiB, uint16_t device, uint8_t revision, uint32_t subsystem, IOMemoryDescriptor *rom,

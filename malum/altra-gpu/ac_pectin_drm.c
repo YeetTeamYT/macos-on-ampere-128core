@@ -114,6 +114,7 @@ struct ac_drm_device {
    uint8_t *aperture;     /* CPU mapping of the whole VRAM aperture */
    uint64_t fb_mc;        /* MC address of aperture offset 0 */
    uint64_t heap_offset;  /* this process's block, in aperture offsets */
+   uint64_t client_offset; /* where processes' blocks start; below it is pectin-amdgpu's own (scanout at 16 MiB) */
    uint64_t heap_size;
    uint8_t *host;         /* CPU mapping of the kext's host window: cached, and the GPU's DMA snoops */
    uint64_t host_mc;      /* its GPU address, which is its physical address (AGP) */
@@ -210,6 +211,7 @@ struct amdgpu_bo {
    uint64_t offset, size, align; /* offset: in the aperture, or from HOST_OFFSET in the host window */
    uint32_t handle;
    bool has_va;
+   bool imported; /* VRAM outside the heap (a scanout surface): never given back to it */
 };
 struct amdgpu_va {
    uint64_t offset, size; /* backing it owns, when no buffer came with it */
@@ -542,6 +544,7 @@ int ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major, uint32_t *
       return -ENODEV;
    }
    d->fb_mc = info[3];
+   d->client_offset = info[4];
    /* write-combined: still Device memory, but writes gather (1.3 GB/s memcpy against 0.1 uncached) */
    uint32_t map_opt = getenv("AC_PECTIN_MAP") ? strtoul(getenv("AC_PECTIN_MAP"), NULL, 0) : 0x400;
    uint64_t addr = 0, size = 0;
@@ -606,8 +609,17 @@ int ac_drm_bo_set_metadata(ac_drm_device *dev, uint32_t h, struct amdgpu_bo_meta
 }
 int ac_drm_bo_query_info(ac_drm_device *dev, uint32_t h, struct amdgpu_bo_info *info)
 {
-   (void)dev, (void)h, (void)info;
-   return -ENOSYS;
+   pthread_mutex_lock(&dev->lock);
+   const struct amdgpu_bo *b = h < nbos ? bos[h] : NULL;
+   pthread_mutex_unlock(&dev->lock);
+   if (!b)
+      return -ENOENT;
+   /* no tiling metadata: an import is linear */
+   memset(info, 0, sizeof(*info));
+   info->alloc_size = b->size;
+   info->phys_alignment = b->align;
+   info->preferred_heap = b->offset >= HOST_OFFSET ? AMDGPU_GEM_DOMAIN_GTT : AMDGPU_GEM_DOMAIN_VRAM;
+   return 0;
 }
 int ac_drm_bo_wait_for_idle(ac_drm_device *dev, ac_drm_bo bo, uint64_t timeout_ns, bool *busy)
 {
@@ -938,6 +950,7 @@ void ac_drm_query_has_vm_always_valid(ac_drm_device *dev, struct radeon_info *in
 
 /* --- buffers ------------------------------------------------------------------------------------------------- */
 
+static struct amdgpu_bo *new_bo(ac_drm_device *dev, uint64_t offset, uint64_t size, uint64_t align, bool imported);
 int ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *req, ac_drm_bo *bo)
 {
    uint64_t offset;
@@ -948,10 +961,16 @@ int ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *req, ac_
           (unsigned long long)(dev->heap_size >> 20));
       return -ENOMEM;
    }
+   bo->abo = new_bo(dev, offset, req->alloc_size, req->phys_alignment, false);
+   return 0;
+}
+static struct amdgpu_bo *new_bo(ac_drm_device *dev, uint64_t offset, uint64_t size, uint64_t align, bool imported)
+{
    struct amdgpu_bo *b = calloc(1, sizeof(*b));
    b->offset = offset;
-   b->size = req->alloc_size;
-   b->align = req->phys_alignment;
+   b->size = size;
+   b->align = align;
+   b->imported = imported;
    pthread_mutex_lock(&dev->lock);
    uint32_t h = 1;
    while (h < nbos && bos[h])
@@ -967,8 +986,7 @@ int ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *req, ac_
    bos[h] = b;
    pthread_mutex_unlock(&dev->lock);
    pending = b;
-   bo->abo = b;
-   return 0;
+   return b;
 }
 int ac_drm_bo_export(ac_drm_device *dev, ac_drm_bo bo, enum amdgpu_bo_handle_type type, uint32_t *shared)
 {
@@ -978,11 +996,23 @@ int ac_drm_bo_export(ac_drm_device *dev, ac_drm_bo bo, enum amdgpu_bo_handle_typ
    *shared = ((struct amdgpu_bo *)bo.abo)->handle;
    return 0;
 }
+/* An import names VRAM by its offset in MiB: the scanout surface pectin-amdgpu's modeset made (VRAM +16 MiB), which
+ * the renderer draws the screen into (MALUM_GPU_SCANOUT). Only below the processes' area, and only for root. */
+#define IMPORT_BYTES (32ull << 20)
 int ac_drm_bo_import(ac_drm_device *dev, enum amdgpu_bo_handle_type type, uint32_t shared,
                      struct ac_drm_bo_import_result *out)
 {
-   (void)dev, (void)type, (void)shared, (void)out;
-   return -ENOSYS;
+   const uint64_t offset = (uint64_t)shared << 20;
+   if (type != amdgpu_bo_handle_type_dma_buf_fd || !shared || geteuid() != 0 ||
+       offset + IMPORT_BYTES > dev->client_offset) {
+      LOG("import of VRAM +%u MiB refused: root only, and below the processes' area at +%llu MiB\n", shared,
+          (unsigned long long)(dev->client_offset >> 20));
+      return -EINVAL;
+   }
+   out->bo.abo = new_bo(dev, offset, IMPORT_BYTES, 1ull << 16, true);
+   out->alloc_size = IMPORT_BYTES;
+   LOG("imported VRAM +%u MiB (MC 0x%llx)\n", shared, (unsigned long long)mc_of(dev, offset));
+   return 0;
 }
 int ac_drm_create_bo_from_user_mem(ac_drm_device *dev, void *cpu, uint64_t size, ac_drm_bo *bo)
 {
@@ -999,7 +1029,8 @@ int ac_drm_bo_free(ac_drm_device *dev, ac_drm_bo bo)
    pthread_mutex_lock(&dev->lock);
    bos[b->handle] = NULL;
    pthread_mutex_unlock(&dev->lock);
-   release_later(dev, b->offset, b->size);
+   if (!b->imported)
+      release_later(dev, b->offset, b->size);
    free(b);
    return 0;
 }

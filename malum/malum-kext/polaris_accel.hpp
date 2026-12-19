@@ -59,6 +59,11 @@ void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regs
              uint32_t vramMiB, uint16_t device, uint8_t revision, uint32_t subsystem, IOMemoryDescriptor *rom,
              uint32_t romBytes, uint64_t hostPa, uint64_t hostBytes) noexcept;
 
+// CRTC0's hardware cursor, for when the kext does not copy the screen to the card: the w x h premultiplied BGRA
+// pixels at px (stride bytes per row, up to 128 x 128) with their top-left at x, y; px nullptr hides it. ctx is the
+// accelerator, as mirror()'s.
+void hw_cursor(void *ctx, const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept;
+
 } // namespace pectin::pci::polaris
 
 namespace altra::display {
@@ -67,4 +72,8 @@ namespace altra::display {
 // cannot be set up.
 bool mirror(uint64_t phys, uint32_t width, uint32_t height, uint32_t pitch, void (*flush)(void *),
             void *ctx) noexcept;
+// The cursor WindowServer shows (iomfb_pi5.cpp, Altra build), for the card's own cursor when the copy is off.
+void cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept;
+// True after the copy went off until cursor() runs: WindowServer sends a cursor only when it changes.
+bool cursor_stale() noexcept;
 } // namespace altra::display
