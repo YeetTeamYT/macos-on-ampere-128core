@@ -63,7 +63,7 @@ void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regs
 // pixels at px (stride bytes per row, up to 128 x 128) with their top-left at x, y; px nullptr hides it. ctx is the
 // accelerator, as mirror()'s.
 void hw_cursor(void *ctx, const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept;
-// Show the renderer's scanout buffer SLOT (0 or 1) on CRTC0 from the next vertical blank.
+// Show the renderer's scanout buffer SLOT (0 to 2) on CRTC0 from the next vertical blank.
 void flip(void *ctx, uint32_t slot) noexcept;
 
 } // namespace pectin::pci::polaris

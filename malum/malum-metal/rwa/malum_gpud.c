@@ -1285,11 +1285,13 @@ static void dump_textures(void) {
 #endif
 
 #if TARGET_ALTRA
-/* MALUM_GPU_SCANOUT=MIB (radeonsi): the screen also goes, GPU to GPU, into the display's surface at VRAM +MIB (what
- * pectin-amdgpu's modeset scans out), before the copy to the CPU that WindowServer gets. Each of WindowServer's two
- * framebuffers has its own buffer (slot 0 at +MIB, slot 1 8 MiB above), and the kext shows the one swapped in. */
-static struct rwa_texture *scanout[2];
-static int scanout_filled[2];
+/* MALUM_GPU_SCANOUT=MIB (radeonsi): the screen also goes, GPU to GPU, into a display surface at VRAM +MIB, +MIB+8
+ * or +MIB+16 (what pectin-amdgpu's modeset scans out is the first), before the copy to the CPU that WindowServer
+ * gets. Each new frame of one of WindowServer's two framebuffers goes into the buffer neither holds now: never the
+ * one on screen, nor the one waiting for the next vertical blank. The plug-in tags the framebuffer with it, and the
+ * kext shows it when it swaps that framebuffer in. */
+static struct rwa_texture *scanout[3];
+static int scanout_of[2] = {-1, -1}, scanout_last_fb = -1;
 static unsigned scanout_mib, scanout_w, scanout_h;
 static int scanout_only; /* MALUM_GPU_SCANOUT_ONLY=1: no copy for WindowServer, so VGA stops changing */
 
@@ -1297,7 +1299,7 @@ static int scanout_only; /* MALUM_GPU_SCANOUT_ONLY=1: no copy for WindowServer, 
  * printed with the "present #" line, for docs/METRICS.md. */
 static double tm_last, tm_sum[5], tm_busy; /* tm_busy: in other requests since the last present */
 static unsigned tm_n;
-static void scanout_copy(struct tex *e, unsigned slot, unsigned x, unsigned y, unsigned w, unsigned h) {
+static unsigned scanout_copy(struct tex *e, unsigned fb, unsigned x, unsigned y, unsigned w, unsigned h) {
     static int tried;
     char why[300] = "";
     if (!tried) {
@@ -1307,9 +1309,17 @@ static void scanout_copy(struct tex *e, unsigned slot, unsigned x, unsigned y, u
         v = getenv("MALUM_GPU_SCANOUT_ONLY");
         scanout_only = scanout_mib && v && v[0] == '1';
     }
-    if (!scanout_mib) return;
-    slot = slot ? slot - 1 : 0;
-    if (slot > 1) return;
+    if (!scanout_mib || !fb || fb > 2) return 0; /* only WindowServer's display framebuffers */
+    fb--;
+    int full = 0;
+    if (scanout_of[fb] < 0 || (int)fb != scanout_last_fb) { /* a new frame of this framebuffer */
+        int s = 0;
+        while (s == scanout_of[0] || s == scanout_of[1]) s++;
+        scanout_of[fb] = s;
+        full = 1;
+    }
+    scanout_last_fb = (int)fb;
+    const unsigned slot = (unsigned)scanout_of[fb];
     if (!scanout[slot]) {
         struct rwa_texture_shape sh = {.pixel_format = 80, /* BGRA8Unorm: the screen's halves are gamma-encoded */
                                        .type = 2,
@@ -1325,18 +1335,22 @@ static void scanout_copy(struct tex *e, unsigned slot, unsigned x, unsigned y, u
         if (!scanout[slot]) {
             printf("scanout at VRAM +%u MiB: %s\n", mib, why);
             scanout_mib = 0;
-            return;
+            return 0;
         }
         if (!scanout_w) scanout_w = e->w, scanout_h = e->h;
         printf("scanout: %ux%u screens also go to VRAM +%u MiB\n", e->w, e->h, mib);
     }
-    if (e->w != scanout_w || e->h != scanout_h) return;
-    if (!scanout_filled[slot]) { /* its first frame: all of it, not just what changed */
-        scanout_filled[slot] = 1;
-        x = y = 0, w = e->w, h = e->h;
-    }
+    if (e->w != scanout_w || e->h != scanout_h) return 0;
+    /* All of it, every time: draws are not all the writes to a framebuffer (copies, clears), so what changed is not
+     * known, and the buffer must equal the framebuffer when it is swapped in. */
+    (void)full, (void)x, (void)y, (void)w, (void)h;
+    x = y = 0, w = e->w, h = e->h;
     unsigned o[3] = {x, y, 0}, sz[3] = {w, h, 1};
-    if (rwa_texture_copy(e->t, 0, 0, o, sz, scanout[slot], 0, 0, o, why, sizeof why)) printf("scanout: %s\n", why);
+    if (rwa_texture_copy(e->t, 0, 0, o, sz, scanout[slot], 0, 0, o, why, sizeof why)) {
+        printf("scanout: %s\n", why);
+        return 0;
+    }
+    return slot + 1;
 }
 #endif
 
@@ -1400,7 +1414,8 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     }
 #if TARGET_ALTRA
     double t2 = now_ms();
-    if (!m->dw) scanout_copy(e, m->slot, x, y, w, h);
+    const unsigned shown = m->dw ? 0 : scanout_copy(e, m->slot, x, y, w, h);
+    rep->slot = shown;
     const int to_cpu = m->dw || !scanout_only; /* else WindowServer keeps its old pixels: the screen is the card's */
     if (!to_cpu && rwa_finish(dev, why, sizeof why)) printf("scanout finish: %s\n", why);
     double t3 = now_ms();

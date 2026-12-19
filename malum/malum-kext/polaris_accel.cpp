@@ -239,9 +239,8 @@ constexpr uint32_t kCursorEn = 1u, kCursorPremultiplied = 2u << 8, kCursorUpdate
 constexpr uint64_t kCursorOffset = 60u << 20;
 constexpr uint32_t kCursorSide = 128u; // the largest cursor; always the whole square, so its pitch is never in doubt
 // CRTC0's surface: the address latches at the next vertical blank (GRPH_FLIP_CONTROL's H_RETRACE_EN is 0).
-constexpr uint32_t kGrphPrimarySurfaceAddress = 0x1a04, kGrphPrimarySurfaceAddressHigh = 0x1a07, kGrphUpdate = 0x1a11;
-constexpr uint32_t kGrphSurfaceUpdatePending = 1u << 2;
-// The renderer's scanout buffers (MALUM_GPU_SCANOUT=16): one per WindowServer framebuffer, 8 MiB apart.
+constexpr uint32_t kGrphPrimarySurfaceAddress = 0x1a04, kGrphPrimarySurfaceAddressHigh = 0x1a07;
+// The renderer's three scanout buffers (MALUM_GPU_SCANOUT=16), 8 MiB apart: below the cursor at 60 MiB.
 constexpr uint64_t kScanoutOffset = 16u << 20, kScanoutSlotBytes = 8u << 20;
 
 
@@ -379,14 +378,11 @@ bool prepare(Accel *a, bool gpu) {
 
 void flip(void *ctx, uint32_t slot) noexcept {
     auto *a = static_cast<Accel *>(ctx);
-    if (!a || !a->ready || slot > 1u || !(rd(a, kGrphEnable) & 1u)) return;
+    if (!a || !a->ready || slot > 2u || !(rd(a, kGrphEnable) & 1u)) return;
     const uint64_t mc = a->fbMc + kScanoutOffset + slot * kScanoutSlotBytes;
     if (rd(a, kGrphPrimarySurfaceAddress) == uint32_t(mc)) return;
     wr(a, kGrphPrimarySurfaceAddressHigh, uint32_t(mc >> 32));
     wr(a, kGrphPrimarySurfaceAddress, uint32_t(mc));
-    // Return once it is on screen: WindowServer draws into the other framebuffer as soon as the swap completes.
-    for (int ms = 0; ms < 25 && (rd(a, kGrphUpdate) & kGrphSurfaceUpdatePending); ++ms)
-        kpi_IOSleep(1);
 }
 
 void hw_cursor(void *ctx, const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept {

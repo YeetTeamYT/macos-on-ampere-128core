@@ -421,7 +421,7 @@ void scanout_flip(const IOSurface *s) noexcept {
     const char *cls = meta ? kpi_OSMetaClass_getClassName(meta) : nullptr;
     if (cls && cls[0] == 'O' && cls[1] == 'S' && cls[2] == 'S') { // OSString / OSSymbol
         const char *t = kpi_OSString_getCStringNoCopy(v);
-        if (t && (t[0] == '0' || t[0] == '1') && !t[1]) altra::display::flip(uint32_t(t[0] - '0'));
+        if (t && t[0] >= '0' && t[0] <= '2' && !t[1]) altra::display::flip(uint32_t(t[0] - '0'));
     }
     release(v);
 }
