@@ -234,7 +234,7 @@ compile macsi bin/mac-cc macsiobj mesa/src/compiler/air/air_metal.c "$metal"/rwa
   "$here/pectin/air_stitch.c"
 defs=$(ninja -C macsi -t commands src/gallium/drivers/radeonsi/libradeonsi.a | awk '/si_pipe.c.o/ && !n++' |
        grep -oE "'-D[^']*'|-D[^ ']+" | grep -v PACKAGE_VERSION | sort -u | tr '\n' ' ')
-for f in "$here/ac_pectin_drm.c" "$here/mac_stubs.c" "$here/test/si_probe.c"; do
+for f in "$here/ac_pectin_drm.c" "$here/vram_fixup.c" "$here/mac_stubs.c" "$here/test/si_probe.c"; do
   eval "bin/mac-cc $defs -Imesa/include -Imesa/src -Imesa/src/gallium/include -Imesa/src/gallium/auxiliary \
     -Imesa/src/gallium/drivers -Imesa/src/amd/common -Imesa/src/amd -Imesa/src/util -Imesa/include/drm-uapi \
     -Imacsi/src -Imacsi/src/util -Imacsi/src/amd/common -Imacsi/src/gallium/drivers/radeonsi -I$W/drm/include \
@@ -242,10 +242,10 @@ for f in "$here/ac_pectin_drm.c" "$here/mac_stubs.c" "$here/test/si_probe.c"; do
 done
 tbds=("$here/libz.tbd" "$here/IOSurface.tbd" "$here/CoreFoundation.tbd" "$here/pectin/amdgpu/IOKit.tbd")
 # shellcheck disable=SC2046,SC2086
-bin/mac-c++ macsiobj/{malum_gpud,malum_appd,air_stitch,air_metal,ac_pectin_drm,mac_stubs}.o $(printf 'macsi/%s ' $libs) \
+bin/mac-c++ macsiobj/{malum_gpud,malum_appd,air_stitch,air_metal,ac_pectin_drm,vram_fixup,mac_stubs}.o $(printf 'macsi/%s ' $libs) \
   llvm/lib/*.a "${tbds[@]}" -o malum_gpud.macsi
 touch -r malum_gpud malum_gpud.macsi
 # shellcheck disable=SC2046,SC2086
-bin/mac-c++ macsiobj/{si_probe,ac_pectin_drm,mac_stubs}.o $(printf 'macsi/%s ' $libs) llvm/lib/*.a "${tbds[@]}" \
+bin/mac-c++ macsiobj/{si_probe,ac_pectin_drm,vram_fixup,mac_stubs}.o $(printf 'macsi/%s ' $libs) llvm/lib/*.a "${tbds[@]}" \
   -o si_probe.mac
 ls -l malum_gpud.macsi si_probe.mac

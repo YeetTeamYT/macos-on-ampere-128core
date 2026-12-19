@@ -38,8 +38,11 @@ int IOConnectCallScalarMethod(io_connect_t c, uint32_t sel, const uint64_t *in, 
                               uint32_t *nout);
 int IOConnectMapMemory64(io_connect_t c, uint32_t type, unsigned task, uint64_t *addr, uint64_t *size, uint32_t opt);
 
+void vram_fixup_install(void *base, uint64_t size); /* vram_fixup.c */
+
 enum { SEL_INFO = 0, SEL_SUBMIT = 1, SEL_WAIT = 2, SEL_ALLOC = 4, SEL_FREE = 5 };
 #define IO_TIMEOUT 0xe00002d6 /* kIOReturnTimeout */
+#define IO_BUSY 0xe00002d5    /* kIOReturnBusy */
 
 #define LOG(...) fprintf(stderr, "ac_pectin: " __VA_ARGS__)
 
@@ -446,7 +449,7 @@ int ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major, uint32_t *
       return -ENODEV;
    }
    d->fb_mc = info[3];
-   /* write-combined by default: Normal memory, so memcpy and unaligned stores work (AC_PECTIN_MAP to change) */
+   /* write-combined: still Device memory, but writes gather (1.3 GB/s memcpy against 0.1 uncached) */
    uint32_t map_opt = getenv("AC_PECTIN_MAP") ? strtoul(getenv("AC_PECTIN_MAP"), NULL, 0) : 0x400;
    uint64_t addr = 0, size = 0;
    if (IOConnectMapMemory64(d->conn, 0, mach_task_self_, &addr, &size, 1 | map_opt)) {
@@ -454,6 +457,7 @@ int ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major, uint32_t *
       return -ENOMEM;
    }
    d->aperture = (uint8_t *)(uintptr_t)addr;
+   vram_fixup_install(d->aperture, size); /* Device memory: unaligned accesses and DC ZVA need help */
    d->heap_size = (getenv("AC_PECTIN_HEAP_MB") ? strtoull(getenv("AC_PECTIN_HEAP_MB"), NULL, 0) : 1024) << 20;
    uint64_t in[2] = {d->heap_size, 0};
    n = 1;
@@ -657,7 +661,13 @@ int ac_drm_cs_submit_raw2(ac_drm_device *dev, uint32_t ctx_id, uint32_t bo_list,
       }
       uint64_t in[2] = {ib->va_start, ib->ib_bytes / 4}, out = 0;
       uint32_t n = 1;
-      int r = IOConnectCallScalarMethod(dev->conn, SEL_SUBMIT, in, 2, &out, &n);
+      int r;
+      /* a full ring (kIOReturnBusy) drains as the GPU works: wait for it, up to the hang timeout */
+      for (int tries = 0; (r = IOConnectCallScalarMethod(dev->conn, SEL_SUBMIT, in, 2, &out, &n)) == IO_BUSY &&
+                          tries < 60000; tries++) {
+         usleep(1000);
+         n = 1;
+      }
       if (r) {
          LOG("SUBMIT of %u dwords at 0x%llx failed: 0x%x\n", ib->ib_bytes / 4, (unsigned long long)ib->va_start, r);
          free(signal);

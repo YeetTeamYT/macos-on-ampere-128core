@@ -228,6 +228,40 @@ int main(int argc, char **argv)
    printf("buffer clear: %u of %u words wrong\n", wrong, (size - 8192) / 4);
    check("buffer clear", p && !wrong);
 
+   /* CPU writes, unaligned as memcpy and memset make them, then a GPU copy and a CPU readback. */
+   {
+      const unsigned n = 65536;
+      uint8_t *src = malloc(n);
+      for (unsigned i = 0; i < n; i++)
+         src[i] = (uint8_t)(i * 7 + 3);
+      struct pipe_resource *a = pipe_buffer_create(screen, 0, PIPE_USAGE_STAGING, n);
+      struct pipe_resource *b = pipe_buffer_create(screen, PIPE_BIND_SHADER_BUFFER, PIPE_USAGE_DEFAULT, n);
+      uint8_t *m = pipe_buffer_map(ctx, a, PIPE_MAP_WRITE, &t);
+      if (m) {
+         memset(m, 0, n);
+         memcpy(m + 3, src + 3, 1001);
+         memcpy(m + 1004, src + 1004, n - 1004 - 5);
+         memset(m + n - 5, 0x5a, 5);
+         pipe_buffer_unmap(ctx, t);
+      }
+      struct pipe_box all = {.width = n, .height = 1, .depth = 1};
+      ctx->resource_copy_region(ctx, b, 0, 0, 0, 0, a, 0, &all);
+      ctx->flush(ctx, NULL, 0);
+      const uint8_t *r = pipe_buffer_map(ctx, b, PIPE_MAP_READ, &t);
+      unsigned bad = 0;
+      for (unsigned i = 0; r && i < n; i++)
+         bad += r[i] != (i < 3 ? 0 : i >= n - 5 ? 0x5a : src[i]);
+      if (r)
+         pipe_buffer_unmap(ctx, t);
+      extern unsigned long vram_fixup_count(void) __attribute__((weak));
+      printf("CPU write, GPU copy: %u of %u bytes wrong; %lu accesses emulated\n", bad, n,
+             vram_fixup_count ? vram_fixup_count() : 0ul);
+      check("CPU write, GPU copy", m && r && !bad);
+      pipe_resource_reference(&a, NULL);
+      pipe_resource_reference(&b, NULL);
+      free(src);
+   }
+
    /* A texture, cleared by the GPU, read back. */
    struct pipe_resource templ = {
       .target = PIPE_TEXTURE_2D, .format = PIPE_FORMAT_B8G8R8A8_UNORM, .width0 = 256, .height0 = 256,
