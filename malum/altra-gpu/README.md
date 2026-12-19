@@ -63,6 +63,7 @@ The render node needs the `render` group or root. Metal names textures, samplers
 - `test/move.js` (osascript -l JavaScript, as the logged-in user): the scripted window-move rate in docs/METRICS.md.
 - HDMI straight from the GPU: `pectin-amdgpu modeset --hdmi`, `pectin-amdgpu mirror-off`, then `astra-polaris desktop MALUM_GPU_SCANOUT=16`. The shim imports VRAM from 16 MiB (only below the processes' area at 64 MiB, only as root) as a linear texture, and the renderer blits each screen present into it. With the copy off, the kext shows WindowServer's cursor with the card's hardware cursor (VRAM +60 MiB, 128 x 128).
   `MALUM_GPU_SCANOUT_ONLY=1` also skips the copy back to the CPU: HDMI only, VGA stops changing. Every 300 presents the renderer logs their mean times (`present times` in `/var/log/malum_gpud.log`).
+  Each of WindowServer's two framebuffers has its own buffer (VRAM +16 and +24 MiB): the plug-in tags each framebuffer surface `MalumScanoutSlot`, and while the copy is off the kext points CRTC0 at the buffer of the framebuffer it swaps in, so half-drawn frames never show.
 - `mac_stubs.c` fails the libelf, legacy radeon and dma-buf calls radeonsi links against but never makes here.
 
 `test/si_probe.c` is the check (`si_probe.mac` and, with `si`, `si_probe.linux`). DCC and 2D tiling are off by default because they still fail on macOS but not on Linux; see the bring-up log, boots 17-21.

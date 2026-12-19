@@ -117,6 +117,9 @@ struct mg_present {
     uint64_t id;
     uint32_t w, h;         /* of the target */
     uint32_t x, y, dw, dh; /* rectangle wanted; dw == 0: all of it */
+#if TARGET_ALTRA
+    uint32_t slot; /* 1 + the RX 460 scanout buffer of this display framebuffer, 0 for none */
+#endif
 };
 
 struct mg_reply {

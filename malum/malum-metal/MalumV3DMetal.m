@@ -5033,6 +5033,33 @@ static int malum_gpu_copy(RavynV3DMTLTexture *src, NSUInteger sl, MTLOrigin so, 
 #endif
 
 /* the frame is done: the daemon finishes, and the pixels that changed are copied to the scanout framebuffer; 1 when that happened */
+#if TARGET_ALTRA
+extern void IOSurfaceSetValue(void *surface, void *key, void *value);
+/* WindowServer's two display framebuffers each get a scanout buffer of their own on the RX 460: the renderer copies
+ * a framebuffer's frames into its buffer (MALUM_GPU_SCANOUT), and the display driver shows the buffer of the
+ * framebuffer it swaps to the screen, read from this tag. WindowServer draws only into the one not shown. */
+static uint32_t malum_scanout_slot(RavynV3DMTLTexture *tex) {
+    static uint32_t ids[2], last;
+    if (!tex->_iosurface || tex->_width < 1024 || tex->_height < 700 ||
+        (uint64_t)tex->_width * tex->_height * 4u > (8u << 20)) /* each buffer is 8 MiB */
+        return 0;
+    const uint32_t sid = IOSurfaceGetID(tex->_iosurface);
+    uint32_t s;
+    if (ids[0] == sid) {
+        s = 0;
+    } else if (ids[1] == sid) {
+        s = 1;
+    } else { /* a new framebuffer replaces the one not presented last */
+        s = !ids[0] ? 0 : !ids[1] ? 1 : last ^ 1u;
+        ids[s] = sid;
+        IOSurfaceSetValue(tex->_iosurface, (void *)[NSString stringWithUTF8String:"MalumScanoutSlot"],
+                          (void *)[NSString stringWithUTF8String:s ? "1" : "0"]);
+    }
+    last = s;
+    return s + 1;
+}
+#endif
+
 static int malum_gpu_present(RavynV3DMTLTexture *tex, uint32_t epoch) {
     malum_gpu_lock();
     if (!malum_gpu_ready() || !epoch || epoch != gGpuEpoch || tex->_gpuRT != epoch) {
@@ -5047,6 +5074,7 @@ static int malum_gpu_present(RavynV3DMTLTexture *tex, uint32_t epoch) {
     p.h = (uint32_t)tex->_height;
     struct mg_reply r;
 #if TARGET_ALTRA
+    p.slot = malum_scanout_slot(tex);
     static uint64_t tWait, tCopy, tGap, tLast; /* microseconds over the last 20 presents */
     uint64_t t0 = malum_gpu_now() / 1000u;
 #endif
