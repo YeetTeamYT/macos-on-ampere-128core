@@ -1216,7 +1216,7 @@ void usage() {
             "       sudo pectin-amdgpu play FILE|- [--size WxH] [--fps N] [--gray]\n"
             "       sudo pectin-amdgpu desktop [--fps N] [--left]   (macOS: extend the desktop onto the card)\n"
             "       sudo pectin-amdgpu mirror | mirror-off   (the Astra, after modeset: show its screen on the card)\n"
-            "       sudo pectin-amdgpu regs --reg OFFSET[:COUNT],... [--se N]   (read registers, offsets in dwords)\n"
+            "       sudo pectin-amdgpu regs [--write OFFSET=VALUE,...] --reg OFFSET[:COUNT],... [--se N]   (dwords)\n"
             "       sudo pectin-amdgpu gfx-status | gfx-test [--fw DIR] [--chip NAME]\n"
             "       sudo pectin-amdgpu run-kernel FILE.paco [--check fill-buffer] [--fw DIR] [--chip NAME]\n"
             "       sudo pectin-amdgpu gfx-init [--fw DIR] [--chip NAME] [--no-pm]   (start the GPU with power management,\n"
@@ -1262,7 +1262,7 @@ int main(int argc, char **argv) {
     bool hdmi = false, left = false;
     uint32_t sclkMHz = 0, mclkMHz = 0;
     int fanPct = -1;
-    const char *regList = nullptr;
+    const char *regList = nullptr, *regWrites = nullptr;
     int regSe = -1;
     bool noPm = false;
     Video video;
@@ -1277,6 +1277,7 @@ int main(int argc, char **argv) {
         else if (a == "--direct") directLoad = true;
         else if (a == "--check" && i + 1 < argc) check = argv[++i];
         else if (a == "--reg" && i + 1 < argc) regList = argv[++i];
+        else if (a == "--write" && i + 1 < argc) regWrites = argv[++i];
         else if (a == "--se" && i + 1 < argc) regSe = int(strtol(argv[++i], nullptr, 0));
         else if (a == "--left") left = true;
         else if (a == "--sclk" && i + 1 < argc) sclkMHz = uint32_t(strtoul(argv[++i], nullptr, 10));
@@ -1316,6 +1317,16 @@ int main(int argc, char **argv) {
         // shader engine for per-SE registers, then goes back to broadcast.
         constexpr uint32_t kGrbmGfxIndex = 0xc200, kBroadcast = 0xe0000000u;
         if (regSe >= 0) dev.wr(kGrbmGfxIndex, uint32_t(regSe) << 16 | 0x60000000u);
+        // --write OFFSET=VALUE,...: for experiments, before the reads
+        for (const char *p = regWrites; p && *p;) {
+            char *end;
+            const uint32_t reg = uint32_t(strtoul(p, &end, 0));
+            if (*end != '=') die("--write wants OFFSET=VALUE,...");
+            const uint32_t value = uint32_t(strtoul(end + 1, &end, 0));
+            printf("0x%04x: 0x%08x -> 0x%08x\n", reg, dev.rd(reg), value);
+            dev.wr(reg, value);
+            p = *end == ',' ? end + 1 : nullptr;
+        }
         for (const char *p = regList; p && *p;) {
             char *end;
             const uint32_t first = uint32_t(strtoul(p, &end, 0));
