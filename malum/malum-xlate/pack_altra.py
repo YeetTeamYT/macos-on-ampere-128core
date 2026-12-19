@@ -329,6 +329,11 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
     # No SEP or iSC container here. IOKit treats a present property as true even when it is zero.
     dt.nodes["/device-tree/defaults"].pop("has-xart", None)
     dt.nodes["/device-tree/defaults"].pop("force-sep-nonce", None)
+    if "GPU_DMA_PA" in MACHINE:
+        # XNU maps physical pages outside its RAM as Device memory unless pmap-io-ranges gives them attributes:
+        # addr, len, wimg (VM_WIMG_COPYBACK = 2, write-back), a four-character tag.
+        dt.put("/device-tree/defaults", "pmap-io-ranges", struct.pack("<QQI4s", int(MACHINE["GPU_DMA_PA"], 0),
+                                                                    int(MACHINE["GPU_DMA_SIZE"], 0), 2, b"AMDG"))
     dt.nodes["/device-tree/filesystems-props"].pop("isc_size", None)
     dt.put(chosen, "nvram-proxy-data",
            empty_bank(NVRAMBootSpec(format="chrp-v2", bank_size=0x4000, bank_count=1, common_end=0x2000)))
