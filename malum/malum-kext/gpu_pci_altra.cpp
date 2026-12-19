@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 /* Lists the machine's PCIe GPU (an RX 460 on the Astra) on Apple's emulated PCI bridge, so IOPCIFamily makes a nub
- * for it and ioreg and System Information show it. Nothing drives it yet.
+ * for it and ioreg and System Information show it.
  *
  * macOS sees a copy of the GPU's config space, taken once from ECAM, never the card: no write reaches the device.
  * The copy hides what IOPCIFamily would act on before there is a driver: the BARs and ROM (the bridge has one
  * window, the USB controller's, and its configurator may move BARs inside it), the interrupt pin, power management
  * (IOPCIFamily would wait for a D0 that no write can bring), MSI and MSI-X, the extended capabilities, and the other
- * functions (the HDMI audio). */
+ * functions (the HDMI audio).
+ *
+ * Once the nub exists, pectin's accelerator (polaris_accel.cpp) gets the card: this file then writes its config space
+ * twice, to turn on memory decode and to read the option ROM. Bus mastering stays off, so the card reaches only its
+ * own VRAM. The boot argument altra_gpu=0 leaves the card alone. */
 
 #include "gpu_pci_altra.hpp"
 #include "altra_machine.hpp"
+#include "polaris_accel.hpp"
 #include "vma2_kpi.hpp"
 
 using namespace ravyn;
@@ -17,7 +22,9 @@ using namespace ravyn;
 namespace {
 
 constexpr uint32_t kCapPm = 0x01u, kCapMsi = 0x05u, kCapMsix = 0x11u;
-uint32_t g_cfg[64]; /* 0x00-0xFF */
+uint32_t g_cfg[64];  /* 0x00-0xFF, as macOS sees it */
+uint32_t g_real[64]; /* the card's own, at boot */
+MmioRegion g_ecam;
 int g_state;        /* 0 not yet, 1 listed, -1 none */
 
 uint8_t byte_at(uint32_t off) { return static_cast<uint8_t>(g_cfg[off / 4u] >> (8u * (off & 3u))); }
@@ -42,6 +49,63 @@ void hide_caps() {
     }
 }
 
+/* The memory BAR (0-5) at bus address pa, or -1. */
+int bar_at(uint64_t pa) {
+    for (int i = 0; i < 6; ++i) {
+        const uint32_t lo = g_real[4 + i];
+        if (lo & 1u) continue; /* I/O */
+        const bool wide = (lo & 6u) == 4u;
+        const uint64_t at = (lo & ~0xFull) | (wide && i < 5 ? static_cast<uint64_t>(g_real[5 + i]) << 32 : 0u);
+        if (at == pa) return i;
+        if (wide) ++i;
+    }
+    return -1;
+}
+
+/* Hands the card to pectin's accelerator, with the BARs machines/NAME.conf has from Linux's sysfs (CPU addresses).
+ * They must equal the card's BARs (bus addresses): nothing here knows another translation. */
+void start_driver(IOService *nub) {
+    uint32_t on = 1;
+    kpi_PE_parse_boot_argn("altra_gpu", &on, sizeof on);
+    if (!on) {
+        klog("[ALTRA-GPU] altra_gpu=0: no driver\n");
+        return;
+    }
+    uint64_t vram = 0, vramSize = 0, regs = 0, regsSize = 0, rom = 0, romSize = 0;
+    if (!machine::number("malum-gpu-vram", &vram) || !machine::number("malum-gpu-vram-size", &vramSize) ||
+        !machine::number("malum-gpu-regs", &regs) || !machine::number("malum-gpu-regs-size", &regsSize) ||
+        !machine::number("malum-gpu-rom", &rom) || !machine::number("malum-gpu-rom-size", &romSize)) {
+        klog("[ALTRA-GPU] no BARs in the machine config: no driver\n");
+        return;
+    }
+    const int vramBar = bar_at(vram), regsBar = bar_at(regs);
+    if (vramBar < 0 || regsBar < 0 || (g_real[12] & ~0x7FFu) != rom || romSize > (1u << 20) || regsSize > (1u << 20)) {
+        klog("[ALTRA-GPU] BARs %#llx/%#llx/%#llx not at the config's addresses: no driver\n",
+             static_cast<unsigned long long>(vram), static_cast<unsigned long long>(regs),
+             static_cast<unsigned long long>(rom));
+        return;
+    }
+    const uint16_t cmd = g_ecam.rd16(4u);
+    if (!(cmd & 2u)) g_ecam.wr16(4u, static_cast<uint16_t>(cmd | 2u)); /* memory decode */
+    auto *buf = kpi_IOBufferMemoryDescriptor_withOptions(kIODirectionInOut, romSize, 4096u);
+    auto *copy = buf ? static_cast<uint32_t *>(kpi_IOBufferMemoryDescriptor_getBytesNoCopy(buf)) : nullptr;
+    MmioRegion r{};
+    if (!copy || !r.map(rom, romSize)) {
+        klog("[ALTRA-GPU] could not map the option ROM: no driver\n");
+        return;
+    }
+    g_ecam.wr32(0x30u, g_real[12] | 1u); /* ROM decode, only while copying */
+    for (uint32_t i = 0; i < romSize / 4u; ++i)
+        copy[i] = r.rd32(4u * i);
+    g_ecam.wr32(0x30u, g_real[12]);
+    klog("[ALTRA-GPU] command %#x, VRAM BAR%d %#llx+%#llx, registers BAR%d, ROM signature %#x\n", cmd, vramBar,
+         static_cast<unsigned long long>(vram), static_cast<unsigned long long>(vramSize), regsBar, copy[0] & 0xFFFFu);
+    if ((copy[0] & 0xFFFFu) != 0xAA55u) return;
+    pectin::pci::polaris::publish(nub, vram, vramSize, regs, static_cast<uint32_t>(regsSize), 0u, static_cast<uint16_t>(g_real[0] >> 16),
+                     static_cast<uint8_t>(g_real[2]), g_real[11], reinterpret_cast<IOMemoryDescriptor *>(buf),
+                     static_cast<uint32_t>(romSize));
+}
+
 /* System Information lists only PCI devices with a slot name. IOPCIFamily did not take one from a DeviceTree node
  * for this device (m13-gpupci4 to 6), so it goes on the nub once that exists. */
 void name_slot(void *) {
@@ -61,8 +125,9 @@ void name_slot(void *) {
         OSData *slot = kpi_OSData_withBytes("Slot-1", 7u);
         const bool ok = slot && kpi_IORegistryEntry_setPropObj(nub, "AAPL,slot-name", obj(slot));
         if (slot) kpi_OSObject_release(obj(slot));
-        kpi_OSObject_release(obj(nub));
         klog("[ALTRA-GPU] slot name on the nub after %d ms: %d\n", i * 100, ok);
+        start_driver(nub); /* attaching the accelerator retains the nub */
+        kpi_OSObject_release(obj(nub));
         return;
     }
     klog("[ALTRA-GPU] no nub for 00:01.0 after 60 s\n");
@@ -75,10 +140,9 @@ bool prepare() {
     if (!machine::number("malum-gpu-ecam", &ecam) || !machine::number("malum-gpu-cfg", &cfg) ||
         !machine::number("malum-gpu-id", &id))
         return false; /* no GPU in machines/NAME.conf */
-    MmioRegion pci{};
-    if (!pci.map(ecam + cfg, 0x1000u)) return false;
+    if (!g_ecam.map(ecam + cfg, 0x1000u)) return false;
     for (uint32_t i = 0; i < 64u; ++i)
-        g_cfg[i] = pci.rd32(4u * i);
+        g_real[i] = g_cfg[i] = g_ecam.rd32(4u * i);
     klog("[ALTRA-GPU] id %#x class %#x BAR0 %#x:%#x BAR5 %#x\n", g_cfg[0], g_cfg[2] >> 8, g_cfg[5], g_cfg[4], g_cfg[9]);
     if (g_cfg[0] != static_cast<uint32_t>(id)) return false; /* not the card Linux saw, or not answering */
     for (uint32_t i = 4u; i <= 9u; ++i)

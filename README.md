@@ -82,8 +82,10 @@ sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1 p
 Describe the machine once from astra-jump. `astra-machine` runs `machine_conf.py` as root on the machine's Linux, which reads the addresses from ACPI, sysfs and the kernel log, and writes `machines/NAME.conf`. Give it the serial of the NVMe that macOS may erase and the `lspci` address of the USB controller for macOS; it refuses a drive this Linux uses. Set `MACHINE=NAME` in `harness/altra.env` (default `astra`). Everything that boots macOS reads that file, and nothing machine-specific is compiled in:
 
 ```bash
-harness/astra-machine astra 51IF300SFQH1 0003:04:00.0
+harness/astra-machine astra 51IF300SFQH1 0003:04:00.0 0004:01:00.0
 ```
+
+The last argument is optional: a PCIe GPU for macOS (the RX 460), whose BARs and option ROM the config records from sysfs.
 
 Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, then extract the kernelcache, DeviceTree and TrustCaches once from astra-jump:
 
@@ -144,6 +146,18 @@ Apps get Metal too: `astra-desktop` also installs `local.malum-appgpud`, which s
 rm -rf "$(sudo -u astra getconf DARWIN_USER_CACHE_DIR)com.apple.iconservices" /Library/Caches/com.apple.iconservices.store
 killall -9 iconservicesd; killall -9 iconservicesagent
 ```
+
+### The RX 460
+
+With a GPU in the machine config, macOS lists the card (System Information shows "AMD Radeon RX 460 Graphics") and the kext publishes pectin's `PectinPolarisAccelerator` for it. The boot argument `altra_gpu=0` leaves the card alone. The Astra's UEFI doesn't post the card, so it needs pectin's tools once per boot. Build them on the Astra's Linux (once, after `astra-gpu`; needs `meson`, `python3-mako`, `libdrm-dev` and `llvm-21-dev`), then install and start them on the running macOS:
+
+```bash
+harness/astra-polaris build
+harness/astra-polaris install
+harness/astra-polaris start
+```
+
+`start` runs `pectin-amdgpu post` (the VBIOS's ASIC_Init) and `gfx-init` (firmware through the SMU, then the GFX ring for the kernel). After that any user can run Metal kernels compiled by `pectin-aco` on the card, for example `/usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer`. WindowServer and the VGA output still use Malum's renderer, and the GPU reaches only its own VRAM: bus mastering stays off. The firmware comes from Linux's `linux-firmware` and stays out of git.
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 
