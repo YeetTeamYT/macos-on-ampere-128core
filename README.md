@@ -153,11 +153,14 @@ With a GPU in the machine config, macOS lists the card (System Information shows
 
 ```bash
 harness/astra-polaris build
+harness/astra-pack --macos --desktop   # trusts the new Metal bundle; boot this payload
 harness/astra-polaris install
 harness/astra-polaris start
 ```
 
-`start` runs `pectin-amdgpu post` (the VBIOS's ASIC_Init) and `gfx-init` (firmware through the SMU, then the GFX ring for the kernel). After that any user can run Metal kernels compiled by `pectin-aco` on the card, for example `/usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer`. Metal apps reach the card through pectin's `PectinPolaris.bundle`, a compute-only Metal device; until macOS lists it, a program loads it itself, as `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test PectinPolaris.bundle` does (blits, then compute kernels compiled from Metal source by Apple's front end and `pectin-aco`'s compiler). WindowServer and the VGA output still use Malum's renderer, and the GPU reaches only its own VRAM: bus mastering stays off. The firmware comes from Linux's `linux-firmware` and stays out of git.
+`start` runs `pectin-amdgpu post` (the VBIOS's ASIC_Init) and `gfx-init` (firmware through the SMU, then the GFX ring for the kernel). After that any user can run Metal kernels compiled by `pectin-aco` on the card, for example `/usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer`. Metal apps reach the card through pectin's `PectinPolaris.bundle`, a compute-only Metal device that `install` puts in `/Library/GPUBundles`: `MTLCopyAllDevices` lists it once `start` has run, as `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test --system` shows (blits, then compute kernels compiled from Metal source by Apple's front end and `pectin-aco`'s compiler). It is headless and removable, so it is never the default device, and WindowServer gets none: WindowServer and the VGA output still use Malum's renderer. Apple's own programs load the bundle only from a payload packed after it was built, because `astra-pack` puts its CDHashes in the trust cache; rebuild the payload whenever you rebuild the bundle. The GPU reaches only its own VRAM: bus mastering stays off.
+
+The card's HDMI port can show the desktop too, a copy of the VGA picture. As root on macOS, in `/usr/local/malum-gpu/polaris`, run `./pectin-amdgpu modeset --hdmi` (the monitor's preferred mode from its EDID, and a test pattern), then `./pectin-amdgpu mirror`: the kernel then copies every change on the screen to the card as well as to the VGA. `./pectin-amdgpu mirror-off` stops it and `./pectin-amdgpu off` turns the output off. Both screens must have the same size for a full copy; the CPU moves every pixel. The firmware comes from Linux's `linux-firmware` and stays out of git.
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 

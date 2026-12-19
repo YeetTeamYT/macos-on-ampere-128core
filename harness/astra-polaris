@@ -4,7 +4,9 @@
 #   build    On the Astra's Linux: pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
 #            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, and the GPU
 #            firmware from Linux's linux-firmware, all into build/polaris. The firmware is AMD's: it stays out of git.
-#   install  Copies build/polaris to /usr/local/malum-gpu/polaris on the running macOS (astra-macos).
+#   install  Copies build/polaris to /usr/local/malum-gpu/polaris on the running macOS (astra-macos), and the
+#            Metal bundle to /Library/GPUBundles, where Metal finds it. Platform processes load it only from a
+#            payload packed after the build (astra-pack trusts its CDHashes).
 #   start    Posts the GPU, loads its firmware and gives its ring to the kernel (pectin-amdgpu post and gfx-init),
 #            once per boot. Then any user can run Metal kernels on it, e.g.
 #            /usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer
@@ -40,7 +42,9 @@ case "${1:-}" in
     # A new file each time: macOS remembers the signature of the old one.
     # shellcheck disable=SC2029  # dir expands locally on purpose.
     tar c -C "$out" . | ssh "$mac" "mkdir -p $dir.new && tar x -C $dir.new && chown -R 0:0 $dir.new &&
-      chmod 644 $dir.new/*.paco && rm -rf $dir && mv $dir.new $dir"
+      chmod 644 $dir.new/*.paco && rm -rf $dir && mv $dir.new $dir &&
+      mkdir -p /Library/GPUBundles && rm -rf /Library/GPUBundles/PectinPolaris.bundle &&
+      cp -a $dir/PectinPolaris.bundle /Library/GPUBundles/"
     echo "installed in $dir"
     ;;
   start)
@@ -48,7 +52,7 @@ case "${1:-}" in
     ssh "$mac" "cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3"
     ;;
   *)
-    sed -n 3,11p "$0" >&2
+    sed -n 3,13p "$0" >&2
     exit 1
     ;;
 esac

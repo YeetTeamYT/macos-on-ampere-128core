@@ -105,7 +105,19 @@ mapfile -t MESA_LIBS < "$OUT/mesa.libs"
 "$LD64" -arch arm64 -platform_version macos 15.0 15.0 -fixup_chains -bundle -adhoc_codesign \
     "$OBJ/device.o" "$OUT/libpaco.a" "${MESA_LIBS[@]}" "$W"/llvm/lib/*.a "${CXXLIBS[@]}" "$W/zlib/libz.tbd" "${STUBS[@]}" \
     -exported_symbol '_OBJC_CLASS_$_PectinPolarisDevice' -exported_symbol '_OBJC_METACLASS_$_PectinPolarisDevice' \
-    -o "$BUNDLE/Contents/MacOS/PectinPolaris"
+    -o "$OBJ/PectinPolaris.arm64"
+# Universal, with an arm64e slice made the way Malum makes RavynV3DMetal's, so platform processes can load it.
+python3 - "$PECTIN/../../malum-metal" "$OBJ" "$BUNDLE/Contents/MacOS/PectinPolaris" <<'PY2'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import build_malum_metal as m
+obj, out = Path(sys.argv[2]), Path(sys.argv[3])
+m.convert_arm64_to_arm64e_chained(obj / "PectinPolaris.arm64", obj / "PectinPolaris.arm64e")
+m.make_universal(obj / "PectinPolaris.arm64", obj / "PectinPolaris.arm64e", out)
+for arch in ("arm64", "arm64e"):
+    print(f"CDHASH_{arch.upper()}={m.compute_cdhash((obj / f'PectinPolaris.{arch}').read_bytes()).hex()}")
+PY2
 cat > "$BUNDLE/Contents/Info.plist" <<I
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
