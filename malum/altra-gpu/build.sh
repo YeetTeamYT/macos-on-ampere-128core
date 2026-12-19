@@ -3,7 +3,7 @@
 # Build malum_gpud, the software GPU daemon, for macOS. Runs on arm64 Linux, without Apple's SDK.
 # usage: build.sh WORKDIR [host|si|macsi]   host: build it for this Linux machine, to test with test/replay.py;
 #   si: the same with Mesa's radeonsi as well, for an AMD GPU under Linux's amdgpu (RWA_RADEONSI=/dev/dri/renderD128)
-#   macsi: for macOS with radeonsi over PectinPolarisAccelerator (ac_pectin_drm.c): malum_gpud.macsi and si_probe.mac
+#   macsi: for macOS with radeonsi over PectinPolarisAccelerator (ac_pectin_drm.c): malum_gpud.macsi, si_probe.mac and host_dma.mac
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -248,4 +248,6 @@ touch -r malum_gpud malum_gpud.macsi
 # shellcheck disable=SC2046,SC2086
 bin/mac-c++ macsiobj/{si_probe,ac_pectin_drm,vram_fixup,mac_stubs}.o $(printf 'macsi/%s ' $libs) llvm/lib/*.a "${tbds[@]}" \
   -o si_probe.mac
-ls -l malum_gpud.macsi si_probe.mac
+bin/mac-cc -O2 -std=gnu11 -Wall -c "$here/test/host_dma.c" -o macsiobj/host_dma.o
+bin/mac-c++ macsiobj/host_dma.o "$here/pectin/amdgpu/IOKit.tbd" -o host_dma.mac
+ls -l malum_gpud.macsi si_probe.mac host_dma.mac

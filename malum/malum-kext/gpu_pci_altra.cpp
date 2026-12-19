@@ -87,6 +87,19 @@ void start_driver(IOService *nub) {
     }
     const uint16_t cmd = g_ecam.rd16(4u);
     if (!(cmd & 2u)) g_ecam.wr16(4u, static_cast<uint16_t>(cmd | 2u)); /* memory decode */
+    /* Host memory for the GPU: the loader checked the window is free RAM, and its bus addresses are its physical
+     * ones only while the segment's SMMU lets DMA through untranslated, as the USB driver checks too. */
+    uint64_t smmuPa = 0, dma = 0, dmaSize = 0;
+    if (machine::number("malum-gpu-smmu", &smmuPa) && machine::number("malum-gpu-dma", &dma) &&
+        machine::number("malum-gpu-dma-size", &dmaSize)) {
+        MmioRegion smmu{};
+        const bool mapped = smmu.map(smmuPa, 0x1000u);
+        const uint32_t cr0 = mapped ? smmu.rd32(0x20u) : ~0u, gbpa = mapped ? smmu.rd32(0x44u) : ~0u;
+        klog("[ALTRA-GPU] SMMU CR0 %#x GBPA %#x, DMA window %#llx+%#llx\n", cr0, gbpa,
+             static_cast<unsigned long long>(dma), static_cast<unsigned long long>(dmaSize));
+        if ((cr0 & 1u) != 0u || (gbpa & (1u << 20)) != 0u) dma = dmaSize = 0; /* translated or blocked */
+        else g_ecam.wr16(4u, static_cast<uint16_t>(g_ecam.rd16(4u) | 4u)); /* bus master */
+    }
     auto *buf = kpi_IOBufferMemoryDescriptor_withOptions(kIODirectionInOut, romSize, 4096u);
     auto *copy = buf ? static_cast<uint32_t *>(kpi_IOBufferMemoryDescriptor_getBytesNoCopy(buf)) : nullptr;
     MmioRegion r{};
@@ -103,7 +116,7 @@ void start_driver(IOService *nub) {
     if ((copy[0] & 0xFFFFu) != 0xAA55u) return;
     pectin::pci::polaris::publish(nub, vram, vramSize, regs, static_cast<uint32_t>(regsSize), 0u, static_cast<uint16_t>(g_real[0] >> 16),
                      static_cast<uint8_t>(g_real[2]), g_real[11], reinterpret_cast<IOMemoryDescriptor *>(buf),
-                     static_cast<uint32_t>(romSize));
+                     static_cast<uint32_t>(romSize), dma, dmaSize);
 }
 
 /* System Information lists only PCI devices with a slot name. IOPCIFamily did not take one from a DeviceTree node

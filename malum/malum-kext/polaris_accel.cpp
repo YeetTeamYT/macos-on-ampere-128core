@@ -37,7 +37,7 @@ struct Accel {
     void (*clientBaseDtor)(void *);
     IOLock *lock;
     MmioRegion regs, ring, fence;
-    uint64_t vramCpu, vramBytes, regsCpu, fbMc, clientOffset, clientBytes;
+    uint64_t vramCpu, vramBytes, regsCpu, fbMc, clientOffset, clientBytes, hostPa, hostBytes;
     uint32_t regsBytes, romBytes, subsystem;
     uint16_t device;
     uint8_t revision;
@@ -112,8 +112,16 @@ IOReturn client_close(void *self) {
 }
 IOReturn client_memory(void *self, uint32_t type, IOOptionBits *options, IOMemoryDescriptor **memory) {
     Accel *a = owner(self);
-    if (!memory || type > 2) return kIOReturnBadArgument;
-    if (type == 1 && !is_root(self)) return kIOReturnNotPrivileged;
+    if (!memory || type > 4) return kIOReturnBadArgument;
+    if ((type == 1 || type >= 3) && !is_root(self)) return kIOReturnNotPrivileged;
+    if (type >= 3) {
+        if (!a->hostBytes) return kIOReturnNotReady;
+        auto *md = kpi_IOMemoryDescriptor_withPhysicalAddress(a->hostPa, a->hostBytes, kIODirectionInOut);
+        if (!md) return kIOReturnNoMemory;
+        *memory = md;
+        if (options) *options = type == 3 ? 0x400u : 0x300u; // kIOMapWriteCombineCache, kIOMapCopybackCache
+        return kIOReturnSuccess;
+    }
     if (type == 2) {
         if (!a->rom) return kIOReturnNotReady;
         kpi_OSObject_retain(reinterpret_cast<const OSObject *>(a->rom)); // the caller releases it
@@ -208,8 +216,8 @@ void flush_hdp(void *ctx) {
 IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *,
                        OSObject *, void *) {
     Accel *a = owner(self);
-    static constexpr uint8_t kIn[] = {0, 2, 2, 8, 1, 1, 0, 4}, kOut[] = {7, 1, 1, 0, 1, 0, 7, 0};
-    if (!args || selector > 7 || args->scalarInputCount < kIn[selector] ||
+    static constexpr uint8_t kIn[] = {0, 2, 2, 8, 1, 1, 0, 4, 0}, kOut[] = {7, 1, 1, 0, 1, 0, 7, 0, 2};
+    if (!args || selector > 8 || args->scalarInputCount < kIn[selector] ||
         (kOut[selector] && (!args->scalarOutput || args->scalarOutputCount < kOut[selector])))
         return kIOReturnBadArgument;
     const uint64_t *in = args->scalarInput;
@@ -227,6 +235,11 @@ IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments 
                                       uint32_t(pitch), flush_hdp, a)
                    ? kIOReturnSuccess
                    : kIOReturnNoMemory;
+    }
+    if (selector == 8) {
+        out[0] = a->hostPa;
+        out[1] = a->hostBytes;
+        return kIOReturnSuccess;
     }
     if (selector == 6) {
         const uint64_t ids[7] = {a->device, a->revision, a->subsystem & 0xffffu, a->subsystem >> 16, a->romBytes,
@@ -334,7 +347,7 @@ bool prepare(Accel *a, bool gpu) {
 
 void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regsCpu, uint32_t regsBytes,
              uint32_t vramMiB, uint16_t device, uint8_t revision, uint32_t subsystem, IOMemoryDescriptor *rom,
-             uint32_t romBytes) noexcept {
+             uint32_t romBytes, uint64_t hostPa, uint64_t hostBytes) noexcept {
     auto *a = static_cast<Accel *>(kpi_IOMallocData(sizeof(Accel)));
     if (!a) return;
     mem_zero(a, sizeof(Accel));
@@ -353,6 +366,8 @@ void publish(IOService *nub, uint64_t vramCpu, uint64_t vramBytes, uint64_t regs
     a->vramCpu = vramCpu;
     a->vramBytes = vramBytes;
     a->vramMiB = vramMiB;
+    a->hostPa = hostPa;
+    a->hostBytes = hostBytes;
     if (!a->lock || !a->blocks || !a->regs.map(regsCpu, regsBytes) || !prepare(a, gpu)) {
         klog("[ALTRA-GPU] PectinPolarisAccelerator not published\n");
         return;

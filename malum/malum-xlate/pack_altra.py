@@ -118,13 +118,15 @@ def machine_properties() -> list[tuple[str, bytes]]:
           ("malum-gpu-vram", u64("GPU_VRAM_PA")), ("malum-gpu-vram-size", u64("GPU_VRAM_SIZE")),
           ("malum-gpu-regs", u64("GPU_REGS_PA")), ("malum-gpu-regs-size", u64("GPU_REGS_SIZE")),
           ("malum-gpu-rom", u64("GPU_ROM_PA")), ("malum-gpu-rom-size", u64("GPU_ROM_SIZE"))]
-         if "GPU" in MACHINE else [])
+         if "GPU" in MACHINE else []) \
+      + ([("malum-gpu-smmu", u64("GPU_SMMU")), ("malum-gpu-dma", u64("GPU_DMA_PA")),
+          ("malum-gpu-dma-size", u64("GPU_DMA_SIZE"))] if "GPU_DMA_PA" in MACHINE else [])
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 MAX_SEGMENTS = 8
-HEADER = struct.Struct("<QII13Q")
+HEADER = struct.Struct("<QII15Q")
 SEGMENT = struct.Struct("<3Q")
 HEADER_SIZE = HEADER.size + MAX_SEGMENTS * SEGMENT.size
 ALIGN = 4096
@@ -419,7 +421,8 @@ def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0, mem_size: 
         end = pa + len(data)
     header = HEADER.pack(PAYLOAD_MAGIC, FORMAT_VERSION, len(segments), REGION_PA, region_size, clean_size,
                          EL2_PA, HANDOFF_PA, UART_PA, GICD_PA, GICR_PA, GICR_SIZE, BOOT_FRAME, BOOT_MPIDR,
-                         CNTFRQ_HZ, BA_PA + BA_VIDEO)
+                         CNTFRQ_HZ, BA_PA + BA_VIDEO, int(MACHINE.get("GPU_DMA_PA", "0"), 0),
+                         int(MACHINE.get("GPU_DMA_SIZE", "0"), 0))
     table, body = bytearray(), bytearray()
     for pa, data in segments:
         body += bytes(-len(body) % ALIGN)

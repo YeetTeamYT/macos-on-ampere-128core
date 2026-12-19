@@ -96,6 +96,27 @@ def largest_ram() -> tuple[int, int]:
     return best[1], best[0]
 
 
+GPU_DMA_SIZE = 256 << 20
+
+
+def gpu_dma_window() -> tuple[int, int]:
+    """Host memory for the GPU to write: its MC reaches 40 bits (amdgpu's gmc_v8_0.c sets a 40-bit DMA mask) and
+    macOS's RAM lies higher. GPU_DMA_SIZE from the middle of the largest System RAM range below 4 GiB, 4 MiB
+    aligned (the AGP aperture's unit); the loader refuses to boot unless UEFI leaves it free."""
+    best = (0, 0)
+    with open("/proc/iomem") as f:
+        for line in f:
+            m = re.match(r"\s*([0-9a-f]+)-([0-9a-f]+) : System RAM$", line)
+            if m and int(m[2], 16) < 1 << 32:
+                lo, hi = int(m[1], 16), int(m[2], 16) + 1
+                best = max(best, (hi - lo, lo))
+    size, lo = best
+    pa = (lo + size // 2 - GPU_DMA_SIZE // 2) & ~((4 << 20) - 1)
+    if pa < lo or pa + GPU_DMA_SIZE > lo + size:
+        sys.exit("no System RAM below 4 GiB for the GPU's DMA window")
+    return pa, GPU_DMA_SIZE
+
+
 def kernel_log() -> str:
     try:
         return subprocess.run(["journalctl", "-k", "-b", "0", "--no-pager"], capture_output=True, text=True).stdout
@@ -212,6 +233,9 @@ def main() -> None:
         if seg not in ecam:
             sys.exit(f"segment {seg} has no ECAM in ACPI")
         v.update({"GPU": args.gpu, "GPU_ID": pci_id(gpu), "GPU_ECAM": ecam[seg]})
+        if seg in smmu:
+            v["GPU_SMMU"] = smmu[seg]
+            v["GPU_DMA_PA"], v["GPU_DMA_SIZE"] = gpu_dma_window()
         v.update(gpu_bars(gpu))
 
     print(f"# {args.name}: written by machine_conf.py on {datetime.date.today()} from ACPI, sysfs and the kernel log")
