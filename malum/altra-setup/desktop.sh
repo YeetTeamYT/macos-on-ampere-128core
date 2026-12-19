@@ -50,7 +50,7 @@ EOF
 chown root:wheel /Library/LaunchAgents/local.malum-nojit.plist
 chmod 644 /Library/LaunchAgents/local.malum-nojit.plist
 # Apps reopened at login start alongside that agent and keep the JIT. loginwindow reopens what this list names, so keep
-# it empty and locked (LoginwindowLaunchesRelaunchApps doesn't stop it). Undo with chflags nouchg.
+# it empty and locked (LoginwindowLaunchesRelaunchApps doesn't stop it). Undo with chflags nouchg; see ROADMAP.md, Future work.
 apps="/Users/$user/Library/Group Containers/group.com.apple.loginwindow.persistent-apps"
 mkdir -p "$apps"
 chown "$user:staff" "$apps"
