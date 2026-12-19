@@ -15,6 +15,10 @@ namespace ravyn::mbox { /* no such firmware: frames are paced by the clock */
 static inline bool wait_vsync() noexcept { return false; }
 static inline bool blank_screen(bool) noexcept { return true; }
 } // namespace ravyn::mbox
+namespace altra::display { /* graphics_altra.cpp: the card's own cursor, while its screen is the renderer's */
+void cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept;
+bool cursor_stale() noexcept; /* the card's cursor needs the current one, which may not move for a while */
+}
 #endif
 
 namespace ravyn::display::iomfb {
@@ -502,6 +506,9 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     g_cur.m = s ? g_cursors.get(s) : nullptr;
     if (g_cur.m && g_cur.m->fourcc == kFourccRGhA) g_cur.m = nullptr; // the cursor blend handles BGRA only
     g_cur.screen = Rect{};
+#if TARGET_ALTRA
+    if (!g_cur.m) altra::display::cursor(nullptr, 0u, 0u, 0u, 0, 0);
+#endif
     if (!g_cur.m) return;
     clean_nodsb(g_cur.m->va, static_cast<size_t>(g_cur.m->stride) * g_cur.m->height); // fresh glyph pixels
     dsb();
@@ -516,6 +523,11 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     }
     w = umin(w, g_cur.m->width - ox);
     h = umin(h, g_cur.m->height - oy);
+#if TARGET_ALTRA
+    altra::display::cursor(g_cur.m->va + static_cast<size_t>(oy) * g_cur.m->stride + static_cast<size_t>(ox) * 4u,
+                           g_cur.m->stride, umin(w, 128u), umin(h, 128u), x + static_cast<int32_t>(ox),
+                           y + static_cast<int32_t>(oy));
+#endif
 
     const int64_t sx0 = static_cast<int64_t>(x) + ox, sy0 = static_cast<int64_t>(y) + oy;
     const int64_t sx1 = sx0 + w, sy1 = sy0 + h;
@@ -581,6 +593,9 @@ void program_swap(void *self, void *req) noexcept {
                    read_s32(req, off::kCursorY));
         cursor = true;
     }
+#if TARGET_ALTRA
+    if (!cursor && g_cur.surf && altra::display::cursor_stale()) set_cursor(g_cur.surf, g_cur.x, g_cur.y);
+#endif
 
 #if TARGET_ALTRA
     /* WindowServer swaps 60 times a second even when nothing changed. The plug-in moves a surface's unlock seed when it

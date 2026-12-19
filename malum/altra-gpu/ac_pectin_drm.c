@@ -114,6 +114,7 @@ struct ac_drm_device {
    uint8_t *aperture;     /* CPU mapping of the whole VRAM aperture */
    uint64_t fb_mc;        /* MC address of aperture offset 0 */
    uint64_t heap_offset;  /* this process's block, in aperture offsets */
+   uint64_t client_offset; /* where processes' blocks start; below it is pectin-amdgpu's own (scanout at 16 MiB) */
    uint64_t heap_size;
    uint8_t *host;         /* CPU mapping of the kext's host window: cached, and the GPU's DMA snoops */
    uint64_t host_mc;      /* its GPU address, which is its physical address (AGP) */
@@ -543,6 +544,7 @@ int ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major, uint32_t *
       return -ENODEV;
    }
    d->fb_mc = info[3];
+   d->client_offset = info[4];
    /* write-combined: still Device memory, but writes gather (1.3 GB/s memcpy against 0.1 uncached) */
    uint32_t map_opt = getenv("AC_PECTIN_MAP") ? strtoul(getenv("AC_PECTIN_MAP"), NULL, 0) : 0x400;
    uint64_t addr = 0, size = 0;
@@ -995,16 +997,16 @@ int ac_drm_bo_export(ac_drm_device *dev, ac_drm_bo bo, enum amdgpu_bo_handle_typ
    return 0;
 }
 /* An import names VRAM by its offset in MiB: the scanout surface pectin-amdgpu's modeset made (VRAM +16 MiB), which
- * the renderer draws the screen into (MALUM_GPU_SCANOUT). Only below this process's heap, and only for root. */
+ * the renderer draws the screen into (MALUM_GPU_SCANOUT). Only below the processes' area, and only for root. */
 #define IMPORT_BYTES (32ull << 20)
 int ac_drm_bo_import(ac_drm_device *dev, enum amdgpu_bo_handle_type type, uint32_t shared,
                      struct ac_drm_bo_import_result *out)
 {
    const uint64_t offset = (uint64_t)shared << 20;
    if (type != amdgpu_bo_handle_type_dma_buf_fd || !shared || geteuid() != 0 ||
-       offset + IMPORT_BYTES > dev->heap_offset) {
-      LOG("import of VRAM +%u MiB refused: root only, and below the heap at +%llu MiB\n", shared,
-          (unsigned long long)(dev->heap_offset >> 20));
+       offset + IMPORT_BYTES > dev->client_offset) {
+      LOG("import of VRAM +%u MiB refused: root only, and below the processes' area at +%llu MiB\n", shared,
+          (unsigned long long)(dev->client_offset >> 20));
       return -EINVAL;
    }
    out->bo.abo = new_bo(dev, offset, IMPORT_BYTES, 1ull << 16, true);

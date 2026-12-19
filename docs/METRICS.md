@@ -25,5 +25,6 @@ How smooth, fast and responsive the desktop is, by rendering path: CPU (llvmpipe
 | 2026-12-19 | `m13-replay1-20261219-101409` (Linux replay) | GPU, copied back | Linux, amdgpu | recording replay (151 presents, 10523 draws) | 3.30 s; present median 7.3 ms, p95 10.0 ms, max 190 ms | `replay_rec.py`, `AMD_DEBUG=nodcc,no2d` |
 | 2026-12-19 | `m13-default1-20261219-113247` | GPU, copied back | macOS | desktop renders correctly | yes, no hang | first correct radeonsi desktop on macOS; not timed yet |
 | 2026-12-19 | `m13-scanout1-20261219-123500` | GPU direct | macOS | HDMI scanned out from the GPU's own blit | yes, matches VGA | no cursor on HDMI yet; not timed yet |
+| 2026-12-19 | `m13-cursor2-20261219-125814` | GPU direct | macOS | cursor on HDMI | RX 460 hardware cursor | the kext rewrites the glyph only when it changes; a move is register writes only |
 
 Not measured yet: GPU-on-macOS frame times and window-move fps, any end-to-end latency (input to photons), GPU direct timing.

@@ -55,10 +55,11 @@ bool add_class(CustomMetaClass &meta, const char *name, const OSMetaClass *super
 
 /* A second screen: the RX 460's scanout surface, once pectin-amdgpu has set a mode (polaris_accel's MIRROR). */
 struct Mirror {
-    volatile uint64_t *fb; /* device memory, like g_vram */
+    volatile uint64_t *fb; /* device memory, like g_vram; nullptr: no copy, the card shows its own cursor */
     uint32_t rows, words, pitch_words; /* what both screens share; 8-byte words */
     void (*flush)(void *);
     void *ctx;
+    volatile bool cursor_stale; /* with fb nullptr: the card's cursor is not WindowServer's yet */
 };
 Mirror *volatile g_mirror;
 uint64_t *g_mirror_shown; /* what the card shows, at the shadow's layout */
@@ -92,7 +93,7 @@ void copy_to_screen(void *) noexcept {
         copy_changed(g_vram, g_shown, static_cast<uint32_t>(g_video.height), words, words);
         const Mirror *m = g_mirror;
         /* a new target gets every word once: no fixed 'unlike anything' value exists (~0 is white) */
-        if (m && copy_changed(m->fb, g_mirror_shown, m->rows, m->words, m->pitch_words, m != last)) m->flush(m->ctx);
+        if (m && m->fb && copy_changed(m->fb, g_mirror_shown, m->rows, m->words, m->pitch_words, m != last)) m->flush(m->ctx);
         last = m;
         kpi_IOSleep(16u);
     }
@@ -170,10 +171,19 @@ bool altra::display::mirror(uint64_t phys, uint32_t width, uint32_t height, uint
                             void *ctx) noexcept {
     if (!g_shadow) return false;
     if (!phys) {
-        g_mirror = nullptr;
-        klog("[ALTRA-GFX] mirror off\n");
+        /* someone else fills the card's screen (the renderer's scanout): keep only the accelerator, for the cursor */
+        auto *off = static_cast<Mirror *>(kpi_IOMallocData(sizeof(Mirror)));
+        if (!off) return false;
+        mem_zero(off, sizeof(Mirror));
+        off->flush = flush;
+        off->ctx = ctx;
+        off->cursor_stale = true;
+        __asm__ volatile("dmb ish" ::: "memory");
+        g_mirror = off;
+        klog("[ALTRA-GFX] mirror off; the card's cursor follows WindowServer's\n");
         return true;
     }
+    pectin::pci::polaris::hw_cursor(ctx, nullptr, 0, 0, 0, 0, 0); /* the copy carries the cursor again */
     const size_t size = g_video.row_bytes * g_video.height;
     if (!g_mirror_shown) g_mirror_shown = static_cast<uint64_t *>(kpi_IOMallocData(size));
     auto *m = static_cast<Mirror *>(kpi_IOMallocData(sizeof(Mirror)));
@@ -191,6 +201,18 @@ bool altra::display::mirror(uint64_t phys, uint32_t width, uint32_t height, uint
     g_mirror = m;
     klog("[ALTRA-GFX] mirror to %ux%u at %#llx, %u bytes per row\n", w, m->rows, phys, pitch);
     return true;
+}
+
+void altra::display::cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept {
+    Mirror *m = g_mirror;
+    if (!m || m->fb) return;
+    pectin::pci::polaris::hw_cursor(m->ctx, px, stride, w, h, x, y);
+    m->cursor_stale = false;
+}
+
+bool altra::display::cursor_stale() noexcept {
+    const Mirror *m = g_mirror;
+    return m && !m->fb && m->cursor_stale;
 }
 
 namespace {
