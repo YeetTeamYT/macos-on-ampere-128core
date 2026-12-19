@@ -556,7 +556,7 @@ int ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major, uint32_t *
    free_list = calloc(1, sizeof(*free_list));
    *free_list = (struct range){d->heap_offset, d->heap_size, NULL};
    /* GTT: a block of the host window, when the kext has one (AC_PECTIN_GTT_MB, 0 for none) */
-   uint64_t host[2] = {0}, gtt = (getenv("AC_PECTIN_GTT_MB") ? strtoull(getenv("AC_PECTIN_GTT_MB"), NULL, 0) : 64) << 20;
+   uint64_t host[2] = {0}, gtt = (getenv("AC_PECTIN_GTT_MB") ? strtoull(getenv("AC_PECTIN_GTT_MB"), NULL, 0) : 128) << 20;
    n = 2;
    if (gtt && !IOConnectCallScalarMethod(d->conn, SEL_HOST, NULL, 0, host, &n) && host[1] &&
        !IOConnectMapMemory64(d->conn, 3, mach_task_self_, &addr, &size, 1)) {

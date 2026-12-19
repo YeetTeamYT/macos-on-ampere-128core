@@ -953,7 +953,10 @@ void init_shader_memory(const Gpu &g) {
     // atomic waiting for its old value never got it, hanging the GPU. NC
     // fixed both on hardware.
     g.wr(mmSH_MEM_CONFIG, MTYPE_NC << 5 | MTYPE_NC << 8 | SH_MEM_ALIGNMENT_MODE_UNALIGNED << 3);
-    g.wr(mmSH_MEM_BASES, 0);
+    // FLAT accesses inside the LDS and scratch apertures (each 4 GiB at its base << 48) go to LDS or scratch: at
+    // base 0 that is every address below 4 GiB, where the Astra's host window for the GPU is. amdgpu's compute
+    // VMIDs put both at 0x6000 << 48 (DEFAULT_SH_MEM_BASES in gfx_v8_0.c); nothing here uses flat LDS or scratch.
+    g.wr(mmSH_MEM_BASES, 0x6000u << 16 | 0x6000u);
     g.wr(mmSH_MEM_APE1_BASE, 1);
     g.wr(mmSH_MEM_APE1_LIMIT, 0);
 }
