@@ -1,29 +1,32 @@
 #!/bin/bash
-# Build pectin-aco, the Metal-kernel compiler for Polaris GPUs, on the Mac.
+# SPDX-License-Identifier: MIT
+# Build pectin-aco, the Metal-kernel compiler for Polaris GPUs, on the Astra's Linux
+# (LLVM_CONFIG=llvm-config-21; needs meson, python3-mako and libdrm-dev).
 #
-# It is a development tool, not part of the Metal plug-in: Pectin's own
-# translator (graphics/compiler/air2nir.c) turns AIR into NIR, and Mesa's ACO
-# compiler turns that into GCN 3 code. Mesa is the same pinned 26.3.2 archive
-# and patches as third_party/mesa/build.sh plus amd-compiler.patch, unpacked
-# and built in build/pectin-aco so the plug-in's Mesa build is not touched.
-# LLVM comes from Homebrew (LLVM_CONFIG), as for graphics/build.sh.
+# Pectin's own translator (compiler/air2nir.c) turns AIR into NIR, and Mesa's ACO compiler turns that into GCN 3
+# code. Mesa is the pinned 26.3.2 archive with pectin's patches and amd-compiler.patch, unpacked and built in
+# build/pectin-aco. Usage: build.sh [--reconfigure]; then build/pectin-aco/pectin-aco --builtin fill_buffer -o fill.paco
 set -euo pipefail
-PROJECT="$(cd "$(dirname "$0")/../../../.." && pwd)"
-HERE="$PROJECT/tools/graphics/amdgpu/aco"
-ROOT="$PROJECT/build/pectin-aco"
-INPUTS="${PECTIN_INPUTS:-$PROJECT/inputs}"
-DEPS="$PROJECT/third_party/mesa"
+# linux-u64.patch is the Astra's own; the others are pectin's.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PECTIN="$(cd "$HERE/../.." && pwd)"
+PROJECT="$(cd "$PECTIN/../../.." && pwd)"
+ROOT="${PECTIN_ACO_BUILD:-$PROJECT/build/pectin-aco}"
+INPUTS="$ROOT/inputs"
+DEPS="$PECTIN/mesa"
 ARCHIVE="$INPUTS/mesa-26.3.2.tar.xz"
 MESA="$ROOT/mesa"
 BUILD="$ROOT/mesa-build"
 OBJ="$ROOT/obj"
+mkdir -p "$INPUTS"
+test -f "$ARCHIVE" || curl -fsSL -o "$ARCHIVE" https://archive.mesa3d.org/mesa-26.3.2.tar.xz
+shasum() { sha256sum "$@"; }
 mkdir -p "$ROOT" "$OBJ"
 
-test -f "$ARCHIVE" || { echo "Missing $ARCHIVE (set PECTIN_INPUTS to the prepared inputs directory)" >&2; exit 1; }
-hash=$(shasum -a 256 "$ARCHIVE" | cut -d' ' -f1)
+hash=$(shasum "$ARCHIVE" | cut -d' ' -f1)
 test "$hash" = a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d || { echo "Unexpected Mesa 26.3.2 archive" >&2; exit 1; }
-patches=("$DEPS"/patches/{render,register-pressure,byte-dot,amd-compiler}.patch)
-revision=$(cat "${patches[@]}" | shasum -a 256 | cut -d' ' -f1)
+patches=("$DEPS"/patches/{render,register-pressure,byte-dot,amd-compiler,linux-u64}.patch)
+revision=$(cat "${patches[@]}" | shasum | cut -d' ' -f1)
 if [[ ! -f "$MESA/.revision" || "$(cat "$MESA/.revision")" != "$revision" ]]; then
     tmp=$(mktemp -d "$ROOT/.mesa.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
@@ -112,7 +115,7 @@ for e in json.load(open(sys.argv[1])):
 PY
 )
 INC=(
-    "${COMPAT[@]}" -I"$PROJECT/graphics/compiler" -I"$PROJECT/graphics/v3d" -I"$PROJECT/tools/graphics/amdgpu"
+    "${COMPAT[@]}" -I"$PECTIN/compiler" -I"$PECTIN/v3d" -I"$PECTIN/amdgpu"
     -I"$MESA/include" -I"$MESA/src" -I"$MESA/src/compiler" -I"$MESA/src/compiler/nir" -I"$MESA/src/gallium/include"
     -I"$MESA/src/mesa" -I"$MESA/src/amd" -I"$MESA/src/amd/common" -I"$MESA/src/amd/common/nir"
     -I"$MESA/src/amd/compiler" -I"$BUILD/src" -I"$BUILD/src/compiler" -I"$BUILD/src/compiler/nir"
@@ -121,9 +124,9 @@ INC=(
 LLVM_INC="$("$LLVM_CONFIG" --includedir)"
 LLVM_LIB="$("$LLVM_CONFIG" --libdir)"
 CFLAGS=("${ARCH[@]}" -O2 -g -std=gnu11 -Wall -Wno-unused-function -Wno-missing-field-initializers "${DEFS[@]}" "${INC[@]}")
-"$CC" "${CFLAGS[@]}" -I"$LLVM_INC" -c "$PROJECT/graphics/compiler/air2nir.c" -o "$OBJ/air2nir.o"
+"$CC" "${CFLAGS[@]}" -I"$LLVM_INC" -c "$PECTIN/compiler/air2nir.c" -o "$OBJ/air2nir.o"
 "$CXX" "${ARCH[@]}" -O2 -g -std=c++17 -fno-rtti -fno-exceptions -DNDEBUG -I"$LLVM_INC" \
-    -c "$PROJECT/graphics/compiler/air2nir_passes.cpp" -o "$OBJ/air2nir_passes.o"
+    -c "$PECTIN/compiler/air2nir_passes.cpp" -o "$OBJ/air2nir_passes.o"
 "$CC" "${CFLAGS[@]}" -c "$MESA/src/amd/common/amdgpu_devices.c" -o "$OBJ/amdgpu_devices.o"
 "$CC" "${CFLAGS[@]}" -c "$HERE/paco_compile.c" -o "$OBJ/paco_compile.o"
 "$CC" "${CFLAGS[@]}" -I"$LLVM_INC" -c "$HERE/pectin_aco.c" -o "$OBJ/pectin_aco.o"
@@ -134,7 +137,7 @@ rm -f "$ROOT/libpaco.a"
 "$(command -v xcrun >/dev/null && xcrun -f ar || echo ar)" rcs "$ROOT/libpaco.a" "$OBJ/paco_compile.o" "$OBJ/air2nir.o" \
     "$OBJ/air2nir_passes.o" "$OBJ/amdgpu_devices.o"
 printf '%s\n' "${LIBS[@]/#/$BUILD/}" > "$ROOT/mesa.libs"
-"$CXX" "${ARCH[@]}" -o "$PROJECT/build/pectin-aco/pectin-aco" "$OBJ/pectin_aco.o" "$OBJ/paco_compile.o" "$OBJ/air2nir.o" \
+"$CXX" "${ARCH[@]}" -o "$ROOT/pectin-aco" "$OBJ/pectin_aco.o" "$OBJ/paco_compile.o" "$OBJ/air2nir.o" \
     "$OBJ/air2nir_passes.o" "$OBJ/amdgpu_devices.o" "${LIBS[@]/#/$BUILD/}" \
     -L"$LLVM_LIB" $("$LLVM_CONFIG" --link-shared --libs) -Wl,-rpath,"$LLVM_LIB" -lexpat -lz -lpthread -lm
 echo "built $ROOT/pectin-aco"
