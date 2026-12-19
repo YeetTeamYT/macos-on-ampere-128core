@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Usage: astra-machine NAME SERIAL USB
+# Usage: astra-machine NAME SERIAL USB [GPU]
 # Writes machines/NAME.conf from the Linux running on the machine: ACPI, sysfs and the kernel log.
-# SERIAL is the NVMe macOS may erase; USB the xHCI controller to give it (lspci address, such as 0003:04:00.0).
+# SERIAL is the NVMe macOS may erase; USB the xHCI controller to give it (lspci address, such as 0003:04:00.0);
+# GPU, optional, a PCIe GPU for macOS to list.
 source "$(dirname "$0")/lib.sh"
 name="${1:?usage: $0 NAME SERIAL USB}"
 serial="${2:?usage: $0 NAME SERIAL USB}"
-usb="${3:?usage: $0 NAME SERIAL USB}"
-[[ "$name" =~ ^[a-z0-9-]+$ && "$serial" =~ ^[A-Za-z0-9]+$ && "$usb" =~ ^[0-9a-f:.]+$ ]] || { echo "bad argument" >&2; exit 2; }
+usb="${3:?usage: $0 NAME SERIAL USB [GPU]}"
+gpu="${4:-}"
+[[ "$name" =~ ^[a-z0-9-]+$ && "$serial" =~ ^[A-Za-z0-9]+$ && "$usb" =~ ^[0-9a-f:.]+$ && "$gpu" =~ ^[0-9a-f:.]*$ ]] || { echo "bad argument" >&2; exit 2; }
 out="$REPO_DIR/machines/$name.conf"
 # shellcheck disable=SC2029  # the arguments expand locally on purpose.
-ssh "$ASTRA" "sudo python3 -I - $name --macos-nvme $serial --usb $usb" < "$REPO_DIR/malum/malum-xlate/machine_conf.py" > "$out.new"
+ssh "$ASTRA" "sudo python3 -I - $name --macos-nvme $serial --usb $usb${gpu:+ --gpu $gpu}" < "$REPO_DIR/malum/malum-xlate/machine_conf.py" > "$out.new"
 mv "$out.new" "$out"
 echo "wrote $out"

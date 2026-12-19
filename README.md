@@ -114,7 +114,7 @@ When the log shows the `-sh-3.2#` prompt, start the setup from a second terminal
 harness/astra-console-send 'sh -c "$(head -c 65536 /dev/disk0s6)"'
 ```
 
-After `SETUP: DONE` and the return to Linux, run `harness/astra-install-macos finish`. From then on, plain `harness/astra-pack` boots the full system. **Its serial console is a root shell without a password**, and root can log in over SSH (`ssh root@astra-macos`) with the key in `~/.ssh/id_ed25519.pub` (or the file named by `MACOS_SSH_KEY`).
+After `SETUP: DONE` and the return to Linux, run `harness/astra-install-macos finish`. From then on, `harness/astra-pack --macos` boots the full system (without `--macos` XNU has no root volume to wait for and never mounts one). **Its serial console is a root shell without a password**, and root can log in over SSH (`ssh root@astra-macos`) with the key in `~/.ssh/id_ed25519.pub` (or the file named by `MACOS_SSH_KEY`).
 
 macOS uses the same network adapter and address as Linux on the Astra, but has its own SSH host key. Give it a name in `~/.ssh/config` on astra-jump, with the Astra's address. Connect the first time only once macOS is up, or SSH saves Linux's key under this name:
 
@@ -130,7 +130,7 @@ For the desktop on the BMC's VGA, build the software renderer ([malum/altra-gpu]
 ```bash
 ssh "$ASTRA_USER@$ASTRA_HOST" sudo apt install -y meson ninja-build cmake pkg-config flex bison python3-mako python3-yaml python3-packaging zlib1g-dev libexpat1-dev llvm-21-dev libelf-dev
 harness/astra-gpu
-harness/astra-pack --desktop
+harness/astra-pack --macos --desktop
 harness/astra-desktop
 ```
 
@@ -168,7 +168,7 @@ harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cyc
 harness/astra-screenshot OUT.png        # save what the VGA screen shows, through the BMC
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way (without either, the full system boots), `--cpus=N` starts 1 to 64 CPUs (default 32; above 32 the kernel's per-CPU arrays are moved, see [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)), `--ram=GIB` gives macOS 8 to 508 GiB (default 256; more is less tested, see [docs/HARDWARE.md](docs/HARDWARE.md#open-questions)), `--screen` puts the console on the VGA screen (typing stays on serial; see it with `harness/astra-screenshot`), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--macos` boots the full system, `--cpus=N` starts 1 to 64 CPUs (default 32; above 32 the kernel's per-CPU arrays are moved, see [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)), `--ram=GIB` gives macOS 8 to 508 GiB (default 256; more is less tested, see [docs/HARDWARE.md](docs/HARDWARE.md#open-questions)), `--screen` puts the console on the VGA screen (typing stays on serial; see it with `harness/astra-screenshot`), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
 
 To use the shell, start `astra-cycle` with a `DONE_REGEX` that matches your last command's output, and type with `harness/astra-console-send 'COMMAND'` once the prompt is in the log. The default pattern power-cycles as soon as the prompt appears.
 
