@@ -37,6 +37,8 @@ Recordings show the screen's contents, and the libraries are Apple's: never comm
 
 `MALUM_GPU_DUMP=N:DIR` writes every texture to DIR at the Nth present. `test/cmptex.py DIR_A DIR_B` lists the textures where two renderers differ, to find the pass that goes wrong.
 
+On macOS, where there is no Python with NumPy, `rec_replay.mac FILE /private/tmp/rr 45` replays a recording into a second daemon started with `MALUM_GPU_FIFO=/private/tmp/rr`, so it runs beside WindowServer's own. It keeps no frames: give that daemon `MALUM_GPU_DUMP` and compare its textures with a Linux run's.
+
 ## AMD GPUs on Linux (experiment)
 
 `build.sh WORKDIR si` builds `malum_gpud.si`, which can also run on Mesa's radeonsi. It builds [libdrm](https://gitlab.freedesktop.org/mesa/libdrm) 2.4.133 (MIT) into WORKDIR, since Mesa needs a newer one than Ubuntu's. It runs under Linux's amdgpu driver, to test the shaders on real hardware before there is a macOS driver:
@@ -55,7 +57,9 @@ The render node needs the `render` group or root. Metal names textures, samplers
 - Command buffers go to the kernel's one GFX ring in order; fences and syncobjs are its sequence numbers. There are no SDMA, compute or video rings.
 - radeonsi's start-up queries replay amdgpu's own answers, which `test/si_probe.c` records on the Astra's Linux (`AC_DRM_RECORD`, via `astra-polaris record`). A few answers that describe Linux's memory or rings are replaced.
 - XNU maps the VRAM aperture as Device memory even when asked to write-combine. Aligned access works (1.3 GB/s for 64-byte stores; reads at most 78 MB/s), but an unaligned access or `DC ZVA` raises SIGBUS. `vram_fixup.c` catches those inside the aperture and performs them one byte at a time. `mesa.patch` keeps SIGBUS unblocked in Mesa's threads, since a blocked synchronous SIGBUS re-faults forever on XNU.
-- GTT is a block of the kext's host window: RAM below 4 GiB that the GPU reaches through its MC's AGP aperture (GPU address = physical address), mapped cached since the GPU's DMA snoops the CPU's caches. Buffers that need a 32-bit address stay in VRAM, which owns `address32_hi`. `test/host_dma.c` checks the window without Mesa.
+- GTT is a block of the kext's host window: RAM below 4 GiB that the GPU reaches through its MC's AGP aperture (GPU address = physical address), mapped cached since the GPU's DMA snoops the CPU's caches. The kext clears the GPU's PCIe Enable No Snoop: with VMID 0 nothing marks a page snooped, and No-Snoop reads miss the CPU's writes. Buffers that need a 32-bit address could stay in VRAM; by default they live in the window instead (`address32_hi` 0), since in VRAM the desktop hangs (boots 30-34, 38); `AC_PECTIN_LOW32=0` puts them back. `test/host_dma.c` checks the window without Mesa.
+- The shim writes the whole tile-mode table at start-up (as root), even entries that already read right: until they are written again, the CB writes 1D-tiled render targets linearly (boot 38).
+- CPU stores to the VRAM aperture are posted; the shim reads the aperture back before each submission so the GPU sees them.
 - `mac_stubs.c` fails the libelf, legacy radeon and dma-buf calls radeonsi links against but never makes here.
 
 `test/si_probe.c` is the check (`si_probe.mac` and, with `si`, `si_probe.linux`). DCC and 2D tiling are off by default because they still fail on macOS but not on Linux; see the bring-up log, boots 17-21.

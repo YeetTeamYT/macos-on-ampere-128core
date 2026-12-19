@@ -492,14 +492,14 @@ static void program_tiling(struct ac_drm_device *d)
    }
    volatile uint32_t *regs = (volatile uint32_t *)(uintptr_t)addr;
    unsigned changed = 0;
+   /* Write every entry, even equal ones: until rewritten, the CB acts on a stale table here and
+    * writes render targets linearly though the registers read 1D-tiled (m13-replay1). */
    for (unsigned i = 0; i < 32; i++)
-      if (regs[0x2644 + i] != gi.gb_tile_mode[i])
-         regs[0x2644 + i] = gi.gb_tile_mode[i], changed++;
+      changed += regs[0x2644 + i] != gi.gb_tile_mode[i], regs[0x2644 + i] = gi.gb_tile_mode[i];
    for (unsigned i = 0; i < 16; i++)
-      if (regs[0x2664 + i] != gi.gb_macro_tile_mode[i])
-         regs[0x2664 + i] = gi.gb_macro_tile_mode[i], changed++;
+      changed += regs[0x2664 + i] != gi.gb_macro_tile_mode[i], regs[0x2664 + i] = gi.gb_macro_tile_mode[i];
    uint32_t addr_config = regs[0x263e];
-   LOG("tiling: %u of 48 registers set; GB_ADDR_CONFIG 0x%08x (amdgpu 0x%08x)\n", changed, addr_config,
+   LOG("tiling: 48 registers written, %u differed; GB_ADDR_CONFIG 0x%08x (amdgpu 0x%08x)\n", changed, addr_config,
        gi.gb_addr_cfg);
 }
 
@@ -758,6 +758,12 @@ int ac_drm_cs_submit_raw2(ac_drm_device *dev, uint32_t ctx_id, uint32_t bo_list,
             signal[nsignal++] = *(uint32_t *)((uint8_t *)data + k * stride);
       }
    }
+   /* CPU stores to the VRAM aperture are Device-GRE: posted, and can still be in flight when the kext flushes the
+    * HDP and rings the doorbell, so the GPU read descriptors as stale VRAM (boot 30). A barrier, then a read through
+    * the aperture, which on PCIe cannot pass the earlier writes, lands them first. */
+   __asm__ volatile("dsb sy" ::: "memory");
+   (void)*(volatile uint32_t *)dev->aperture;
+   __asm__ volatile("dsb sy" ::: "memory");
    /* The one ring runs everything in order, so input dependencies are already met. */
    for (int i = 0; i < nchunks; i++) {
       if (chunks[i].chunk_id != AMDGPU_CHUNK_ID_IB)
@@ -892,8 +898,20 @@ const char *ac_drm_get_marketing_name(ac_drm_device *dev)
       return NULL;
    return name;
 }
+/* 32-bit buffers (descriptors, constants) live in the host window, below 4 GiB: in VRAM the desktop hangs (boots
+ * 30-34, 38). AC_PECTIN_LOW32=0 puts them back in VRAM. */
+static bool low32(const struct ac_drm_device *d)
+{
+   const char *e = getenv("AC_PECTIN_LOW32");
+   return d->host && !(e && e[0] == '0');
+}
+
 int ac_drm_query_sw_info(ac_drm_device *dev, enum amdgpu_sw_info what, void *value)
 {
+   if (what == amdgpu_sw_info_address32_hi && low32(dev)) {
+      *(uint32_t *)value = (uint32_t)(dev->host_mc >> 32);
+      return 0;
+   }
    if (what == amdgpu_sw_info_address32_hi) {
       /* every buffer is in VRAM, whose MC addresses share one upper half */
       *(uint32_t *)value = (uint32_t)((dev->fb_mc + dev->heap_offset) >> 32);
@@ -1002,13 +1020,19 @@ int ac_drm_va_range_alloc(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uin
    (void)type;
    struct amdgpu_va *va = calloc(1, sizeof(*va));
    if (pending && !required) {
-      /* the buffer this thread just allocated: its address is fixed already, but a 32-bit one must share VRAM's
-       * upper half (address32_hi), so out of host memory it goes, while it has no contents yet */
+      /* the buffer this thread just allocated: its address is fixed already, but a 32-bit one must share the upper
+       * half address32_hi names (VRAM's, or the host window's with AC_PECTIN_LOW32), so it moves there while it
+       * has no contents yet */
       uint64_t offset;
-      if (pending->offset >= HOST_OFFSET && (flags & AMDGPU_VA_RANGE_32_BIT) &&
-          vram_alloc(dev, false, pending->size, pending->align, &offset)) {
-         heap_free(dev, pending->offset, pending->size);
-         pending->offset = offset;
+      const bool want_host = low32(dev);
+      if ((flags & AMDGPU_VA_RANGE_32_BIT) && (pending->offset >= HOST_OFFSET) != want_host) {
+         if (vram_alloc(dev, want_host, pending->size, pending->align, &offset)) {
+            heap_free(dev, pending->offset, pending->size);
+            pending->offset = offset;
+         } else {
+            LOG("no room to move a 32-bit buffer of %llu bytes: its address will be wrong\n",
+                (unsigned long long)pending->size);
+         }
       }
       *va = (struct amdgpu_va){pending->offset, size, false};
       *va_out = mc_of(dev, pending->offset);
@@ -1016,6 +1040,8 @@ int ac_drm_va_range_alloc(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uin
    } else {
       /* an address range without a buffer behind it: give it VRAM of its own */
       uint64_t offset;
+      if ((flags & AMDGPU_VA_RANGE_32_BIT) && low32(dev))
+         LOG("a 32-bit address range without a buffer: in VRAM, outside address32_hi's half\n");
       if (!vram_alloc(dev, false, size, align, &offset)) {
          free(va);
          return -ENOMEM;
