@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Write a machine's config for pack_altra.py from its own Linux: ACPI tables, sysfs and the kernel log.
 
-Run as root on the machine:  machine_conf.py NAME --macos-nvme SERIAL --usb SEG:BUS:DEV.FN > NAME.conf
+Run as root on the machine:  machine_conf.py NAME --macos-nvme SERIAL --usb SEG:BUS:DEV.FN [--gpu SEG:BUS:DEV.FN] > NAME.conf
 The macOS drive and the USB controller are named, never guessed. Everything else is read: MADT (GIC, CPUs),
 SPCR (UART), MCFG (ECAM per PCI segment), IORT (SMMUv3 per segment), /proc/iomem (RAM), sysfs (PCI), and
 the kernel log for the timer frequency and the boot CPU's redistributor frame, which no table records.
@@ -141,11 +141,27 @@ def nvme_by_serial(serial: str) -> str:
     return os.path.basename(os.path.realpath(f"/sys/class/nvme/{found[0]}/device"))
 
 
+def gpu_bars(dev: str) -> dict[str, int]:
+    """The GPU's VRAM aperture (largest prefetchable memory BAR), register BAR (non-prefetchable, 256 KiB or more)
+    and option ROM, as CPU addresses and sizes from sysfs."""
+    lines = [[int(x, 16) for x in line.split()] for line in read(dev + "/resource").splitlines()]
+    mem, prefetch = 0x200, 0x2000  # IORESOURCE_MEM, IORESOURCE_PREFETCH
+    bars = [(start, end - start + 1, flags) for start, end, flags in lines[:6] if flags & mem and end > start]
+    vram = max((b for b in bars if b[2] & prefetch), key=lambda b: b[1], default=None)
+    regs = next((b for b in bars if not b[2] & prefetch and b[1] >= 256 << 10), None)
+    rom = lines[6] if len(lines) > 6 and lines[6][1] > lines[6][0] else None
+    if not vram or not regs or not rom:
+        sys.exit("the GPU has no VRAM aperture, register BAR or option ROM in sysfs")
+    return {"GPU_VRAM_PA": vram[0], "GPU_VRAM_SIZE": vram[1], "GPU_REGS_PA": regs[0], "GPU_REGS_SIZE": regs[1],
+            "GPU_ROM_PA": rom[0], "GPU_ROM_SIZE": rom[1] - rom[0] + 1}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("name")
     ap.add_argument("--macos-nvme", required=True, metavar="SERIAL", help="the drive macOS may use, by serial")
     ap.add_argument("--usb", required=True, metavar="BDF", help="the xHCI controller to give macOS")
+    ap.add_argument("--gpu", metavar="BDF", help="a PCIe GPU for macOS to list (optional)")
     args = ap.parse_args()
 
     gic = madt()
@@ -188,6 +204,15 @@ def main() -> None:
         v[key + "_ECAM"], v[key + "_SMMU"] = ecam[seg], smmu[seg]
     if parse_bdf(nvme_rp)[0] != parse_bdf(nvme_ep)[0]:
         sys.exit("the NVMe's root port is on another segment")
+    if args.gpu:
+        gpu = pci(args.gpu)
+        if not read(gpu + "/class").startswith("0x03"):
+            sys.exit(f"{args.gpu} is not a display controller")
+        seg = parse_bdf(args.gpu)[0]
+        if seg not in ecam:
+            sys.exit(f"segment {seg} has no ECAM in ACPI")
+        v.update({"GPU": args.gpu, "GPU_ID": pci_id(gpu), "GPU_ECAM": ecam[seg]})
+        v.update(gpu_bars(gpu))
 
     print(f"# {args.name}: written by machine_conf.py on {datetime.date.today()} from ACPI, sysfs and the kernel log")
     for key, val in v.items():

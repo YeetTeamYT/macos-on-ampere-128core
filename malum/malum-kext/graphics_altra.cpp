@@ -5,6 +5,7 @@
  * Both follow Malum's display_bcm2712.cpp and malum_v3d_service.cpp. iomfb_pi5.cpp does the display's protocol. */
 
 #include "iomfb_pi5.hpp"
+#include "polaris_accel.hpp"
 #include "vma2_kpi.hpp"
 
 using namespace ravyn;
@@ -52,17 +53,50 @@ bool add_class(CustomMetaClass &meta, const char *name, const OSMetaClass *super
 
 /* ---------------------------------------------------------------- display */
 
+/* A second screen: the RX 460's scanout surface, once pectin-amdgpu has set a mode (polaris_accel's MIRROR). */
+struct Mirror {
+    volatile uint64_t *fb; /* device memory, like g_vram */
+    uint32_t rows, words, pitch_words; /* what both screens share; 8-byte words */
+    void (*flush)(void *);
+    void *ctx;
+};
+Mirror *volatile g_mirror;
+uint64_t *g_mirror_shown; /* what the card shows, at the shadow's layout */
+
+/* Copy the shadow's changed words to one screen; another screen's shown copy is separate, so it can join late.
+ * True when something was written. */
+bool copy_changed(volatile uint64_t *dst, uint64_t *shown, uint32_t rows, uint32_t words, uint32_t dst_pitch) noexcept {
+    bool wrote = false;
+    const auto *src = reinterpret_cast<const volatile uint64_t *>(g_shadow);
+    const size_t src_pitch = g_video.row_bytes / 8u;
+    for (uint32_t y = 0; y < rows; ++y) {
+        const size_t s = y * src_pitch;
+        const size_t d = static_cast<size_t>(y) * dst_pitch;
+        for (uint32_t x = 0; x < words; ++x) {
+            const uint64_t v = src[s + x];
+            if (v == shown[s + x]) continue;
+            shown[s + x] = v;
+            dst[d + x] = v;
+            wrote = true;
+        }
+    }
+    return wrote;
+}
+
 /* Writing to the VGA over PCIe is slow, so write only the pixels that changed. */
 void copy_to_screen(void *) noexcept {
-    const size_t words = g_video.row_bytes * g_video.height / 8u;
-    const auto *src = reinterpret_cast<const volatile uint64_t *>(g_shadow);
+    const uint32_t words = static_cast<uint32_t>(g_video.row_bytes / 8u);
+    const size_t all = g_video.row_bytes * g_video.height / 8u;
+    const Mirror *last = nullptr;
     for (;;) {
-        for (size_t i = 0; i < words; ++i) {
-            const uint64_t v = src[i];
-            if (v == g_shown[i]) continue;
-            g_shown[i] = v;
-            g_vram[i] = v;
+        copy_changed(g_vram, g_shown, static_cast<uint32_t>(g_video.height), words, words);
+        const Mirror *m = g_mirror;
+        if (m && m != last) {
+            for (size_t i = 0; i < all; ++i)
+                g_mirror_shown[i] = ~0ULL; /* a new target: the first copy writes everything */
         }
+        last = m;
+        if (m && copy_changed(m->fb, g_mirror_shown, m->rows, m->words, m->pitch_words)) m->flush(m->ctx);
         kpi_IOSleep(16u);
     }
 }
@@ -132,6 +166,37 @@ bool start_display() noexcept {
     kpi_IOCreateThread(copy_to_screen, nullptr);
     return true;
 }
+
+} // namespace
+
+bool altra::display::mirror(uint64_t phys, uint32_t width, uint32_t height, uint32_t pitch, void (*flush)(void *),
+                            void *ctx) noexcept {
+    if (!g_shadow) return false;
+    if (!phys) {
+        g_mirror = nullptr;
+        klog("[ALTRA-GFX] mirror off\n");
+        return true;
+    }
+    const size_t size = g_video.row_bytes * g_video.height;
+    if (!g_mirror_shown) g_mirror_shown = static_cast<uint64_t *>(kpi_IOMallocData(size));
+    auto *m = static_cast<Mirror *>(kpi_IOMallocData(sizeof(Mirror)));
+    const uintptr_t va = kpi_ml_io_map(phys, static_cast<size_t>(pitch) * height);
+    if (!g_mirror_shown || !m || !va) return false;
+    /* The old target and its map stay: the copy thread may still be writing there. A few bytes per call. */
+    const uint32_t w = width < g_video.width ? width : static_cast<uint32_t>(g_video.width);
+    m->fb = reinterpret_cast<volatile uint64_t *>(va);
+    m->rows = height < g_video.height ? height : static_cast<uint32_t>(g_video.height);
+    m->words = w / 2u;
+    m->pitch_words = pitch / 8u;
+    m->flush = flush;
+    m->ctx = ctx;
+    __asm__ volatile("dmb ish" ::: "memory");
+    g_mirror = m;
+    klog("[ALTRA-GFX] mirror to %ux%u at %#llx, %u bytes per row\n", w, m->rows, phys, pitch);
+    return true;
+}
+
+namespace {
 
 /* ------------------------------------------------------------ accelerator */
 
