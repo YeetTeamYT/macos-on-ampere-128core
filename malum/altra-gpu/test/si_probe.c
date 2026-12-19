@@ -157,6 +157,60 @@ static void check(const char *what, bool ok)
    fails += !ok;
 }
 
+/* A 256x256 BGRA8 texture, cleared by the GPU or written by the CPU, read back; prints which 16x16 blocks are right
+ * ('.'), wrong ('x') or partly wrong ('+'), so a tiling mismatch shows its shape. */
+static void texture_test(struct pipe_screen *screen, struct pipe_context *ctx, const char *name, unsigned bind,
+                         bool upload)
+{
+   struct pipe_resource templ = {
+      .target = PIPE_TEXTURE_2D, .format = PIPE_FORMAT_B8G8R8A8_UNORM, .width0 = 256, .height0 = 256,
+      .depth0 = 1, .array_size = 1, .bind = PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW | bind,
+   };
+   struct pipe_resource *tex = screen->resource_create(screen, &templ);
+   struct pipe_box box = {.width = 256, .height = 256, .depth = 1};
+   static uint32_t img[256 * 256];
+   uint32_t want = 0;
+   if (upload) {
+      for (unsigned i = 0; i < 256 * 256; i++)
+         img[i] = 0xff000000u | (i & 0xff) << 16 | (i >> 8) << 8 | ((i * 7) & 0xff);
+      ctx->texture_subdata(ctx, tex, 0, PIPE_MAP_WRITE, &box, img, 1024, 0);
+   } else {
+      const float rgba[4] = {0.0f, 1.0f, 0.5f, 1.0f};
+      union pipe_color_union color;
+      uint8_t packed[16];
+      memcpy(color.f, rgba, sizeof(rgba));
+      util_format_pack_rgba(templ.format, packed, color.ui, 1);
+      ctx->clear_texture(ctx, tex, 0, &box, packed);
+      memcpy(&want, packed, 4);
+   }
+   ctx->flush(ctx, NULL, 0);
+   struct pipe_transfer *t;
+   const uint32_t *px = pipe_texture_map(ctx, tex, 0, 0, PIPE_MAP_READ, 0, 0, 256, 256, &t);
+   unsigned wrong = 0, shown = 0, block[16][16] = {{0}};
+   for (unsigned y = 0; px && y < 256; y++)
+      for (unsigned x = 0; x < 256; x++) {
+         const uint32_t got = px[y * t->stride / 4 + x], w = upload ? img[y * 256 + x] : want;
+         if (got == w)
+            continue;
+         wrong++;
+         block[y / 16][x / 16]++;
+         if (shown++ < 3)
+            printf("  %s: (%u,%u) is 0x%08x, want 0x%08x\n", name, x, y, got, w);
+      }
+   if (px)
+      ctx->texture_unmap(ctx, t);
+   printf("%s: %u of 65536 pixels wrong\n", name, wrong);
+   for (unsigned by = 0; wrong && by < 16; by++) {
+      char row[17];
+      for (unsigned bx = 0; bx < 16; bx++)
+         row[bx] = !block[by][bx] ? '.' : block[by][bx] == 256 ? 'x' : '+';
+      row[16] = 0;
+      printf("  %s\n", row);
+   }
+   check(name, px && !wrong);
+   pipe_resource_reference(&tex, NULL);
+}
+
 int main(int argc, char **argv)
 {
    if (argc != 2) {
@@ -263,33 +317,12 @@ int main(int argc, char **argv)
       free(src);
    }
 
-   /* A texture, cleared by the GPU, read back. */
-   struct pipe_resource templ = {
-      .target = PIPE_TEXTURE_2D, .format = PIPE_FORMAT_B8G8R8A8_UNORM, .width0 = 256, .height0 = 256,
-      .depth0 = 1, .array_size = 1, .bind = PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW,
-   };
-   struct pipe_resource *tex = screen->resource_create(screen, &templ);
-   const float rgba[4] = {0.0f, 1.0f, 0.5f, 1.0f};
-   union pipe_color_union color;
-   memcpy(color.f, rgba, sizeof(rgba));
-   struct pipe_box box = {.width = 256, .height = 256, .depth = 1};
-   uint8_t packed[16];
-   util_format_pack_rgba(templ.format, packed, color.ui, 1);
-   ctx->clear_texture(ctx, tex, 0, &box, packed);
-   ctx->flush(ctx, NULL, 0);
-   const uint32_t *px = pipe_texture_map(ctx, tex, 0, 0, PIPE_MAP_READ, 0, 0, 256, 256, &t);
-   wrong = 0;
-   uint32_t want = 0;
-   memcpy(&want, packed, 4);
-   for (unsigned y = 0; px && y < 256; y++)
-      for (unsigned x = 0; x < 256; x++)
-         wrong += px[y * t->stride / 4 + x] != want;
-   if (px)
-      ctx->texture_unmap(ctx, t);
-   printf("texture clear: %u of 65536 pixels wrong (want 0x%08x)\n", wrong, want);
-   check("texture clear", px && !wrong);
+   /* Textures, linear and tiled, cleared by the GPU or uploaded by the CPU, read back through the CPU. */
+   texture_test(screen, ctx, "linear texture clear", PIPE_BIND_LINEAR, false);
+   texture_test(screen, ctx, "linear texture upload", PIPE_BIND_LINEAR, true);
+   texture_test(screen, ctx, "tiled texture upload", 0, true);
+   texture_test(screen, ctx, "texture clear", 0, false);
 
-   pipe_resource_reference(&tex, NULL);
    pipe_resource_reference(&buf, NULL);
    ctx->destroy(ctx);
    screen->destroy(screen);
