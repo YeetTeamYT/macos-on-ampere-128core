@@ -63,6 +63,7 @@ Source: [inventory/astra.txt](inventory/astra.txt), printed by `MalumAmpere.efi`
 | DRAM below 4 GiB | Largest free block `0x92780000`-`0xe70c0000` (1353 MiB) |
 | Timer GSIVs | EL1 physical 30, EL1 virtual 27, EL2 physical 26 |
 | PSCI | Present, called with SMC (FADT ARM boot arch `0x1`) |
+| RX 460 DMA into host RAM | Through the MC's AGP aperture over a window below 4 GiB, which the system aperture must cover too (boot 22). CP DMA: 1.47 GB/s to the host, 1.03 GB/s from it. Coherent with the CPU's caches both ways (boot 23, `logs/m13-hostdma2-20261219-045155-host-dma.log`); XNU maps the window write-back only once `pmap-io-ranges` lists it |
 | RX 460 VRAM mapped into a macOS process | Device memory, even with `kIOMapWriteCombineCache`: unaligned access and `DC ZVA` raise SIGBUS (ESR `0x92000061`), aligned access works. Write-combine: 64-byte stores 1318 MB/s, 8-byte stores 106 MB/s, reads 42 MB/s (8-byte) to 78 MB/s (16 bytes or wider); default mapping 84 MB/s stores, 4 MB/s reads. Boot 13's first test, which tried every mapping mode including copyback, ended in an SError panic; which mode did it is unknown. Forked children lose the mapping (`logs/m13-render1-20261219-031018-vram-*.log`) |
 
 For M2:
@@ -82,6 +83,8 @@ Another system needs Linux on its own drive, a second NVMe for macOS, and a USB 
 | UART and GIC within one 64 GiB aligned window | `pack_altra.py` (`ARM_IO_SIZE`) | Yes |
 | Each PCI segment's ECAM starts at bus 0 | `machine_conf.py` | Yes |
 | The NVMe's and USB controller's DMA passes their SMMUv3 untranslated | NVMe and USB drivers | Yes, at start |
+| The GPU's DMA passes its segment's SMMUv3 untranslated; else the kext leaves bus mastering off | `gpu_pci_altra.cpp` | Yes, at start |
+| The GPU's DMA window (`GPU_DMA_PA`, 256 MiB below 4 GiB, which the card's 40-bit addresses reach) is free RAM when UEFI exits | `loader/boot.c` | Yes, at boot |
 | USB BAR 1 MiB aligned | `pack_altra.py`, `usb_altra.cpp` | Yes |
 | Console is an SBSA Generic UART set up by firmware | `UART_PATCHES` | No |
 | A UEFI GOP framebuffer in 32-bit BGRX, for the screen | `loader/boot.c` | At boot |

@@ -132,6 +132,8 @@ static int header_ok(const struct malum_payload *p)
 		return 0;
 	if ((base | len) % PAGE || !len || base + len < base || p->clean_size % PAGE || p->clean_size > len)
 		return 0;
+	if ((p->gpu_dma_pa | p->gpu_dma_size) % PAGE || p->gpu_dma_pa + p->gpu_dma_size < p->gpu_dma_pa)
+		return 0;
 	for (u32 i = 0; i < p->segment_count; i++)
 		if (!inside(p->segments[i].pa, p->segments[i].size, base, p->clean_size))
 			return 0;
@@ -188,7 +190,8 @@ static int free_after_exit(const u8 *map, u64 size, u64 dsize, u64 base, u64 len
 	return found == len;
 }
 
-static EFI_STATUS exit_boot_services(EFI_HANDLE image, u64 base, u64 len)
+/* EFI_NOT_FOUND: the region is not all free RAM; EFI_NO_MAPPING: the GPU's DMA window is not. */
+static EFI_STATUS exit_boot_services(EFI_HANDLE image, u64 base, u64 len, u64 dma, u64 dma_len)
 {
 	static u8 map[64 * 1024] __attribute__((aligned(16)));
 	EFI_STATUS s = EFI_ABORTED;
@@ -203,6 +206,8 @@ static EFI_STATUS exit_boot_services(EFI_HANDLE image, u64 base, u64 len)
 			return s;
 		if (!free_after_exit(map, size, dsize, base, len))
 			return EFI_NOT_FOUND;
+		if (dma_len && !free_after_exit(map, size, dsize, dma, dma_len))
+			return EFI_NO_MAPPING;
 		s = bs->ExitBootServices(image, key);
 	}
 	return s;
@@ -257,10 +262,12 @@ EFI_STATUS boot_payload(EFI_HANDLE image)
 
 	print("HCR_EL2 %x SCTLR_EL2 %x\n", sysreg(HCR_EL2), sysreg(SCTLR_EL2));
 	print("leaving UEFI, stub %x handoff %x\n", p.stub_pa, p.handoff_pa);
-	s = exit_boot_services(image, p.region_pa, p.region_size);
+	s = exit_boot_services(image, p.region_pa, p.region_size, p.gpu_dma_pa, p.gpu_dma_size);
 	if (EFI_ERROR(s)) {
 		if (s == EFI_NOT_FOUND)
 			print("%x +%x is not all free RAM\n", p.region_pa, p.region_size);
+		if (s == EFI_NO_MAPPING)
+			print("GPU DMA window %x +%x is not all free RAM\n", p.gpu_dma_pa, p.gpu_dma_size);
 		return s;
 	}
 

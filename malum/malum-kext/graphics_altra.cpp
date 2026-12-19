@@ -63,9 +63,10 @@ struct Mirror {
 Mirror *volatile g_mirror;
 uint64_t *g_mirror_shown; /* what the card shows, at the shadow's layout */
 
-/* Copy the shadow's changed words to one screen; another screen's shown copy is separate, so it can join late.
- * True when something was written. */
-bool copy_changed(volatile uint64_t *dst, uint64_t *shown, uint32_t rows, uint32_t words, uint32_t dst_pitch) noexcept {
+/* Copy the shadow's changed words to one screen, or with all every word; another screen's shown copy is separate,
+ * so it can join late. True when something was written. */
+bool copy_changed(volatile uint64_t *dst, uint64_t *shown, uint32_t rows, uint32_t words, uint32_t dst_pitch,
+                  bool all = false) noexcept {
     bool wrote = false;
     const auto *src = reinterpret_cast<const volatile uint64_t *>(g_shadow);
     const size_t src_pitch = g_video.row_bytes / 8u;
@@ -74,7 +75,7 @@ bool copy_changed(volatile uint64_t *dst, uint64_t *shown, uint32_t rows, uint32
         const size_t d = static_cast<size_t>(y) * dst_pitch;
         for (uint32_t x = 0; x < words; ++x) {
             const uint64_t v = src[s + x];
-            if (v == shown[s + x]) continue;
+            if (v == shown[s + x] && !all) continue;
             shown[s + x] = v;
             dst[d + x] = v;
             wrote = true;
@@ -86,17 +87,13 @@ bool copy_changed(volatile uint64_t *dst, uint64_t *shown, uint32_t rows, uint32
 /* Writing to the VGA over PCIe is slow, so write only the pixels that changed. */
 void copy_to_screen(void *) noexcept {
     const uint32_t words = static_cast<uint32_t>(g_video.row_bytes / 8u);
-    const size_t all = g_video.row_bytes * g_video.height / 8u;
     const Mirror *last = nullptr;
     for (;;) {
         copy_changed(g_vram, g_shown, static_cast<uint32_t>(g_video.height), words, words);
         const Mirror *m = g_mirror;
-        if (m && m != last) {
-            for (size_t i = 0; i < all; ++i)
-                g_mirror_shown[i] = ~0ULL; /* a new target: the first copy writes everything */
-        }
+        /* a new target gets every word once: no fixed 'unlike anything' value exists (~0 is white) */
+        if (m && copy_changed(m->fb, g_mirror_shown, m->rows, m->words, m->pitch_words, m != last)) m->flush(m->ctx);
         last = m;
-        if (m && copy_changed(m->fb, g_mirror_shown, m->rows, m->words, m->pitch_words)) m->flush(m->ctx);
         kpi_IOSleep(16u);
     }
 }

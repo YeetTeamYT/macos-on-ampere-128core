@@ -343,6 +343,41 @@ int main(int argc, char **argv)
       pipe_resource_reference(&b, NULL);
    }
 
+   /* Readback: the GPU fills a VRAM buffer and copies it to a staging buffer (GTT: host RAM when the kext has a
+    * window), and the CPU reads that. */
+   {
+      const unsigned n = 64u << 20;
+      struct pipe_resource *a = pipe_buffer_create(screen, PIPE_BIND_SHADER_BUFFER, PIPE_USAGE_DEFAULT, n);
+      struct pipe_resource *b = pipe_buffer_create(screen, 0, PIPE_USAGE_STAGING, n);
+      struct pipe_box all = {.width = n, .height = 1, .depth = 1};
+      const uint32_t pattern = 0x5eedf00d;
+      ctx->clear_buffer(ctx, a, 0, n, &pattern, 4);
+      ctx->resource_copy_region(ctx, b, 0, 0, 0, 0, a, 0, &all);
+      struct pipe_transfer *t = NULL;
+      struct timespec t0, t1;
+      clock_gettime(CLOCK_MONOTONIC, &t0);
+      const uint32_t *m = pipe_buffer_map_range(ctx, b, 0, n, PIPE_MAP_READ, &t); /* waits for the copy */
+      clock_gettime(CLOCK_MONOTONIC, &t1);
+      unsigned bad = 0;
+      uint64_t sum = 0;
+      struct timespec t2;
+      if (m) {
+         for (unsigned i = 0; i < n / 4; i++)
+            sum += m[i];
+         clock_gettime(CLOCK_MONOTONIC, &t2);
+         for (unsigned i = 0; i < n / 4; i++)
+            bad += m[i] != pattern;
+         pipe_buffer_unmap(ctx, t);
+      }
+      const double w = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
+      const double r = m ? (t2.tv_sec - t1.tv_sec) + (t2.tv_nsec - t1.tv_nsec) * 1e-9 : 0;
+      printf("readback: GPU fill and copy to staging waited %.1f ms; CPU read 64 MiB in %.1f ms (%.0f MB/s); "
+             "%u of %u words wrong\n", w * 1e3, r * 1e3, r ? n / r / 1e6 : 0.0, bad, n / 4);
+      check("readback", m && !bad && sum);
+      pipe_resource_reference(&a, NULL);
+      pipe_resource_reference(&b, NULL);
+   }
+
    /* Textures, linear and tiled, cleared by the GPU or uploaded by the CPU, read back through the CPU. */
    texture_test(screen, ctx, "linear texture clear", PIPE_BIND_LINEAR, false);
    texture_test(screen, ctx, "linear texture upload", PIPE_BIND_LINEAR, true);
