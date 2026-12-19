@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Build malum_gpud, the software GPU daemon, for macOS. Runs on arm64 Linux, without Apple's SDK.
-# usage: build.sh WORKDIR [host]   host: build it for this Linux machine, to test with test/replay.py
+# usage: build.sh WORKDIR [host|si]   host: build it for this Linux machine, to test with test/replay.py;
+#   si: the same with Mesa's radeonsi as well, for an AMD GPU under Linux's amdgpu (RWA_RADEONSI=/dev/dri/renderD128)
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -14,6 +15,8 @@ mesa_commit=a2ca0acb9f3a830e9fb5d7063d753c3e8b71a8d1
 air_commit=14c2b4894156ecd74c9a6cb4854db53e2a293688
 llvm=21.1.8
 llvm_sha=4633a23617fa31a3ea51242586ea7fb1da7140e426bd62fc164261fe036aa142
+libdrm_tag="libdrm-2.4.133"
+libdrm_commit=cb4669afe87470752643f46c81bddb45b0db48e4
 zig=ziglang-0.17.1-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl
 zig_sha=b7c5f02fccd40f89b999ee16a1f5ddced56e6182370f8affe494bcf8a28cf07e
 
@@ -49,27 +52,50 @@ compile() {
   defs=$(ninja -C "$b" -t commands src/gallium/drivers/llvmpipe/libllvmpipe.a | awk '/lp_screen.c.o/ && !n++' |
          grep -oE "'-D[^']*'|-D[^ ']+" | grep -v PACKAGE_VERSION | sort -u | tr '\n' ' ')
   for f in "$@"; do
-    eval "$cc $defs -DTARGET_ALTRA=1 -DGALLIUM_LLVMPIPE -DGALLIUM_SOFTPIPE $includes -I$b/src -I$b/src/util \
+    eval "$cc $defs -DTARGET_ALTRA=1 -DGALLIUM_LLVMPIPE -DGALLIUM_SOFTPIPE $extra_defs $includes -I$b/src -I$b/src/util \
       -I$b/src/compiler -I$b/src/compiler/nir -I$b/src/gallium/auxiliary -O2 -g -std=gnu11 -w -fno-math-errno \
       -fno-trapping-math -fno-sanitize=all $llvm_headers -c '$f' -o '$out/$(basename "$f" .c).o'"
   done
 }
 
-if [ "$mode" = host ]; then
+extra_defs=
+if [ "$mode" = host ] || [ "$mode" = si ]; then
+  b=host out=malum_gpud.linux link=
+  if [ "$mode" = si ]; then
+    # Mesa needs a newer libdrm than Ubuntu's; built here, linked by rpath
+    if [ ! -f drm/lib/libdrm_amdgpu.so ]; then
+      rm -rf libdrm; git clone -q --depth 1 -b "$libdrm_tag" https://gitlab.freedesktop.org/mesa/libdrm.git
+      [ "$(git -C libdrm rev-parse HEAD)" = $libdrm_commit ]
+      meson setup libdrm/b libdrm -Dprefix="$W/drm" -Dlibdir=lib -Damdgpu=enabled -Dradeon=disabled -Dintel=disabled \
+        -Dnouveau=disabled -Dvmwgfx=disabled -Dfreedreno=disabled -Dvc4=disabled -Detnaviv=disabled -Dexynos=disabled \
+        -Domap=disabled -Dtegra=disabled -Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false \
+        > drm-setup.log
+      ninja -C libdrm/b install > drm-build.log
+    fi
+    b=hostsi out=malum_gpud.si extra_defs=-DGALLIUM_RADEONSI
+    options=${options/-Dgallium-drivers=llvmpipe,softpipe/-Dgallium-drivers=llvmpipe,softpipe,radeonsi -Damd-options=}
+    libs+=" src/gallium/drivers/radeonsi/libradeonsi.a src/gallium/winsys/amdgpu/drm/libamdgpuwinsys.a
+src/gallium/winsys/radeon/drm/libradeonwinsys.a src/amd/compiler/libaco.a src/amd/common/libamd_common.a
+src/amd/addrlib/libaddrlib.a src/gallium/auxiliary/libgalliumvl.a src/amd/vpelib/liblibvpe.a.a src/amd/gmlib/liblibgm.a.a
+src/amd/lanczoslib/libliblanczos.a.a src/util/libparson.a"
+    for g in 6 7 8 9 10 103 11 115 117 12 13; do libs+=" src/gallium/drivers/radeonsi/libradeonsi_gfx$g.a"; done
+    link="-L$W/drm/lib -Wl,-rpath,$W/drm/lib -ldrm_amdgpu -ldrm -lelf"
+    includes+=" -I$W/drm/include -I$W/drm/include/libdrm"
+  fi
   # shellcheck disable=SC2086
-  [ -f host/build.ninja ] || meson setup host mesa $options > host-setup.log
+  [ -f $b/build.ninja ] || PKG_CONFIG_PATH=$W/drm/lib/pkgconfig meson setup $b mesa $options > $b-setup.log
   # shellcheck disable=SC2086
-  ninja -C host $libs > host-build.log || { grep -m20 -E "error|FAILED" host-build.log; exit 1; }
-  mkdir -p hostobj
-  python3 "$here/test/linux_source.py" "$metal" hostobj
-  includes="-Ihostobj $includes"
+  ninja -C $b $libs > $b-build.log || { grep -m20 -E "error|FAILED" $b-build.log; exit 1; }
+  mkdir -p ${b}obj
+  python3 "$here/test/linux_source.py" "$metal" ${b}obj
+  includes="-I${b}obj $includes"
   llvm_headers=-I$(llvm-config-21 --includedir)
-  compile host clang hostobj mesa/src/compiler/air/air_metal.c hostobj/malum_gpud.c "$metal/rwa/malum_appd.c" \
+  compile $b clang ${b}obj mesa/src/compiler/air/air_metal.c ${b}obj/malum_gpud.c "$metal/rwa/malum_appd.c" \
     "$here/pectin/air_stitch.c"
   # shellcheck disable=SC2046,SC2086
-  clang++ -rdynamic hostobj/{malum_gpud,malum_appd,air_stitch,air_metal}.o -Wl,--start-group $(printf 'host/%s ' $libs) \
-    -Wl,--end-group $(llvm-config-21 --libs) -lz -lexpat -ldl -lm -lpthread -o malum_gpud.linux
-  ls -l malum_gpud.linux
+  clang++ -rdynamic ${b}obj/{malum_gpud,malum_appd,air_stitch,air_metal}.o -Wl,--start-group $(printf "$b/%s " $libs) \
+    -Wl,--end-group $(llvm-config-21 --libs) $link -lz -lexpat -ldl -lm -lpthread -o $out
+  ls -l $out
   exit
 fi
 

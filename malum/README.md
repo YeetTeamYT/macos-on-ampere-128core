@@ -19,12 +19,12 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-kext/usb_altra.cpp` | New: the Astra's USB controller for Apple's driver. The method is Malum's `docs/APPLE-USB-STACK.md` |
 | `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions, DeviceTree and IORegistry reads, and `IOSurface::getUnlockSeed`, added |
 | `malum-kext/altra_machine.hpp`, `malum-xlate/machine_conf.py` | New: the machine's addresses and macOS drive, from `machines/NAME.conf` through the DeviceTree's `/chosen` |
-| `malum-metal/rwa/malum_gpud.c`, `malum-metal/malum_gpu_proto.h`, `malum-metal/MalumV3DMetal.m` | Modified: `TARGET_ALTRA` added for llvmpipe, live pipelines, compute, mip levels and copies, a reader thread for requests, and the frame copied on many cores; the Pi 5 plug-in stays byte-identical |
+| `malum-metal/rwa/malum_gpud.c`, `malum-metal/malum_gpu_proto.h`, `malum-metal/MalumV3DMetal.m` | Modified: `TARGET_ALTRA` added for llvmpipe, live pipelines, compute, mip levels and copies, a reader thread for requests, the frame copied on many cores, and a texture dump for comparing renderers (`MALUM_GPU_DUMP`); the Pi 5 plug-in stays byte-identical |
 | `malum-metal/build_malum_metal.py` | Modified: `dispatch_apply` in the libSystem stub; the Pi 5 plug-in stays byte-identical |
 | `malum-metal/malum_ycbcr.h`, `tests/test_ycbcr.c` | New: 10-bit video surfaces to RGB |
 | `malum-metal/MalumAppMetal.m`, `malum-metal/malum_app_proto.h`, `malum-metal/rwa/malum_appd.c` | New: a Metal device for apps, with `TARGET_ALTRA` only. It records commands into memory shared with a renderer process for that app, which compiles new draws' shaders ahead on helper threads |
 | `altra-gpu/pectin/` | Copied unmodified from [pectin](https://github.com/Cosmo/pectin) `0e524ef` (MIT, its LICENSE kept): the reflection of `[[stitchable]]` functions for CoreImage |
-| `altra-gpu/` | New: builds that daemon for macOS with patched Mesa and HakiOS's AIR front end (MIT) |
+| `altra-gpu/` | New: builds that daemon for macOS with patched Mesa and HakiOS's AIR front end (MIT), and for Linux with radeonsi |
 | `altra-setup/` | New: setup of the full system on the NVMe, and `usb_ethernet.c`, a user-space driver for the AX88179 (register facts from FreeBSD's `if_axge.c`, BSD-2-Clause). The steps follow Malum's `build_nvme_image.py`; `desktop.sh` makes an account that logs in automatically and turns off WebKit's JIT for it; `iconwarm.sh` draws every app icon once per renderer build, so icon services doesn't keep placeholders; setting the xART role from Linux is [pectin](https://github.com/Cosmo/pectin)'s idea (MIT) |
 | Everything else except this README | Unmodified |
 
