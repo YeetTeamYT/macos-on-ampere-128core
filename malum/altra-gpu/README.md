@@ -55,6 +55,7 @@ The render node needs the `render` group or root. Metal names textures, samplers
 - Command buffers go to the kernel's one GFX ring in order; fences and syncobjs are its sequence numbers. There are no SDMA, compute or video rings.
 - radeonsi's start-up queries replay amdgpu's own answers, which `test/si_probe.c` records on the Astra's Linux (`AC_DRM_RECORD`, via `astra-polaris record`). A few answers that describe Linux's memory or rings are replaced.
 - XNU maps the VRAM aperture as Device memory even when asked to write-combine. Aligned access works (1.3 GB/s for 64-byte stores; reads at most 78 MB/s), but an unaligned access or `DC ZVA` raises SIGBUS. `vram_fixup.c` catches those inside the aperture and performs them one byte at a time. `mesa.patch` keeps SIGBUS unblocked in Mesa's threads, since a blocked synchronous SIGBUS re-faults forever on XNU.
+- GTT is a block of the kext's host window: RAM below 4 GiB that the GPU reaches through its MC's AGP aperture (GPU address = physical address), mapped cached since the GPU's DMA snoops the CPU's caches. Buffers that need a 32-bit address stay in VRAM, which owns `address32_hi`. `test/host_dma.c` checks the window without Mesa.
 - `mac_stubs.c` fails the libelf, legacy radeon and dma-buf calls radeonsi links against but never makes here.
 
 `test/si_probe.c` is the check (`si_probe.mac` and, with `si`, `si_probe.linux`). DCC and 2D tiling are off by default because they still fail on macOS but not on Linux; see the bring-up log, boots 17-21.
