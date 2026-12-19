@@ -47,6 +47,18 @@ RWA_RADEONSI=/dev/dri/renderD128 WORKDIR/malum_gpud.si quartzcore.metallib pipel
 
 The render node needs the `render` group or root. Metal names textures, samplers and images by index and radeonsi by variable, as GL does, so `air.patch` adds one variable per index. Metal's buffer n goes to constant slot n + 1, because radeonsi keeps slot 0 for GL's uniforms. Empty image slots get placeholder variables, and each sampler's index counts as a used texture, so that radeonsi uploads their descriptors.
 
+## radeonsi on macOS (RX 460)
+
+`build.sh WORKDIR macsi` builds Mesa's radeonsi for macOS, with `ac_pectin_drm.c` in place of libdrm and Linux's amdgpu. That file implements Mesa's `ac_linux_drm.h` over pectin's `PectinPolarisAccelerator` (`malum-kext/polaris_accel.hpp`):
+
+- The GPU runs without page tables (VMID 0), so a buffer's GPU address is its VRAM's MC address. Each process takes one block of VRAM (1 GiB, `AC_PECTIN_HEAP_MB`) and places buffers in it. A freed buffer's memory waits for the GPU to pass the last submission, as Linux's does.
+- Command buffers go to the kernel's one GFX ring in order; fences and syncobjs are its sequence numbers. There are no SDMA, compute or video rings.
+- radeonsi's start-up queries replay amdgpu's own answers, which `test/si_probe.c` records on the Astra's Linux (`AC_DRM_RECORD`, via `astra-polaris record`). A few answers that describe Linux's memory or rings are replaced.
+- XNU maps the VRAM aperture as Device memory even when asked to write-combine. Aligned access works (1.3 GB/s for 64-byte stores; reads at most 78 MB/s), but an unaligned access or `DC ZVA` raises SIGBUS. `vram_fixup.c` catches those inside the aperture and performs them one byte at a time. `mesa.patch` keeps SIGBUS unblocked in Mesa's threads, since a blocked synchronous SIGBUS re-faults forever on XNU.
+- `mac_stubs.c` fails the libelf, legacy radeon and dma-buf calls radeonsi links against but never makes here.
+
+`test/si_probe.c` is the check (`si_probe.mac` and, with `si`, `si_probe.linux`). DCC and 2D tiling are off by default because they still fail on macOS but not on Linux; see the bring-up log, boots 17-21.
+
 ## Known limits
 
 - Apps get no Metal device. macOS 27's CoreImage has no other way to draw, so Finder's folder and document icons are blank.
