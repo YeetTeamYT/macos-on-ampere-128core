@@ -149,7 +149,7 @@ killall -9 iconservicesd; killall -9 iconservicesagent
 
 ### The RX 460
 
-With a GPU in the machine config, macOS lists the card (System Information shows "AMD Radeon RX 460 Graphics") and the kext publishes pectin's `PectinPolarisAccelerator` for it. The boot argument `altra_gpu=0` leaves the card alone. The Astra's UEFI doesn't post the card, so it needs pectin's tools once per boot. Build them on the Astra's Linux (once, after `astra-gpu`; needs `meson`, `python3-mako`, `libdrm-dev` and `llvm-21-dev`), then install and start them on the running macOS:
+With a GPU in the machine config, macOS lists the card (System Information shows "AMD Radeon RX 460 Graphics") and the kext publishes pectin's `PectinPolarisAccelerator` for it. The boot argument `altra_gpu=0` leaves the card alone. The Astra's UEFI doesn't post the card, so it needs pectin's tools once per boot. Build them on the Astra's Linux (once, after `astra-gpu`; needs `meson`, `python3-mako`, `libdrm-dev`, `llvm-21-dev` and `lld-21`; about 15 minutes the first time), then install and start them on the running macOS:
 
 ```bash
 harness/astra-polaris build
@@ -157,7 +157,7 @@ harness/astra-polaris install
 harness/astra-polaris start
 ```
 
-`start` runs `pectin-amdgpu post` (the VBIOS's ASIC_Init) and `gfx-init` (firmware through the SMU, then the GFX ring for the kernel). After that any user can run Metal kernels compiled by `pectin-aco` on the card, for example `/usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer`. WindowServer and the VGA output still use Malum's renderer, and the GPU reaches only its own VRAM: bus mastering stays off. The firmware comes from Linux's `linux-firmware` and stays out of git.
+`start` runs `pectin-amdgpu post` (the VBIOS's ASIC_Init) and `gfx-init` (firmware through the SMU, then the GFX ring for the kernel). After that any user can run Metal kernels compiled by `pectin-aco` on the card, for example `/usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer`. Metal apps reach the card through pectin's `PectinPolaris.bundle`, a compute-only Metal device; until macOS lists it, a program loads it itself, as `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test PectinPolaris.bundle` does (blits, then compute kernels compiled from Metal source by Apple's front end and `pectin-aco`'s compiler). WindowServer and the VGA output still use Malum's renderer, and the GPU reaches only its own VRAM: bus mastering stays off. The firmware comes from Linux's `linux-firmware` and stays out of git.
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-polaris build|install|start
 #   build    On the Astra's Linux: pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
-#            pectin-aco and its fill and copy kernels, and the GPU firmware from Linux's linux-firmware, all into
-#            build/polaris. The firmware is AMD's: it stays out of git.
+#            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, and the GPU
+#            firmware from Linux's linux-firmware, all into build/polaris. The firmware is AMD's: it stays out of git.
 #   install  Copies build/polaris to /usr/local/malum-gpu/polaris on the running macOS (astra-macos).
 #   start    Posts the GPU, loads its firmware and gives its ring to the kernel (pectin-amdgpu post and gfx-init),
 #            once per boot. Then any user can run Metal kernels on it, e.g.
@@ -22,7 +22,9 @@ case "${1:-}" in
       ZIG=\$HOME/malum-gpu/zig/ziglang/zig PECTIN_LINUX_PM=\$HOME/polaris-build/linux-pm \
         malum/altra-gpu/pectin/amdgpu/build.sh macos polaris-build/pectin-amdgpu
       PECTIN_ACO_BUILD=\$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 malum/altra-gpu/pectin/amdgpu/aco/build.sh
+      malum/altra-gpu/pectin/polaris/build.sh \$HOME/malum-gpu polaris-build/aco polaris-build/metal
       cd polaris-build
+      rm -rf PectinPolaris.bundle && cp -a metal/PectinPolaris.bundle metal/polaris-metal-test .
       aco/pectin-aco --builtin fill_buffer -o fill.paco
       aco/pectin-aco --builtin copy_bytes -o copy.paco
       mkdir -p fw
@@ -30,7 +32,7 @@ case "${1:-}" in
         zstd -q -d -f /lib/firmware/amdgpu/${chip}_\$f.bin.zst -o fw/${chip}_\$f.bin
       done"
     mkdir -p "$out"
-    rsync -a --delete "$ASTRA:polaris-build/"{pectin-amdgpu,fill.paco,copy.paco,fw} "$out/"
+    rsync -a --delete "$ASTRA:polaris-build/"{pectin-amdgpu,fill.paco,copy.paco,fw,PectinPolaris.bundle,polaris-metal-test} "$out/"
     sha256sum "$out/pectin-amdgpu" "$out"/*.paco
     ;;
   install)
