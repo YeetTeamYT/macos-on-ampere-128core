@@ -1284,6 +1284,45 @@ static void dump_textures(void) {
 }
 #endif
 
+#if TARGET_ALTRA
+/* MALUM_GPU_SCANOUT=MIB (radeonsi): the screen also goes, GPU to GPU, into the display's surface at VRAM +MIB (what
+ * pectin-amdgpu's modeset scans out), before the copy to the CPU that WindowServer gets. */
+static struct rwa_texture *scanout;
+static unsigned scanout_mib, scanout_w, scanout_h;
+static void scanout_copy(struct tex *e, unsigned x, unsigned y, unsigned w, unsigned h) {
+    static int tried;
+    char why[300] = "";
+    if (!tried) {
+        tried = 1;
+        const char *v = getenv("MALUM_GPU_SCANOUT");
+        scanout_mib = v ? (unsigned)strtoul(v, NULL, 0) : 0;
+    }
+    if (!scanout_mib) return;
+    if (!scanout) {
+        struct rwa_texture_shape sh = {.pixel_format = 80, /* BGRA8Unorm: the screen's halves are gamma-encoded */
+                                       .type = 2,
+                                       .width = e->w,
+                                       .height = e->h,
+                                       .depth = 1,
+                                       .array_length = 1,
+                                       .mip_levels = 1,
+                                       .sample_count = 1,
+                                       .usage = 1 | 4};
+        scanout = rwa_texture_from_surface(dev, &sh, (int)scanout_mib, 0, e->w * 4, why, sizeof why);
+        if (!scanout) {
+            printf("scanout at VRAM +%u MiB: %s\n", scanout_mib, why);
+            scanout_mib = 0;
+            return;
+        }
+        scanout_w = e->w, scanout_h = e->h;
+        printf("scanout: %ux%u screens also go to VRAM +%u MiB\n", e->w, e->h, scanout_mib);
+    }
+    if (e->w != scanout_w || e->h != scanout_h) return;
+    unsigned o[3] = {x, y, 0}, sz[3] = {w, h, 1};
+    if (rwa_texture_copy(e->t, 0, 0, o, sz, scanout, 0, 0, o, why, sizeof why)) printf("scanout: %s\n", why);
+}
+#endif
+
 static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     char why[300] = "";
     memset(rep, 0, sizeof *rep);
@@ -1332,6 +1371,7 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         return;
     }
 #if TARGET_ALTRA
+    if (!m->dw) scanout_copy(e, x, y, w, h);
     /* straight into the shared frame: a 16 MB half-float screen is a copy saved per frame */
     unsigned f3[3] = {x, y, 0}, fs3[3] = {w, h, 1};
     if (rwa_texture_read(e->t, 0, 0, f3, fs3, fb_map + (size_t)y * MG_FB_STRIDE + (size_t)x * e->bpp, MG_FB_STRIDE,
