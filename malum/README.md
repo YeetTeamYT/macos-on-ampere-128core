@@ -17,6 +17,7 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-kext/iomfb_pi5.cpp` | Modified: no Pi firmware calls with `TARGET_ALTRA`, and a swap of the same surface with the same unlock seed and cursor is skipped; Pi 5 object stays byte-identical |
 | `malum-kext/graphics_altra.cpp` | New: RAM screen copied to the VGA, and the accelerator for the Metal plug-in. Follows Malum's `display_bcm2712.cpp` and `malum_v3d_service.cpp` |
 | `malum-kext/usb_altra.cpp` | New: the Astra's USB controller for Apple's driver. The method is Malum's `docs/APPLE-USB-STACK.md` |
+| `malum-kext/gpu_pci_altra.cpp`, `gpu_pci_altra.hpp` | New: lists the PCIe GPU as 00:01.0 on that bridge, from a read-only copy of its config space, and names its slot for System Information |
 | `malum-kext/gen_vma2_kpi.py`, `malum-kext/vma2_kpi.hpp` | Modified: recursive lock functions, DeviceTree and IORegistry reads, and `IOSurface::getUnlockSeed`, added |
 | `malum-kext/altra_machine.hpp`, `malum-xlate/machine_conf.py` | New: the machine's addresses and macOS drive, from `machines/NAME.conf` through the DeviceTree's `/chosen` |
 | `malum-metal/rwa/malum_gpud.c`, `malum-metal/malum_gpu_proto.h`, `malum-metal/MalumV3DMetal.m` | Modified: `TARGET_ALTRA` added for llvmpipe, live pipelines, compute, mip levels and copies, a reader thread for requests, and the frame copied on many cores; the Pi 5 plug-in stays byte-identical |

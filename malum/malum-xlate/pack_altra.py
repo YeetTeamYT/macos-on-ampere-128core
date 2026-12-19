@@ -114,7 +114,8 @@ def machine_properties() -> list[tuple[str, bytes]]:
         ("malum-usb-id", u64("USB_ID")), ("malum-usb-bar", u64("USB_BAR_PA")),
         ("malum-usb-intid", struct.pack("<Q", int(MACHINE["USB_INTID"]))),
         ("malum-gicd", u64("GICD_PA")), ("malum-boot-mpidr", u64("BOOT_MPIDR")),
-    ]
+    ] + ([("malum-gpu-ecam", u64("GPU_ECAM")), ("malum-gpu-cfg", off("GPU")), ("malum-gpu-id", u64("GPU_ID"))]
+         if "GPU" in MACHINE else [])
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
