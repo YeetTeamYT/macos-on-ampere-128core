@@ -276,6 +276,11 @@ static struct deferred *deferred_head, **deferred_tail = &deferred_head;
 
 static void release_later(struct ac_drm_device *d, uint64_t offset, uint64_t size)
 {
+   static int keep = -1; /* AC_PECTIN_NOFREE=1, for debugging: never reuse memory */
+   if (keep < 0)
+      keep = getenv("AC_PECTIN_NOFREE") != NULL;
+   if (keep)
+      return;
    pthread_mutex_lock(&d->lock);
    const uint64_t seq = last_submitted;
    if (seq > last_done) {
@@ -788,6 +793,11 @@ int ac_drm_cs_submit_raw2(ac_drm_device *dev, uint32_t ctx_id, uint32_t bo_list,
    pthread_mutex_unlock(&dev->lock);
    free(signal);
    *seq_no = seq;
+   static int sync = -1; /* AC_PECTIN_SYNC=1, for debugging: each submission finishes before the next is made */
+   if (sync < 0)
+      sync = getenv("AC_PECTIN_SYNC") != NULL;
+   if (sync)
+      wait_seq(dev, seq, INT64_MAX);
    return 0;
 }
 
