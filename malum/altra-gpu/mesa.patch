@@ -213,3 +213,18 @@ index 836963b4f2e..b3c852abc96 100644
  
           /* Restore <len>. */
           "  add %[len], %[len], #64\n"
+ 11 files changed, 48 insertions(+), 9 deletions(-)
+diff --git a/src/util/u_thread.c b/src/util/u_thread.c
+index 486e9688ad9..eef940613dd 100644
+--- a/src/util/u_thread.c
++++ b/src/util/u_thread.c
+@@ -85,6 +85,9 @@ int u_thread_create(thrd_t *thrd, int (*routine)(void *), void *param)
+     * that tracking mechanism.
+     */
+    sigdelset(&new_set, SIGSEGV);
++   /* Device memory mapped to user space raises SIGBUS on unaligned access (macOS on the Altra), which a handler
++    * fixes up; a blocked synchronous SIGBUS instead re-faults forever on XNU. */
++   sigdelset(&new_set, SIGBUS);
+    pthread_sigmask(SIG_BLOCK, &new_set, &saved_set);
+    ret = thrd_create(thrd, thread_routine, paramp);
+    pthread_sigmask(SIG_SETMASK, &saved_set, NULL);

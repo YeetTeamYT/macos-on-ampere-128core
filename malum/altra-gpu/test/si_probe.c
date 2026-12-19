@@ -163,6 +163,7 @@ int main(int argc, char **argv)
       fprintf(stderr, "usage: si_probe DEVICE\n");
       return 2;
    }
+   alarm(300); /* a hung GPU or a fault loop ends the run instead of the boot */
    int fd = open(argv[1], O_RDWR | O_CLOEXEC);
    if (fd < 0) {
       fprintf(stderr, "cannot open %s: %s\n", argv[1], strerror(errno));
