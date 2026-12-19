@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "pipe/p_context.h"
@@ -315,6 +316,31 @@ int main(int argc, char **argv)
       pipe_resource_reference(&a, NULL);
       pipe_resource_reference(&b, NULL);
       free(src);
+   }
+
+   /* Throughput: a 64 MiB copy in VRAM by the GPU, timed to its fence. */
+   {
+      const unsigned n = 64u << 20;
+      struct pipe_resource *a = pipe_buffer_create(screen, PIPE_BIND_SHADER_BUFFER, PIPE_USAGE_DEFAULT, n);
+      struct pipe_resource *b = pipe_buffer_create(screen, PIPE_BIND_SHADER_BUFFER, PIPE_USAGE_DEFAULT, n);
+      struct pipe_box all = {.width = n, .height = 1, .depth = 1};
+      struct pipe_fence_handle *fence = NULL;
+      ctx->resource_copy_region(ctx, b, 0, 0, 0, 0, a, 0, &all); /* warm up: shaders compiled */
+      ctx->flush(ctx, &fence, 0);
+      screen->fence_finish(screen, NULL, fence, OS_TIMEOUT_INFINITE);
+      screen->fence_reference(screen, &fence, NULL);
+      struct timespec t0, t1;
+      clock_gettime(CLOCK_MONOTONIC, &t0);
+      for (int i = 0; i < 4; i++)
+         ctx->resource_copy_region(ctx, i & 1 ? a : b, 0, 0, 0, 0, i & 1 ? b : a, 0, &all);
+      ctx->flush(ctx, &fence, 0);
+      screen->fence_finish(screen, NULL, fence, OS_TIMEOUT_INFINITE);
+      clock_gettime(CLOCK_MONOTONIC, &t1);
+      screen->fence_reference(screen, &fence, NULL);
+      const double s = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
+      printf("GPU copy in VRAM: 4 x 64 MiB in %.1f ms, %.1f GB/s read + written\n", s * 1e3, 4.0 * 2 * n / s / 1e9);
+      pipe_resource_reference(&a, NULL);
+      pipe_resource_reference(&b, NULL);
    }
 
    /* Textures, linear and tiled, cleared by the GPU or uploaded by the CPU, read back through the CPU. */

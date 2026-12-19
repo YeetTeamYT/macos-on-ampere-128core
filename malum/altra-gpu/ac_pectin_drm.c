@@ -424,6 +424,19 @@ static void program_tiling(struct ac_drm_device *d)
        gi.gb_addr_cfg);
 }
 
+/* DCC-compressed textures read back wrong here, every time (boot 18, m13-render5), though Linux's amdgpu passes the
+ * same test without SDMA; radeonsi reads AMD_DEBUG before it opens the device, so set it before main.
+ * AC_PECTIN_DCC=1 leaves DCC on, to test a fix. */
+__attribute__((constructor)) static void no_dcc(void)
+{
+   if (getenv("AC_PECTIN_DCC"))
+      return;
+   const char *was = getenv("AMD_DEBUG");
+   char flags[256];
+   snprintf(flags, sizeof(flags), "%s%snodcc", was ? was : "", was && *was ? "," : "");
+   setenv("AMD_DEBUG", flags, 1);
+}
+
 /* ------------------------------------------------------------------------------------------- ac_linux_drm.h */
 
 int ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major, uint32_t *minor, ac_drm_device **out)
