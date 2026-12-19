@@ -250,6 +250,65 @@ static int64_t rel_timeout(int64_t abs_ns)
    return abs_ns > now ? abs_ns - now : 0;
 }
 
+/* --- freeing: amdgpu's winsys hands buffers back once they are submitted, and Linux keeps their memory until the
+ * GPU is done with them; so does this, by the fence of the last submission at the time of the free. */
+
+struct deferred {
+   uint64_t offset, size, seq;
+   struct deferred *next;
+};
+static struct deferred *deferred_head, **deferred_tail = &deferred_head;
+
+static void release_later(struct ac_drm_device *d, uint64_t offset, uint64_t size)
+{
+   pthread_mutex_lock(&d->lock);
+   const uint64_t seq = last_submitted;
+   if (seq > last_done) {
+      struct deferred *r = malloc(sizeof(*r));
+      *r = (struct deferred){offset, size, seq, NULL};
+      *deferred_tail = r;
+      deferred_tail = &r->next;
+      pthread_mutex_unlock(&d->lock);
+      return;
+   }
+   pthread_mutex_unlock(&d->lock);
+   heap_free(d, offset, size);
+}
+
+/* Frees what the GPU has finished with; with wait, first waits for the oldest. False when nothing is deferred. */
+static bool reclaim(struct ac_drm_device *d, bool wait)
+{
+   pthread_mutex_lock(&d->lock);
+   const uint64_t oldest = deferred_head ? deferred_head->seq : 0;
+   pthread_mutex_unlock(&d->lock);
+   if (!oldest)
+      return false;
+   wait_seq(d, oldest, wait ? INT64_MAX : 0);
+   for (;;) {
+      pthread_mutex_lock(&d->lock);
+      struct deferred *r = deferred_head;
+      if (!r || r->seq > last_done) {
+         pthread_mutex_unlock(&d->lock);
+         return true;
+      }
+      deferred_head = r->next;
+      if (!deferred_head)
+         deferred_tail = &deferred_head;
+      pthread_mutex_unlock(&d->lock);
+      heap_free(d, r->offset, r->size);
+      free(r);
+   }
+}
+
+static bool vram_alloc(struct ac_drm_device *d, uint64_t size, uint64_t align, uint64_t *offset)
+{
+   reclaim(d, false);
+   while (!heap_alloc(d, size, align, offset))
+      if (!reclaim(d, true))
+         return false;
+   return true;
+}
+
 /* --- syncobjs: the sequence number of the submission that signals them ----------------------------------------- */
 
 struct syncobj {
@@ -822,7 +881,7 @@ void ac_drm_query_has_vm_always_valid(ac_drm_device *dev, struct radeon_info *in
 int ac_drm_bo_alloc(ac_drm_device *dev, struct amdgpu_bo_alloc_request *req, ac_drm_bo *bo)
 {
    uint64_t offset;
-   if (!heap_alloc(dev, req->alloc_size, req->phys_alignment, &offset)) {
+   if (!vram_alloc(dev, req->alloc_size, req->phys_alignment, &offset)) {
       LOG("out of VRAM for %llu bytes (AC_PECTIN_HEAP_MB is %llu)\n", (unsigned long long)req->alloc_size,
           (unsigned long long)(dev->heap_size >> 20));
       return -ENOMEM;
@@ -877,7 +936,7 @@ int ac_drm_bo_free(ac_drm_device *dev, ac_drm_bo bo)
    pthread_mutex_lock(&dev->lock);
    bos[b->handle] = NULL;
    pthread_mutex_unlock(&dev->lock);
-   heap_free(dev, b->offset, b->size);
+   release_later(dev, b->offset, b->size);
    free(b);
    return 0;
 }
@@ -905,7 +964,7 @@ int ac_drm_va_range_alloc(ac_drm_device *dev, enum amdgpu_gpu_va_range type, uin
    } else {
       /* an address range without a buffer behind it: give it VRAM of its own */
       uint64_t offset;
-      if (!heap_alloc(dev, size, align, &offset)) {
+      if (!vram_alloc(dev, size, align, &offset)) {
          free(va);
          return -ENOMEM;
       }
@@ -924,7 +983,7 @@ int ac_drm_va_range_free(amdgpu_va_handle handle)
 {
    struct amdgpu_va *va = handle;
    if (va && va->owns)
-      heap_free(the_dev, va->offset, va->size);
+      release_later(the_dev, va->offset, va->size);
    free(va);
    return 0;
 }
