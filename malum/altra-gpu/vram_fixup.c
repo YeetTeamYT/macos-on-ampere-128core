@@ -11,11 +11,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <sys/ucontext.h>
+#include <unistd.h>
 
 static uintptr_t vram_lo, vram_hi;
+void vram_fixup_install(void *base, uint64_t size);
 static struct sigaction previous;
-static unsigned long fixups;
+static unsigned long fixups, log_left; /* AC_PECTIN_FIXUP_LOG=N: report the first N fixups on stderr */
 
 static uint64_t *xreg(mcontext_t mc, unsigned r, bool sp)
 {
@@ -188,11 +191,34 @@ static bool emulate(mcontext_t mc, uint32_t insn)
    return true;
 }
 
+/* async-signal-safe: one line of hex fields */
+static void log_fixup(uint64_t pc, uint32_t insn, uintptr_t far, bool ok)
+{
+   const uint64_t v[4] = {pc - (uint64_t)(uintptr_t)&vram_fixup_install, insn, far - vram_lo, ok};
+   static const char *const names[4] = {"vram_fixup: pc-install ", " insn ", " offset ", " emulated "};
+   char line[160];
+   unsigned n = 0;
+   for (unsigned f = 0; f < 4; f++) {
+      for (const char *c = names[f]; *c; c++)
+         line[n++] = *c;
+      line[n++] = '0', line[n++] = 'x';
+      for (int b = 60; b >= 0; b -= 4)
+         line[n++] = "0123456789abcdef"[v[f] >> b & 15];
+   }
+   line[n++] = '\n';
+   (void)write(2, line, n);
+}
+
 static void on_sigbus(int sig, siginfo_t *info, void *ctx)
 {
    mcontext_t mc = ((ucontext_t *)ctx)->uc_mcontext;
    const uintptr_t far = (uintptr_t)info->si_addr;
-   if (far >= vram_lo && far < vram_hi && emulate(mc, *(const uint32_t *)mc->__ss.__pc)) {
+   const bool ok = far >= vram_lo && far < vram_hi && emulate(mc, *(const uint32_t *)mc->__ss.__pc);
+   if (log_left && far >= vram_lo && far < vram_hi) {
+      log_left--;
+      log_fixup(mc->__ss.__pc, *(const uint32_t *)mc->__ss.__pc, far, ok);
+   }
+   if (ok) {
       mc->__ss.__pc += 4;
       fixups++;
       return;
@@ -213,6 +239,8 @@ void vram_fixup_install(void *base, uint64_t size)
 {
    vram_lo = (uintptr_t)base;
    vram_hi = vram_lo + size;
+   if (getenv("AC_PECTIN_FIXUP_LOG"))
+      log_left = strtoul(getenv("AC_PECTIN_FIXUP_LOG"), NULL, 0);
    struct sigaction sa;
    memset(&sa, 0, sizeof(sa));
    sa.sa_sigaction = on_sigbus;

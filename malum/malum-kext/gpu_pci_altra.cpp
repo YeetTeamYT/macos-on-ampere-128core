@@ -49,6 +49,17 @@ void hide_caps() {
     }
 }
 
+/* The card's PCI Express capability in ECAM, or 0. */
+uint32_t pcie_cap() {
+    uint32_t cap = g_ecam.rd16(0x34u) & 0xFCu;
+    for (int i = 0; i < 48 && cap >= 0x40u; ++i) {
+        const uint16_t head = g_ecam.rd16(cap);
+        if ((head & 0xFFu) == 0x10u) return cap;
+        cap = (head >> 8) & 0xFCu;
+    }
+    return 0;
+}
+
 /* The memory BAR (0-5) at bus address pa, or -1. */
 int bar_at(uint64_t pa) {
     for (int i = 0; i < 6; ++i) {
@@ -98,7 +109,16 @@ void start_driver(IOService *nub) {
         klog("[ALTRA-GPU] SMMU CR0 %#x GBPA %#x, DMA window %#llx+%#llx\n", cr0, gbpa,
              static_cast<unsigned long long>(dma), static_cast<unsigned long long>(dmaSize));
         if ((cr0 & 1u) != 0u || (gbpa & (1u << 20)) != 0u) dma = dmaSize = 0; /* translated or blocked */
-        else g_ecam.wr16(4u, static_cast<uint16_t>(g_ecam.rd16(4u) | 4u)); /* bus master */
+        else {
+            g_ecam.wr16(4u, static_cast<uint16_t>(g_ecam.rd16(4u) | 4u)); /* bus master */
+            // No Snoop off: with VMID 0 there are no snooped PTEs, and No-Snoop reads of the window miss what the
+            // CPU's caches hold (suspected from boot 35: descriptors in host RAM read stale).
+            if (const uint32_t pcie = pcie_cap()) {
+                const uint16_t devctl = g_ecam.rd16(pcie + 8u);
+                g_ecam.wr16(pcie + 8u, static_cast<uint16_t>(devctl & ~(1u << 11)));
+                klog("[ALTRA-GPU] PCIe DevCtl %#x -> %#x\n", devctl, g_ecam.rd16(pcie + 8u));
+            }
+        }
     }
     auto *buf = kpi_IOBufferMemoryDescriptor_withOptions(kIODirectionInOut, romSize, 4096u);
     auto *copy = buf ? static_cast<uint32_t *>(kpi_IOBufferMemoryDescriptor_getBytesNoCopy(buf)) : nullptr;

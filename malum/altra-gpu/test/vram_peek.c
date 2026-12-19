@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /* vram_peek: print GPU memory as dwords, to read a hung IB. Any user, after `astra-polaris start`.
- * usage: vram_peek GPU_ADDRESS DWORDS   (VRAM at the MC address INFO gives, or the host window by its address) */
+ * usage: vram_peek GPU_ADDRESS DWORDS [VALUE]   (VRAM at the MC address INFO gives, or the host window by its address)
+ * With VALUE, prints only the dwords equal to it, each with the 24 dwords before and 8 after. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,8 +17,8 @@ int IOConnectMapMemory64(io_connect_t c, uint32_t type, unsigned task, uint64_t 
 
 int main(int argc, char **argv)
 {
-   if (argc != 3) {
-      fprintf(stderr, "usage: vram_peek GPU_ADDRESS DWORDS\n");
+   if (argc != 3 && argc != 4) {
+      fprintf(stderr, "usage: vram_peek GPU_ADDRESS DWORDS [VALUE]\n");
       return 2;
    }
    const uint64_t want = strtoull(argv[1], NULL, 0), count = strtoull(argv[2], NULL, 0);
@@ -44,6 +45,17 @@ int main(int argc, char **argv)
       return 1;
    }
    volatile uint32_t *p = (volatile uint32_t *)(a + (want - base));
+   if (argc == 4) {
+      const uint32_t value = (uint32_t)strtoull(argv[3], NULL, 0);
+      for (uint64_t i = 0; i < count; i++) {
+         if (p[i] != value)
+            continue;
+         for (uint64_t j = i >= 24 ? i - 24 : 0; j < count && j <= i + 8; j++)
+            printf("%016llx %08x%s\n", (unsigned long long)(want + j * 4), p[j], j == i ? " <" : "");
+         printf("--\n");
+      }
+      return 0;
+   }
    for (uint64_t i = 0; i < count; i++)
       printf("%016llx %08x\n", (unsigned long long)(want + i * 4), p[i]);
    return 0;

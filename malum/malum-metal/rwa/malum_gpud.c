@@ -31,6 +31,28 @@
 #include "nir_air.h"
 #include "util/ralloc.h"
 #include "malum_gpu_proto.h"
+#if TARGET_ALTRA
+/* MALUM_GPU_FIFO=PREFIX: other FIFOs and frame file, so that a second daemon can replay a recording beside
+ * WindowServer's (altra-gpu/test/rec_replay.c) */
+static char mg_req[256] = MG_REQ, mg_rep[256] = MG_REP, mg_fb[256] = MG_FB, mg_fb_new[264] = MG_FB ".new";
+static void mg_paths(void) {
+    const char *p = getenv("MALUM_GPU_FIFO");
+    if (!p) return;
+    snprintf(mg_req, sizeof mg_req, "%s.req", p);
+    snprintf(mg_rep, sizeof mg_rep, "%s.rep", p);
+    snprintf(mg_fb, sizeof mg_fb, "%s.fb", p);
+    snprintf(mg_fb_new, sizeof mg_fb_new, "%s.fb.new", p);
+}
+#define MG_REQ_PATH mg_req
+#define MG_REP_PATH mg_rep
+#define MG_FB_PATH mg_fb
+#define MG_FB_NEW_PATH mg_fb_new
+#else
+#define MG_REQ_PATH MG_REQ
+#define MG_REP_PATH MG_REP
+#define MG_FB_PATH MG_FB
+#define MG_FB_NEW_PATH MG_FB ".new"
+#endif
 
 /* ---- manifest -------------------------------------------------------------------------------------------------- */
 struct spec {
@@ -1479,16 +1501,16 @@ static int write_full(int fd, const void *buf, size_t n) {
 #if TARGET_ALTRA
 /* The frame file, made whole under a new name and then renamed into place. */
 static int map_fb(void) {
-    int ffd = open(MG_FB ".new", O_RDWR | O_CREAT | O_TRUNC, 0666);
+    int ffd = open(MG_FB_NEW_PATH, O_RDWR | O_CREAT | O_TRUNC, 0666);
     if (ffd < 0 || ftruncate(ffd, MG_FB_SIZE)) {
-        perror(MG_FB);
+        perror(MG_FB_PATH);
         if (ffd >= 0) close(ffd);
         return 1;
     }
     fchmod(ffd, 0666);
     uint8_t *m = mmap(NULL, MG_FB_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, ffd, 0);
     close(ffd);
-    if (m == MAP_FAILED || rename(MG_FB ".new", MG_FB)) {
+    if (m == MAP_FAILED || rename(MG_FB_NEW_PATH, MG_FB_PATH)) {
         perror("mmap fb");
         if (m != MAP_FAILED) munmap(m, MG_FB_SIZE);
         return 1;
@@ -1512,8 +1534,8 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         /* We start while the clock reads 1970, so macOS's tmp_cleaner deletes the file once the clock is set.
          * One client at a time: whoever mapped the old file has gone. */
         struct stat st;
-        if (stat(MG_FB, &st) && errno == ENOENT) {
-            printf("%s was deleted; making it again\n", MG_FB);
+        if (stat(MG_FB_PATH, &st) && errno == ENOENT) {
+            printf("%s was deleted; making it again\n", MG_FB_PATH);
             if (map_fb()) return -1;
         }
 #endif
@@ -1682,16 +1704,16 @@ static void crash(int sig, siginfo_t *si, void *uc) {
 }
 
 static int open_listener(void) {
-    unlink(MG_REQ);
-    unlink(MG_REP);
-    if (mkfifo(MG_REQ, 0666) || mkfifo(MG_REP, 0666)) {
+    unlink(MG_REQ_PATH);
+    unlink(MG_REP_PATH);
+    if (mkfifo(MG_REQ_PATH, 0666) || mkfifo(MG_REP_PATH, 0666)) {
         perror("mkfifo");
         return -1;
     }
-    chmod(MG_REQ, 0666);
-    chmod(MG_REP, 0666);
-    int keeper = open(MG_REQ, O_RDWR);
-    if (keeper < 0) perror(MG_REQ);
+    chmod(MG_REQ_PATH, 0666);
+    chmod(MG_REP_PATH, 0666);
+    int keeper = open(MG_REQ_PATH, O_RDWR);
+    if (keeper < 0) perror(MG_REQ_PATH);
     return keeper;
 }
 
@@ -1701,6 +1723,7 @@ int malum_appd(int argc, char **argv);
 int main(int argc, char **argv) {
 #if TARGET_ALTRA
     if (argc > 1 && argv[1][0] == '-') return malum_appd(argc, argv);
+    mg_paths();
 #endif
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc < 3) {
@@ -1739,9 +1762,9 @@ int main(int argc, char **argv) {
 #if TARGET_ALTRA
     if (map_fb()) return 1;
 #else
-    int ffd = open(MG_FB, O_RDWR | O_CREAT, 0666);
+    int ffd = open(MG_FB_PATH, O_RDWR | O_CREAT, 0666);
     if (ffd < 0 || ftruncate(ffd, MG_FB_SIZE)) {
-        perror(MG_FB);
+        perror(MG_FB_PATH);
         return 1;
     }
     fchmod(ffd, 0666);
@@ -1758,19 +1781,19 @@ int main(int argc, char **argv) {
     rwa_draw_wait(getenv("MALUM_GPU_SYNC") != NULL); /* finish() waits, once for all draws */
 #endif
     if (start_pipeline_worker()) return 1;
-    printf("listening on %s / %s\n", MG_REQ, MG_REP);
+    printf("listening on %s / %s\n", MG_REQ_PATH, MG_REP_PATH);
     for (;;) {
-        int rq = open(MG_REQ, O_RDONLY);
+        int rq = open(MG_REQ_PATH, O_RDONLY);
         if (rq < 0) {
-            perror(MG_REQ);
+            perror(MG_REQ_PATH);
             return 1;
         }
         int rp;
         do {
-            rp = open(MG_REP, O_WRONLY);
+            rp = open(MG_REP_PATH, O_WRONLY);
         } while (rp < 0 && errno == EINTR);
         if (rp < 0) {
-            perror(MG_REP);
+            perror(MG_REP_PATH);
             return 1;
         }
         printf("client connected\n");
@@ -1792,8 +1815,8 @@ int main(int argc, char **argv) {
             keeper = open_listener();
         } else {
             printf("client gone\n");
-            keeper = open(MG_REQ, O_RDWR);
-            if (keeper < 0) perror(MG_REQ);
+            keeper = open(MG_REQ_PATH, O_RDWR);
+            if (keeper < 0) perror(MG_REQ_PATH);
         }
         if (keeper < 0) return 1;
     }
