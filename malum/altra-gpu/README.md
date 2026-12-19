@@ -16,7 +16,7 @@ Malum's daemon does the same on the Pi 5's GPU. With `TARGET_ALTRA=1` it uses ll
 | Source | License | Patch |
 |---|---|---|
 | [Mesa](https://gitlab.freedesktop.org/mesa/mesa) `a2ca0acb` | MIT | `mesa.patch`: builds without a GL or Vulkan driver, tunes for Neoverse N1, compiles very large shaders without optimization, converts half floats with the CPU's instructions, compiles from a copy of each shader so that the disk cache finds every variant again, and only queues, not finishes, a pass that a fragment shader reads |
-| HakiOS's AIR front end, as ported in [DarwinTV](https://github.com/elkir0/darwintv) `14c2b489`, `tools/gpu/air` only | MIT | `air.patch`: llvmpipe support, constant names, views of one mip level, 16-bit images, image blocks of any size, one llvmpipe scene per pass instead of per draw |
+| HakiOS's AIR front end, as ported in [DarwinTV](https://github.com/elkir0/darwintv) `14c2b489`, `tools/gpu/air` only | MIT | `air.patch`: llvmpipe support, constant names, views of one mip level, 16-bit images, image blocks of any size, one llvmpipe scene per pass instead of per draw, and radeonsi support (below) |
 | LLVM 21.1.8 | Apache-2.0 WITH LLVM-exception | none |
 | Zig 0.17.1 (compiler only) | MIT | none |
 
@@ -34,6 +34,30 @@ INJECT=0 WARM=45 python3 malum/altra-gpu/test/replay_rec.py FILE out 100
 With `0` in place of `100` it keeps no frames and prints how long the daemon took, to time a change to it.
 
 Recordings show the screen's contents, and the libraries are Apple's: never commit either.
+
+`MALUM_GPU_DUMP=N:DIR` writes every texture to DIR at the Nth present. `test/cmptex.py DIR_A DIR_B` lists the textures where two renderers differ, to find the pass that goes wrong.
+
+## AMD GPUs on Linux (experiment)
+
+`build.sh WORKDIR si` builds `malum_gpud.si`, which can also run on Mesa's radeonsi. It builds [libdrm](https://gitlab.freedesktop.org/mesa/libdrm) 2.4.133 (MIT) into WORKDIR, since Mesa needs a newer one than Ubuntu's. It runs under Linux's amdgpu driver, to test the shaders on real hardware before there is a macOS driver:
+
+```bash
+RWA_RADEONSI=/dev/dri/renderD128 WORKDIR/malum_gpud.si quartzcore.metallib pipelines.bin SkyLightShaders.air64.metallib mpsimage.metallib &
+```
+
+The render node needs the `render` group or root. Metal names textures, samplers and images by index and radeonsi by variable, as GL does, so `air.patch` adds one variable per index. Metal's buffer n goes to constant slot n + 1, because radeonsi keeps slot 0 for GL's uniforms. Empty image slots get placeholder variables, and each sampler's index counts as a used texture, so that radeonsi uploads their descriptors.
+
+## radeonsi on macOS (RX 460)
+
+`build.sh WORKDIR macsi` builds Mesa's radeonsi for macOS, with `ac_pectin_drm.c` in place of libdrm and Linux's amdgpu. That file implements Mesa's `ac_linux_drm.h` over pectin's `PectinPolarisAccelerator` (`malum-kext/polaris_accel.hpp`):
+
+- The GPU runs without page tables (VMID 0), so a buffer's GPU address is its VRAM's MC address. Each process takes one block of VRAM (1 GiB, `AC_PECTIN_HEAP_MB`) and places buffers in it. A freed buffer's memory waits for the GPU to pass the last submission, as Linux's does.
+- Command buffers go to the kernel's one GFX ring in order; fences and syncobjs are its sequence numbers. There are no SDMA, compute or video rings.
+- radeonsi's start-up queries replay amdgpu's own answers, which `test/si_probe.c` records on the Astra's Linux (`AC_DRM_RECORD`, via `astra-polaris record`). A few answers that describe Linux's memory or rings are replaced.
+- XNU maps the VRAM aperture as Device memory even when asked to write-combine. Aligned access works (1.3 GB/s for 64-byte stores; reads at most 78 MB/s), but an unaligned access or `DC ZVA` raises SIGBUS. `vram_fixup.c` catches those inside the aperture and performs them one byte at a time. `mesa.patch` keeps SIGBUS unblocked in Mesa's threads, since a blocked synchronous SIGBUS re-faults forever on XNU.
+- `mac_stubs.c` fails the libelf, legacy radeon and dma-buf calls radeonsi links against but never makes here.
+
+`test/si_probe.c` is the check (`si_probe.mac` and, with `si`, `si_probe.linux`). DCC and 2D tiling are off by default because they still fail on macOS but not on Linux; see the bring-up log, boots 17-21.
 
 ## Known limits
 

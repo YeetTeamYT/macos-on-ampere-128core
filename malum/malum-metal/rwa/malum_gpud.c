@@ -1232,6 +1232,36 @@ static float half_to_f(uint16_t h) {
     return u.f;
 }
 
+#if TARGET_ALTRA
+/* MALUM_GPU_DUMP=N:DIR writes every texture's level 0 at the Nth present to DIR/ID.bin (u32 w, h, bpp, fmt, then rows),
+ * so that two renderers' replays of one recording can be compared texture by texture (test/cmptex.py) */
+static void dump_textures(void) {
+    const char *env = getenv("MALUM_GPU_DUMP");
+    unsigned long long at;
+    char dir[200], path[260], why[200];
+    if (!env || sscanf(env, "%llu:%199s", &at, dir) != 2 || frame_no != at) return;
+    for (unsigned i = 0; i < ntex; i++) {
+        struct tex *t = &texs[i];
+        size_t row = (size_t)t->w * t->bpp, size = row * t->h;
+        uint8_t *px = t->id & MG_LEVELS ? NULL : malloc(size);
+        unsigned zero[3] = {0, 0, 0}, extent[3] = {t->w, t->h, 1};
+        if (!px) continue;
+        if (!rwa_texture_read(t->t, 0, 0, zero, extent, px, row, why, sizeof why)) {
+            snprintf(path, sizeof path, "%s/%llx.bin", dir, (unsigned long long)t->id);
+            FILE *f = fopen(path, "wb");
+            uint32_t hdr[4] = {t->w, t->h, t->bpp, t->fmt};
+            if (f) {
+                fwrite(hdr, sizeof hdr, 1, f);
+                fwrite(px, size, 1, f);
+                fclose(f);
+            }
+        }
+        free(px);
+    }
+    printf("dumped %u textures at present %llu to %s\n", ntex, at, dir);
+}
+#endif
+
 static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     char why[300] = "";
     memset(rep, 0, sizeof *rep);
@@ -1245,6 +1275,9 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     n_draws = n_ok = n_refused = 0;
     struct tex *e = tex_find(m->id);
     frame_no++;
+#if TARGET_ALTRA
+    dump_textures();
+#endif
     if (!e) {
         rep->status = 1;
         return;

@@ -63,6 +63,7 @@ Source: [inventory/astra.txt](inventory/astra.txt), printed by `MalumAmpere.efi`
 | DRAM below 4 GiB | Largest free block `0x92780000`-`0xe70c0000` (1353 MiB) |
 | Timer GSIVs | EL1 physical 30, EL1 virtual 27, EL2 physical 26 |
 | PSCI | Present, called with SMC (FADT ARM boot arch `0x1`) |
+| RX 460 VRAM mapped into a macOS process | Device memory, even with `kIOMapWriteCombineCache`: unaligned access and `DC ZVA` raise SIGBUS (ESR `0x92000061`), aligned access works. Write-combine: 64-byte stores 1318 MB/s, 8-byte stores 106 MB/s, reads 42 MB/s (8-byte) to 78 MB/s (16 bytes or wider); default mapping 84 MB/s stores, 4 MB/s reads. Boot 13's first test, which tried every mapping mode including copyback, ended in an SError panic; which mode did it is unknown. Forked children lose the mapping (`logs/m13-render1-20261219-031018-vram-*.log`) |
 
 For M2:
 
