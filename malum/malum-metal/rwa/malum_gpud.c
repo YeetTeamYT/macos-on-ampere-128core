@@ -631,6 +631,22 @@ static int logged_drawn;
 static char sentences[32][220];
 static unsigned sentence_n[32], nsent;
 
+#if TARGET_ALTRA
+/* MALUM_GPU_TRACE=ID (hex, as dump file names): logs each pass, upload, draw, dispatch and copy that writes or reads
+ * that texture, and what each draw into it left there, to find the one two renderers disagree on. Draws are tagged with
+ * the presents so far: a dump at present N shows the draws tagged N-1. A debugging switch. */
+static int traced(uint64_t id) {
+    static int init;
+    static uint64_t want;
+    if (!init) {
+        const char *e = getenv("MALUM_GPU_TRACE");
+        want = e ? strtoull(e, NULL, 16) : 0;
+        init = 1;
+    }
+    return want && id && (id & ~(uint64_t)MG_LEVELS) == (want & ~(uint64_t)MG_LEVELS);
+}
+#endif
+
 static void note(const char *label, const char *why) {
     char key[220];
     snprintf(key, sizeof key, "%.60s: %.150s", label, why);
@@ -693,6 +709,10 @@ static void on_pass(const struct mg_pass *m, const uint8_t *init) {
 #endif
     struct tex *e = tex_find(m->id);
     int fresh = 0;
+    if (traced(m->id))
+        printf("trace #%llu pass: %llx %ux%u fmt %u load %u clear %g,%g,%g,%g%s\n", (unsigned long long)frame_no,
+               (unsigned long long)m->id, m->w, m->h, m->fmt, m->load, m->clear[0], m->clear[1], m->clear[2],
+               m->clear[3], e ? "" : " (new)");
 #if TARGET_ALTRA
     unsigned mips = m->pad && m->pad <= MG_LEVELS ? m->pad : 1;
     if (!e && m->id & MG_LEVELS) return; /* a level of a texture that is not here */
@@ -737,6 +757,9 @@ static void on_pass(const struct mg_pass *m, const uint8_t *init) {
 
 static void on_tex(const struct mg_tex *m, const uint8_t *bytes) {
     char why[600] = "";
+    if (traced(m->id))
+        printf("trace #%llu texture: %llx %ux%u fmt %u sw %#x\n", (unsigned long long)frame_no, (unsigned long long)m->id,
+               m->w, m->h, m->fmt, m->sw);
     unsigned fmt = m->fmt, pitch = m->pitch;
     unsigned char *baked = NULL;
     const uint8_t *src = bytes;
@@ -1216,6 +1239,19 @@ static const struct mg_draw *draw_unsame(const struct mg_draw *m, const uint8_t 
 
 static void on_draw(const struct mg_draw *m, const uint8_t *data) {
     n_draws++;
+#if TARGET_ALTRA
+    int tr = traced(m->rt_id);
+    for (unsigned i = 0; i < 32; i++) tr |= m->ft_kind[i] && traced(m->ft_id[i]);
+    if (tr) {
+        printf("trace #%llu draw %s: rt %llx prim %u count %u inst %u indexed %u sc %u:%u,%u %ux%u vp %.0f,%.0f %.0fx%.0f; "
+               "reads",
+               (unsigned long long)frame_no, m->label, (unsigned long long)m->rt_id, m->prim, m->count, m->inst,
+               m->indexed, m->has_sc, m->sc[0], m->sc[1], m->sc[2], m->sc[3], m->vp[0], m->vp[1], m->vp[2], m->vp[3]);
+        for (unsigned i = 0; i < 32; i++)
+            if (m->ft_kind[i]) printf(" %u:%llx", i, (unsigned long long)m->ft_id[i]);
+        printf("\n");
+    }
+#endif
     struct tex *rt = tex_find(m->rt_id);
     if (!rt) {
         n_refused++;
@@ -1238,12 +1274,32 @@ static void on_draw(const struct mg_draw *m, const uint8_t *data) {
     pipe_enter();
     draw_ready(m, data, rt, rc);
     pipe_leave();
+#if TARGET_ALTRA
+    if (tr && traced(m->rt_id) && rt->bpp == 8) { /* what the draw left in the traced target, read back at once */
+        static uint16_t px[1024 * 4];
+        unsigned w = rt->w < 1024 ? rt->w : 1024, nz = 0, o3[3] = {0, 0, 0}, s3[3] = {w, 1, 1};
+        char why[300] = "";
+        finish();
+        for (unsigned y = 0; y < rt->h && y < 64; y++) {
+            o3[1] = y;
+            if (rwa_texture_read(rt->t, 0, 0, o3, s3, px, w * 8, why, sizeof why)) break;
+            for (unsigned x = 0; x < w * 4; x++) nz += (px[x] & 0x7fff) != 0;
+        }
+        printf("trace   after it: %u non-zero channels in the first 64 rows%s%s\n", nz, *why ? ": " : "", why);
+    }
+#endif
 }
 
 #if TARGET_ALTRA
 static void on_compute(const struct mg_compute *m, const uint8_t *data) {
     char why[600] = "";
     n_draws++;
+    for (unsigned i = 0; i < 16; i++)
+        if (traced(m->tex[i])) {
+            printf("trace #%llu dispatch %s: texture %u of %llx\n", (unsigned long long)frame_no, m->name, i,
+                   (unsigned long long)m->tex[i]);
+            break;
+        }
     struct kernel *k = find_kernel(m->name);
     if (k && !k->tried) { /* takes the pipe lock itself */
         k->tried = 1;
@@ -1300,6 +1356,9 @@ refuse:
 static void on_copy(const struct mg_copy *m) {
     char why[300] = "";
     struct tex *s = tex_find(m->src), *d = tex_find(m->dst);
+    if (traced(m->src) || traced(m->dst))
+        printf("trace #%llu copy %llx %u,%u -> %llx %u,%u %ux%u\n", (unsigned long long)frame_no,
+               (unsigned long long)m->src, m->sx, m->sy, (unsigned long long)m->dst, m->dx, m->dy, m->w, m->h);
     if (!s || !d || m->sx >= s->w || m->sy >= s->h || m->dx >= d->w || m->dy >= d->h) return;
     unsigned n[3] = {m->w, m->h, 1}, so[3] = {m->sx, m->sy, 0}, dorg[3] = {m->dx, m->dy, 0};
     if (n[0] > s->w - m->sx) n[0] = s->w - m->sx;

@@ -37,6 +37,8 @@ Recordings show the screen's contents, and the libraries are Apple's: never comm
 
 `MALUM_GPU_DUMP=N:DIR` writes every texture to DIR at the Nth present. `test/cmptex.py DIR_A DIR_B` lists the textures where two renderers differ, to find the pass that goes wrong.
 
+`MALUM_GPU_TRACE=ID` (a texture's ID in hex, as a dump file is named) logs every pass, upload, draw, dispatch and copy that touches that texture. After each draw into it, it also reads the texture back and logs how many channels are non-zero, so a replay on each renderer shows which draw writes nothing. Draws are tagged with the number of presents so far, so a dump at present N shows the draws tagged N-1.
+
 On macOS, where there is no Python with NumPy, `rec_replay.mac FILE /private/tmp/rr 45` replays a recording into a second daemon started with `MALUM_GPU_FIFO=/private/tmp/rr`, so it runs beside WindowServer's own. It keeps no frames: give that daemon `MALUM_GPU_DUMP` and compare its textures with a Linux run's.
 
 ## AMD GPUs on Linux (experiment)
