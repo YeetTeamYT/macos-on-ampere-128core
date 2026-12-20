@@ -165,8 +165,10 @@ llama.cpp already runs on the RX 460 through Metal (`PectinPolaris`), slower tha
 
 - [ ] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1.
 - [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
+- [ ] Geekbench 6 (or 7, if it's out): the CPU test, and the GPU compute test on Metal through the RX 460/580 driver. Report each result's browser link and its claim URL, if Geekbench gives one, so the owner can adopt the result.
+- [ ] Cinebench, the current build with Apple Silicon support, as a fallback or as well: its CPU test, and the GPU test if it runs. If scripting can't download or start it, use the JetKVM's screen, keyboard and mouse.
 
-**Done when:** both tables are in `docs/`, with the commands used.
+**Done when:** the tables are in `docs/` with the commands used, and the Geekbench and Cinebench results are linked or explained.
 
 ## Future work
 
