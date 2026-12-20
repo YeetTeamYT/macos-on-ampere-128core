@@ -5,8 +5,8 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 
 | Test | Pi 5 (4 cores) | Astra, 32 CPUs | Astra, 64 CPUs | Run |
 |---|---|---|---|---|
-| Geekbench 7.1.2 CPU, single-core | 740 | 1003 | GB64_SINGLE | `bench-gb7-cpu-*` |
-| Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | GB64_MULTI | `bench-gb7-cpu-*` |
+| Geekbench 7.1.2 CPU, single-core | 740 | 1003 | **1007** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-20261220-1246` |
+| Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23492** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-20261220-1246` |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
 | Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | not run | `bench-gb7-gpu-rx460-20261220-0906` |
