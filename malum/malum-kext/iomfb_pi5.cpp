@@ -411,8 +411,13 @@ void compose(uint8_t *fb, const Rect &r) noexcept {
 }
 
 #if TARGET_ALTRA
+/* Whether the last layer 0 went to the screen by the card's page flip: then VGA's compose is skipped (it would read
+ * WindowServer's stale pixels, 3.5 ms a 1080p frame, before the vblank WindowServer waits for). */
+bool g_direct = false;
+
 /* The plug-in tags each display framebuffer with the RX 460 scanout buffer the renderer copies it to. */
 void scanout_flip(const IOSurface *s) noexcept {
+    g_direct = false;
     if (!s) return;
     uint32_t err = 0u;
     OSObject *v = kpi_IOSurface_copyValue(s, "MalumScanoutSlot", &err);
@@ -421,7 +426,10 @@ void scanout_flip(const IOSurface *s) noexcept {
     const char *cls = meta ? kpi_OSMetaClass_getClassName(meta) : nullptr;
     if (cls && cls[0] == 'O' && cls[1] == 'S' && cls[2] == 'S') { // OSString / OSSymbol
         const char *t = kpi_OSString_getCStringNoCopy(v);
-        if (t && t[0] >= '0' && t[0] <= '2' && !t[1]) altra::display::flip(uint32_t(t[0] - '0'));
+        if (t && t[0] >= '0' && t[0] <= '2' && !t[1]) {
+            altra::display::flip(uint32_t(t[0] - '0'));
+            g_direct = true;
+        }
     }
     release(v);
 }
@@ -686,7 +694,11 @@ void program_swap(void *self, void *req) noexcept {
     const uint64_t t1 = now_usec();
     /* Drawn whatever the power state: AppleParavirtDisplay also programs every swap, and a power-off only
      * blanks the HDMI output. */
+#if TARGET_ALTRA
+    if (g_out.pixels && (full || cursor) && !g_direct) {
+#else
     if (g_out.pixels && (full || cursor)) {
+#endif
         if (g_out.double_buffered) {
             uint8_t *fb = g_out.pixels + static_cast<size_t>(g_back) * g_out.frame_bytes;
             compose(fb, Rect{0u, 0u, g_out.width, g_out.height});
