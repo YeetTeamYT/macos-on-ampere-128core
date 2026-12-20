@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,16 +31,58 @@ static int send_all(const void *p, size_t n)
    return 0;
 }
 
-static int reply(void)
+static unsigned read_tries = 2000; /* x 10 ms */
+
+static int read_all(void *p, size_t n)
 {
-   uint8_t b[48];
-   for (size_t got = 0; got < sizeof b;) {
-      const long r = read(rep, b + got, sizeof b - got);
+   unsigned tries = 0;
+   for (uint8_t *b = p; n;) {
+      const long r = read(rep, b, n);
+      if ((r < 0 && errno == EAGAIN) || (r == 0 && tries++ < read_tries)) { /* poll, not sleep in read(); 0: no writer yet */
+         struct pollfd pf = {.fd = rep, .events = POLLIN};
+         if (poll(&pf, 1, 10) != 0)
+            usleep(10000); /* POLLHUP comes at once while the daemon has no writer open */
+         continue;
+      }
       if (r <= 0)
          return -1;
-      got += (size_t)r;
+      b += r, n -= (size_t)r;
    }
    return 0;
+}
+
+/* a header, then as many bytes as it says: the reply grew a field on the Astra (mg_reply.slot) */
+static int reply(void)
+{
+   uint32_t h[4];
+   uint8_t b[256];
+   if (read_all(h, sizeof h) || h[2] > sizeof b)
+      return -1;
+   return read_all(b, h[2]);
+}
+
+/* As the plug-in does: the reply reader first, neither open blocking, and a new try every 0.5 s until the daemon
+ * answers a hello. One try that waits can wait for good: on macOS here a FIFO open or write was never woken. */
+static int connect_daemon(const char *prefix, const uint32_t *hello, const void *body)
+{
+   char path[512];
+   signal(SIGPIPE, SIG_IGN);
+   for (int i = 0; i < 240; i++, usleep(500000)) {
+      snprintf(path, sizeof path, "%s.rep", prefix);
+      rep = open(path, O_RDONLY | O_NONBLOCK);
+      snprintf(path, sizeof path, "%s.req", prefix);
+      req = open(path, O_WRONLY | O_NONBLOCK);
+      read_tries = 100;
+      if (rep >= 0 && req >= 0 && !send_all(hello, 16) && !send_all(body, hello[2]) && !reply()) {
+         read_tries = 2000;
+         return 0;
+      }
+      if (rep >= 0)
+         close(rep);
+      if (req >= 0)
+         close(req);
+   }
+   return -1;
 }
 
 int main(int argc, char **argv)
@@ -49,14 +92,9 @@ int main(int argc, char **argv)
       return 2;
    }
    const unsigned warm = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 0) : 20;
-   char path[512];
    const int rec = open(argv[1], O_RDONLY);
-   snprintf(path, sizeof path, "%s.req", argv[2]);
-   req = open(path, O_WRONLY | O_NONBLOCK);
-   snprintf(path, sizeof path, "%s.rep", argv[2]);
-   rep = open(path, O_RDONLY);
-   if (rec < 0 || req < 0 || rep < 0) {
-      fprintf(stderr, "cannot open the recording or the daemon's FIFOs\n");
+   if (rec < 0) {
+      fprintf(stderr, "cannot open %s\n", argv[1]);
       return 1;
    }
    static uint8_t buf[64u << 20];
@@ -80,20 +118,24 @@ int main(int argc, char **argv)
       if (got < h[2])
          break;
       records++;
-      if (h[1] == 1 && hello)
+      if (h[1] == 1) {
+         if (!hello && connect_daemon(argv[2], h, buf)) {
+            fprintf(stderr, "no answer from the daemon at %s\n", argv[2]);
+            return 1;
+         }
+         hello = 1;
+         sleep(warm);
          continue;
+      }
       if (send_all(h, sizeof h) || send_all(buf, h[2])) {
          fprintf(stderr, "the daemon went away at record %u\n", records);
          return 1;
       }
-      if (h[1] == 1) {
-         if (reply())
+      if (h[1] == 5) {
+         if (reply()) {
+            fprintf(stderr, "no reply to present %u\n", presents + 1);
             return 1;
-         hello = 1;
-         sleep(warm);
-      } else if (h[1] == 5) {
-         if (reply())
-            return 1;
+         }
          presents++;
       }
    }

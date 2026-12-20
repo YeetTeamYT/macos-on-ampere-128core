@@ -105,7 +105,7 @@ case "${1:-}" in
     done
     # local.malum-gpud stays installed (astra-desktop writes it) but disabled: the boot script starts a renderer.
     # shellcheck disable=SC2029  # dir expands locally on purpose.
-    printf '%s\n' "${@:2}" | ssh "$mac" "set -e; [ -x $dir/polaris-boot.sh ] || { echo 'run astra-polaris install first' >&2; exit 1; }
+    printf '%s\n' "${@:2}" | ssh "$mac" "set -e; [ -f $dir/polaris-boot.sh ] || { echo 'run astra-polaris install first' >&2; exit 1; }
       cat > $dir/boot.env; p=/Library/LaunchDaemons/local.malum-polaris.plist
       cat > \$p.new <<'PLIST'
 $(cat "$REPO_DIR/malum/altra-gpu/local.malum-polaris.plist")

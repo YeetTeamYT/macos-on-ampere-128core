@@ -184,7 +184,15 @@ harness/astra-polaris record   # on the Astra's Linux, with amdgpu bound: writes
 
 After `install` and `start`, `cd /usr/local/malum-gpu/polaris && ./si_probe.mac /dev/null` clears and copies buffers and textures on the card, checks them from the CPU, and times a GPU copy. It runs as root, because it sets the card's tiling tables as amdgpu does. DCC compression and 2D tiling are off for now, since both still go wrong here; `AC_PECTIN_DCC=1` and `AC_PECTIN_2D=1` turn them back on. radeonsi's GTT buffers live in the host window (128 MiB per process, `AC_PECTIN_GTT_MB`), so reading the GPU's results back runs at about 10 GB/s, against 78 MB/s from VRAM.
 
-`harness/astra-polaris desktop`, after `start`, restarts WindowServer's renderer on radeonsi, so the desktop is drawn on the card; `desktop-off` goes back to llvmpipe. This is experimental: blurred materials (menu bar, widgets, Dock) come out broken in columns, and the GPU can hang, which needs a reboot.
+To draw the desktop on the card and show it on its HDMI port from boot on, run once after `install`:
+
+```bash
+harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1
+```
+
+From the next boot on, the boot job `local.malum-polaris` starts the card, sets the HDMI mode and starts WindowServer's renderer on radeonsi, drawing straight into the card's display buffers (GPU direct). It falls back to llvmpipe if the card doesn't start, and `start` then does nothing. Without `MALUM_GPU_SCANOUT_ONLY=1` the VGA output shows the desktop too, at a lower frame rate. `boot-off` goes back to llvmpipe at boot. The job's log is `/var/log/malum_polaris.log`.
+
+`harness/astra-polaris desktop`, after `start`, switches the running renderer to radeonsi, and `desktop-off` switches it back to llvmpipe. Use these for tests only: after a switch, whatever the old renderer drew and WindowServer keeps (icons, glyphs, blurred backgrounds) comes up blank or garbled until it is drawn again. The boot job avoids this, because the card's renderer is the first one WindowServer meets.
 
 The card's HDMI port can show the desktop too, a copy of the VGA picture. As root on macOS, in `/usr/local/malum-gpu/polaris`, run `./pectin-amdgpu modeset --hdmi` (the monitor's preferred mode from its EDID, and a test pattern), then `./pectin-amdgpu mirror`: the kernel then copies every change on the screen to the card as well as to the VGA. `./pectin-amdgpu mirror-off` stops it and `./pectin-amdgpu off` turns the output off. Both screens must have the same size for a full copy; the CPU moves every pixel. The firmware comes from Linux's `linux-firmware` and stays out of git.
 
