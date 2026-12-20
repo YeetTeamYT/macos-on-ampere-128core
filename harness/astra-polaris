@@ -75,10 +75,11 @@ case "${1:-}" in
     [[ -f "$out/$rec" ]] || { echo "no $out/$rec for this card: run astra-polaris record under Linux first" >&2; exit 1; }
     cp "$out/$rec" "$out/gpu.rec"
     cp "$REPO_DIR/malum/altra-setup/polaris-boot.sh" "$out/"
-    # A new file each time: macOS remembers the signature of the old one.
+    # A new file each time: macOS remembers the signature of the old one. boot.env (astra-polaris boot) stays.
     # shellcheck disable=SC2029  # dir expands locally on purpose.
     tar c -C "$out" . | ssh "$mac" "mkdir -p $dir.new && tar x -C $dir.new && chown -R 0:0 $dir.new &&
-      chmod 644 $dir.new/*.paco && rm -rf $dir && mv $dir.new $dir &&
+      chmod 644 $dir.new/*.paco && { [ ! -f $dir/boot.env ] || cp -p $dir/boot.env $dir.new/; } &&
+      rm -rf $dir && mv $dir.new $dir &&
       mkdir -p /Library/GPUBundles && rm -rf /Library/GPUBundles/PectinPolaris.bundle &&
       cp -a $dir/PectinPolaris.bundle /Library/GPUBundles/"
     echo "installed in $dir"

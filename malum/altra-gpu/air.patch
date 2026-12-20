@@ -861,7 +861,15 @@ SPDX-License-Identifier: MIT
     };
     struct air_shader_info info = { 0 };
     const char *error;
-@@ -7458,6 +7942,8 @@
+@@ -7271,6 +7755,7 @@
+    } rast_cache[8];
+    unsigned rast_cached;
+    bool rast_halfz, rast_multisample;   /* what the pipeline's own two were made with */
++   bool vs_point_size;                  /* the vertex stage writes [[point_size]] */
+    struct pipe_resource *vbuf;        /* the full-screen quad, for the generated stage */
+ 
+    /* What the vertex descriptor was turned into, empty for a stage that fetches no
+@@ -7458,6 +7943,8 @@
  
     /* (after the lookup: the stage as this library hands it over is the key, and finalising it --
      * a function of that and of the screen alone -- is part of what a hit saves) */
@@ -870,7 +878,7 @@ SPDX-License-Identifier: MIT
     finalize_for_gallium(clone, device->screen);
     /* softpipe runs TGSI, whose register numbers are 16 bits: nir_to_tgsi numbers every element
      * of a local array as a register of its own before it allocates them, and past 32767 the
-@@ -7480,6 +7966,9 @@
+@@ -7480,6 +7967,9 @@
           return NULL;
        }
     }
@@ -880,7 +888,7 @@ SPDX-License-Identifier: MIT
     struct pipe_shader_state templ = { .type = PIPE_SHADER_IR_NIR, .ir.nir = clone };
     struct pipe_context *pipe = device->pipe;
     void *cso = nir->info.stage == MESA_SHADER_VERTEX
-@@ -7504,9 +7993,14 @@
+@@ -7504,9 +7994,14 @@
           e->refs = 1;
           e->stage = nir->info.stage;
           memcpy(e->sw_pair, pair, sizeof(pair));
@@ -895,7 +903,7 @@ SPDX-License-Identifier: MIT
     return cso;
  }
  
-@@ -7522,8 +8016,10 @@
+@@ -7522,8 +8017,10 @@
        struct stage_cache_entry *e = &device->stage_cache[i];
        if (e->cso == cso && e->stage == stage) {
           last = --e->refs == 0;
@@ -907,7 +915,19 @@ SPDX-License-Identifier: MIT
           break;
        }
     }
-@@ -8504,7 +9000,17 @@
+@@ -8450,6 +8947,11 @@
+       .depth_clamp = draw->depth_clamp != 0,
+       /* Metal clips by every clip distance the vertex shader writes */
+       .clip_plane_enable = BITFIELD_MASK(MIN2(render->vinfo.clip_distances, 8)),
++      /* Metal's points are squares [[point_size]] pixels wide, 1 when the stage writes none; without
++       * point_size_per_vertex radeonsi drew Core Animation's points (the notification's close X) at
++       * the state's size */
++      .point_size_per_vertex = render->vs_point_size, .point_size = 1.0f,
++      .point_quad_rasterization = 1, .sprite_coord_mode = PIPE_SPRITE_COORD_UPPER_LEFT,
+    };
+    if (draw->depth_bias != 0.0f || draw->depth_slope_scale != 0.0f) {
+       /* Metal's bias is in the depth buffer's smallest steps, as Gallium's offset_units is
+@@ -8504,7 +9006,17 @@
        say(why, why_size, "a render pipeline with no attachment description");
        return NULL;
     }
@@ -926,7 +946,7 @@ SPDX-License-Identifier: MIT
        say(why, why_size, "%zu bytes is not a fragment shader module", fragment_size);
        return NULL;
     }
-@@ -8662,20 +9168,30 @@
+@@ -8662,20 +9174,30 @@
      * error between the stages cannot surface until the draw, because ir3 compiles and
      * links at draw time (ir3_cache_lookup), so the two belong to two different calls.
      */
@@ -964,7 +984,16 @@ SPDX-License-Identifier: MIT
     render->times_ms[0] = cost_now_ms() - t_fs;
     if (!fs) {
        say(why, why_size, "%s", error ? error : "the fragment module could not be translated");
-@@ -9067,6 +9583,102 @@
+@@ -8756,6 +9278,8 @@
+          say(why, why_size, "%s", error ? error : "the vertex module could not be translated");
+          goto fail;
+       }
++      nir_foreach_shader_out_variable(v, vs)
++         render->vs_point_size |= v->data.location == VARYING_SLOT_PSIZ;
+       if (render->vinfo.stage != MESA_SHADER_VERTEX) {
+          say(why, why_size, "%s is a %s shader, and the vertex stage of a render pipeline "
+                             "takes a vertex function",
+@@ -9067,6 +9591,102 @@
        ms[i] = render ? render->times_ms[i] : 0;
  }
  
@@ -1067,7 +1096,7 @@ SPDX-License-Identifier: MIT
  void
  rwa_render_destroy(struct rwa_render *render)
  {
-@@ -9523,6 +10135,7 @@
+@@ -9523,6 +10143,7 @@
        fb.cbufs[i].texture = draw->color[i]->res;
        fb.cbufs[i].format = TEXFMT(draw->color[i]);
        fb.cbufs[i].level = draw->color_level ? draw->color_level[i] : 0;
@@ -1075,7 +1104,7 @@ SPDX-License-Identifier: MIT
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = draw->color_layer ? draw->color_layer[i] : 0;
     }
     if (draw->depth) {
-@@ -9674,6 +10287,7 @@
+@@ -9674,6 +10295,7 @@
           continue;
        struct pipe_resource *src = draw->color[i]->res;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -1083,7 +1112,7 @@ SPDX-License-Identifier: MIT
        unsigned layer = draw->color_layer ? draw->color_layer[i] : 0;
        struct pipe_resource tmpl = {
           .target = PIPE_TEXTURE_2D, .format = src->format,
-@@ -9766,6 +10380,7 @@
+@@ -9766,6 +10388,7 @@
        if (!fetch_views[i] || !((draw->clear_colors ? draw->clear_mask : draw->clear_color ? ~0u : 0) & (1u << i)))
           continue;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -1091,7 +1120,7 @@ SPDX-License-Identifier: MIT
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
-@@ -9778,9 +10393,8 @@
+@@ -9778,9 +10401,8 @@
         * buffer's base), and `index_bias` is the base vertex. Nothing below is
         * conditional except what the index buffer itself provides.
         *
@@ -1103,7 +1132,7 @@ SPDX-License-Identifier: MIT
         *
         * take_index_buffer_ownership stays off as well: the reference belongs to the
         * caller's rwa_buffer, which outlives this draw and may be drawn with again.
-@@ -9794,6 +10408,10 @@
+@@ -9794,6 +10416,10 @@
        };
        if (index_size)
           info.index.resource = draw->index_buffer->res;
@@ -1114,7 +1143,7 @@ SPDX-License-Identifier: MIT
        struct pipe_draw_start_count_bias sc = {
           .start = index_size ? index_start : draw->vertex_start,
           .count = draw->vertex_count,
-@@ -9851,7 +10469,9 @@
+@@ -9851,7 +10477,9 @@
      * a context still holding a surface of a freed resource is the same trap as a bound
      * sampler state (rwa_sampler_destroy).
      */
