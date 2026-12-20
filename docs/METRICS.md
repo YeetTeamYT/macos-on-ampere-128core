@@ -55,6 +55,7 @@ How smooth, fast and responsive the desktop is, by rendering path: CPU (llvmpipe
 | 2026-12-19 | `m13-polany1-20261219-193330` | llama.cpp, Metal on the RX 460 | macOS | Llama 3.2 1B Q8_0, `llama-bench` pp128 / tg64 | 23.1 / 7.9 t/s | PectinPolaris through `GGML_METAL_DEVICE_NAME="RX 460"`; first llama.cpp run on the Astra; output equals the CPU's |
 | 2026-12-19 | `m13-polany1-20261219-193330` | llama.cpp, Metal on the RX 460, `GGML_METAL_SIMDGROUP_MM=1` | macOS | same, pp128 | 125.7 t/s | matrix-matrix kernels: 5.4× the prompt speed; same text as the CPU |
 | 2026-12-19 | `m13-polany1-20261219-193330` | llama.cpp, CPU | macOS | same, pp128 / tg64, 32 threads | 1279.7 / 37.5 t/s | `-dev none`; the target the card has to beat |
+| 2026-12-20 | `m13-points-20261220-010822` | GPU direct, scanout only | macOS | Safari, `test/scroll.html` (self-scrolling, 200 cards) | page: 59.9 fps, worst frame 20 ms | the page's own `requestAnimationFrame` count; the renderer recorded every request this boot, so its present times (21–42 ms) are not comparable |
 
 Every path sat at 30 fps in the 60 Hz move test because the test caps itself: `setFrameOrigin` waits about a frame for WindowServer, then the script pauses another 1/60 s, so each move takes two frames. The scripted window-move rows before boot 45 measure that cap, not the paths. From boot 45 the test runs at `HZ` 1000 and the metric is frames delivered: the renderer's present interval and the kext's changed swaps. The copy back to the CPU costs 14 ms a frame.
 
