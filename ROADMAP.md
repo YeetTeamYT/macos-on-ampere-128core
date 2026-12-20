@@ -132,9 +132,34 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
   - [ ] The daemon on radeonsi under WindowServer (`astra-polaris desktop`): it draws the desktop on the card, but the blurred materials' kernels hang or write wildly (as the parked backdrop bug did on Linux).
 - [x] Step 3a: display output from the card. The frame WindowServer already draws, scanned out through pectin's ATOM mode set: the kext's VGA copy thread also writes it to the card (`pectin-amdgpu mirror`).
 - [ ] Step 3b: a real display driver for the card's outputs.
+- [ ] Smooth 60 fps (owner's priority after PR #45): GPU direct to HDMI already presents at 57 fps, with about 5% of frames taking two refreshes. Every frame on time at 1080p60, from the card's own vertical blank; Safari scrolling smooth; everything drawn right (Dock folder icons, glass, text), checked over HDMI with JetKVM captures.
 - [ ] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first.
 
 **Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
+
+## M14 — RX 580 (after M13)
+
+The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into the Astra in place of the RX 460. [docs/GPUS.md](docs/GPUS.md) lists the cards this should cover.
+
+- [ ] Before the swap: record the RX 460's numbers to beat in [docs/METRICS.md](docs/METRICS.md): GPU direct present times, `si_probe` VRAM copy, `polaris-metal-test` fill and copy, the move test, and llama.cpp.
+- [ ] Swap, then under Linux: `astra-machine` (new IDs and BARs), `astra-polaris record`, `build`, `astra-pack`. Answer [HARDWARE.md](docs/HARDWARE.md) question 10: does the firmware give the card an 8 GiB VRAM BAR that matches Linux's?
+- [ ] macOS: `start` (watch the memory clock: on the Pi the RX 580 dropped off the bus with memory held high), radeonsi checks, the desktop on radeonsi, GPU direct HDMI.
+- [ ] Expected gains over the RX 460, each measured: 36 CUs against 14 (about 2.5× compute), 256-bit memory against 128 (about 2× bandwidth: 256 GB/s against 112), 8 GB VRAM against 4. If a number doesn't move, find what holds it back (copies, pacing, clocks) before calling it the card's limit.
+- [ ] Add the RX 580 to the tested table in docs/GPUS.md, with its run names.
+- [ ] Finish the Metal driver for upstream: make `PectinPolaris.bundle` and its accelerator as general as they can be, for [pectin](https://github.com/Cosmo/pectin) and ideally standalone. Take in the pectin fork's later PectinPolaris work (Dec 19–20). Keep the Astra and the Pi 5 behind one small interface (BARs, VRAM mapping, ring submission), so the same driver could run as a kext under Project Malum, pectin, or another macOS on arm64. List what each host must provide.
+
+**Done when:** the RX 580 runs everything the RX 460 does on the Astra, METRICS.md shows its gains side by side, and the Metal driver builds for both hosts from one tree.
+
+## M15 — llama.cpp on the GPU (on the RX 580, after M14)
+
+llama.cpp already runs on the RX 460 through Metal (`PectinPolaris`), slower than the Altra's 32 cores: Llama 3.2 1B Q8_0 at pp128 126 t/s and tg64 7.9 t/s, against 1280 and 37.5 on the CPU (METRICS.md).
+
+- [ ] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers.
+- [ ] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B), as fast as possible. Pick the quantization when the model is chosen. If it doesn't fit in 8 GB of VRAM, keep the experts in system RAM (llama.cpp's `--n-cpu-moe`) and measure that split.
+- [ ] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level.
+- [ ] Profile per kernel (`PECTIN_POLARIS_PROFILE=1`) and fix the slowest: matrix-vector kernels for generation, simdgroup-matrix kernels for prompts.
+
+**Done when:** both models run on the RX 580 with the same output as the CPU, and the table in METRICS.md shows the GPU and CPU side by side.
 
 ## Later — Benchmarks (owner's request, once things are stable)
 
@@ -157,6 +182,10 @@ Not scheduled.
 - [ ] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower.
 - [ ] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login.
 
+### Two GPUs at once
+
+- [ ] Stretch goal: the RX 460 and the RX 580 side by side, if the Astra has the slots and lanes. Two nubs and two accelerators in the kext, one machine config entry per card, two Metal devices, and llama.cpp split across both.
+
 ### Upstream to Project Malum and pectin (was M12)
 
 The owner may make this repository public and let the Malum and pectin maintainers take what they want instead.
@@ -172,3 +201,7 @@ The owner may make this repository public and let the Malum and pectin maintaine
   - Mesa: llvmpipe changes the shader that variants share, so the disk cache misses; it waits before a fragment shader samples an earlier pass.
 
 **Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
+
+### Video engines
+
+- [ ] Furthest out: Polaris's hardware video decoder (UVD 6.3: H.264, HEVC) and encoder (VCE 3.4: H.264, HEVC). Linux drives both with downloaded firmware and Mesa's VA-API. On macOS they would have to sit behind VideoToolbox, which apps use for hardware video; first find out whether a third-party decoder can plug in there at all.

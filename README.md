@@ -2,13 +2,17 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** macOS boots on 32 CPUs, the most its kernel supports, with 500 GiB of RAM, from the NVMe to a single-user root shell on the serial console (M6). It can write to the NVMe. The text console also works on the VGA screen (`--screen`). Network and the desktop don't work yet. See [ROADMAP.md](ROADMAP.md).
+**Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
+
+**GPU acceleration** works on AMD Polaris-era cards. On the RX 460, WindowServer draws the desktop on the card through Mesa's radeonsi and shows it on the card's HDMI port at 57 fps. Apps get a Metal compute device, and llama.cpp runs on it. The RX 470/480/570/580/590 and RX 560 should work too; [docs/GPUS.md](docs/GPUS.md) lists what is tested. Next: a smooth 60 fps desktop, the RX 580 (M14) and fast llama.cpp (M15). See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
-1. **Serial single-user mode** — `root#` on the BMC serial console. First major milestone.
-2. **Multi-user boot** — full launchd, sshd, networking, APFS root on NVMe.
-3. **macOS desktop** — WindowServer on the BMC's VGA framebuffer, rendered by the CPU across 32 cores, the kernel's limit.
+1. **Serial single-user mode**: `root#` on the BMC serial console. Done (M4).
+2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
+3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
+4. **More than 32 cores**: 64, the most this kernel can address. Done (M11).
+5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Mostly done on the RX 460 (M13); the RX 580 and llama.cpp next (M14, M15).
 
 ## How it works
 
