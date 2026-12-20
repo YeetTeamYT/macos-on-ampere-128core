@@ -1,0 +1,67 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Runs in macOS as root at boot (local.malum-polaris, from astra-polaris boot). Starts the Polaris card, then
+# WindowServer's renderer on it, so that the first renderer WindowServer meets is the card's: a renderer started later
+# gets the surfaces the first one drew from WindowServer's stale CPU copies (blank icons, missing glyphs).
+# polaris-boot.sh renderer [KEY=VALUE...] | llvmpipe: only (re)starts that renderer (astra-polaris desktop, desktop-off).
+set -u
+dir=/usr/local/malum-gpu/polaris
+job=/Library/LaunchDaemons/local.malum-gpud.plist
+log() { echo "$(date '+%F %T') $*"; }
+
+# renderer KEY=VALUE...: the llvmpipe job, turned into the card's under another label, with these in its environment
+renderer() {
+  local si=/var/run/local.malum-gpud-si.plist env_sed=() kv
+  for kv in "$@"; do
+    [[ $kv =~ ^[A-Z_][A-Z0-9_]*=[^\|\'\"\<\>]*$ ]] || { log "not KEY=VALUE: $kv"; return 1; }
+    env_sed+=(-e "s|<key>RWA_RADEONSI</key>|<key>${kv%%=*}</key><string>${kv#*=}</string><key>RWA_RADEONSI</key>|")
+  done
+  sed -e "s|<string>/usr/local/malum-gpu/malum_gpud</string>|<string>$dir/malum_gpud.macsi</string>|" \
+    -e 's|<key>RWA_SOFTWARE</key><string>1</string>|<key>RWA_RADEONSI</key><string>/dev/null</string>|' \
+    -e 's|<string>local.malum-gpud</string>|<string>local.malum-gpud-si</string>|' \
+    -e 's|/usr/local/malum-gpu/cache<|/usr/local/malum-gpu/cache-si<|' ${env_sed[@]+"${env_sed[@]}"} $job > $si
+  grep -q malum_gpud.macsi $si || return 1
+  launchctl bootout system/local.malum-gpud 2>/dev/null
+  launchctl bootout system/local.malum-gpud-sw 2>/dev/null
+  launchctl bootout system/local.malum-gpud-si 2>/dev/null
+  sleep 1
+  launchctl bootstrap system $si
+}
+
+# The llvmpipe renderer: its own job, or under another label when astra-polaris boot has disabled that one
+llvmpipe() {
+  launchctl bootout system/local.malum-gpud-si 2>/dev/null
+  launchctl bootout system/local.malum-gpud-sw 2>/dev/null
+  sleep 1
+  launchctl bootstrap system $job 2>/dev/null && return
+  sed 's|<string>local.malum-gpud</string>|<string>local.malum-gpud-sw</string>|' $job > /var/run/local.malum-gpud-sw.plist
+  launchctl bootstrap system /var/run/local.malum-gpud-sw.plist
+}
+
+case "${1:-}" in
+  renderer) shift; renderer "$@"; exit ;;
+  llvmpipe) llvmpipe; exit ;;
+esac
+
+fallback() {
+  log "$1: WindowServer's renderer stays on llvmpipe"
+  llvmpipe
+  exit 1
+}
+
+[ -x $dir/pectin-amdgpu ] || fallback "no $dir/pectin-amdgpu"
+cd $dir || fallback "no $dir"
+for _ in $(seq 30); do ioreg -rc PectinPolarisAccelerator -d1 | grep -q PectinPolaris && break; sleep 1; done
+log "starting the card"
+./pectin-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
+./pectin-amdgpu gfx-init --fw fw 2>&1 | grep -q "kernel owns its ring" || fallback "gfx-init failed"
+# Memory at its top level: at the lowest, VRAM-to-VRAM copies starve the display and HDMI breaks up
+./pectin-amdgpu clocks --mclk-level max | grep 'Power management' | tail -1
+touch /var/run/malum-polaris.started
+./pectin-amdgpu modeset --hdmi | grep -i 'test pattern' || log "no HDMI mode set"
+./pectin-amdgpu mirror-off | tail -1
+# KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
+env=()
+while read -r kv; do env+=("$kv"); done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null)
+renderer ${env[@]+"${env[@]}"} || fallback "the card's renderer did not start"
+log "WindowServer's renderer runs on the card: ${env[*]-}"

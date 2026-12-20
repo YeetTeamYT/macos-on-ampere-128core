@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Usage: astra-polaris build|record|install|start|desktop [KEY=VALUE...]|desktop-off
+# Usage: astra-polaris build|record|install|start|desktop [KEY=VALUE...]|desktop-off|boot [KEY=VALUE...]|boot-off
 #   build    On the Astra's Linux: pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
 #            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, radeonsi for
 #            macOS (malum_gpud.macsi, si_probe.mac, host_dma.mac, vram_peek.mac, rec_replay.mac), and the GPU firmware from Linux's linux-firmware, all into
@@ -13,11 +13,14 @@
 #            payload packed after the build (astra-pack trusts its CDHashes). The recording of the card macOS
 #            sees becomes gpu.rec there; install refuses if there is none.
 #   start    Posts the GPU, loads its firmware and gives its ring to the kernel (pectin-amdgpu post and gfx-init),
-#            once per boot. Then any user can run Metal kernels on it, e.g.
+#            once per boot (nothing if boot did it). Then any user can run Metal kernels on it, e.g.
 #            /usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer
 #   desktop  After start: WindowServer's renderer (malum_gpud) restarts on radeonsi (malum_gpud.macsi), drawing on the
-#            card; desktop-off goes back to llvmpipe. Until the next boot, which starts llvmpipe's again.
-#            KEY=VALUE pairs join the renderer's environment, e.g. AC_PECTIN_SYNC=1.
+#            card; desktop-off goes back to llvmpipe. KEY=VALUE pairs join the renderer's environment, e.g.
+#            AC_PECTIN_SYNC=1. A switch loses what the old renderer drew and WindowServer keeps (icons, glyphs).
+#   boot     From the next boot on: start the card at boot (local.malum-polaris, after install), its HDMI mode, then
+#            WindowServer's renderer on it, before WindowServer meets any other; llvmpipe's if the card fails. KEY=VALUE
+#            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1. boot-off: llvmpipe at boot again.
 source "$(dirname "$0")/lib.sh"
 mac="${MACOS_HOST:-root@astra-macos}"
 out="$REPO_DIR/build/polaris"
@@ -71,6 +74,7 @@ case "${1:-}" in
       /"revision-id"/ && v == "02100000" { print d "-" substr($2, 1, 2) ".rec"; exit }')"
     [[ -f "$out/$rec" ]] || { echo "no $out/$rec for this card: run astra-polaris record under Linux first" >&2; exit 1; }
     cp "$out/$rec" "$out/gpu.rec"
+    cp "$REPO_DIR/malum/altra-setup/polaris-boot.sh" "$out/"
     # A new file each time: macOS remembers the signature of the old one.
     # shellcheck disable=SC2029  # dir expands locally on purpose.
     tar c -C "$out" . | ssh "$mac" "mkdir -p $dir.new && tar x -C $dir.new && chown -R 0:0 $dir.new &&
@@ -82,33 +86,40 @@ case "${1:-}" in
   start)
     # shellcheck disable=SC2029  # dir expands locally on purpose.
     # Memory at its top level: at the lowest, VRAM-to-VRAM copies starve the display and HDMI breaks up.
-    ssh "$mac" "cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3 &&
+    ssh "$mac" "[ -e /var/run/malum-polaris.started ] && { echo 'started at boot (local.malum-polaris)'; exit; }
+      cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3 &&
       ./pectin-amdgpu clocks --mclk-level max | grep 'Power management' | tail -1"
     ;;
   desktop|desktop-off)
-    # The same job as astra-desktop's, under another label, with radeonsi's binary and its own shader cache.
-    env_sed=""
     for kv in "${@:2}"; do
       [[ $kv =~ ^[A-Z_][A-Z0-9_]*=[^\|\'\"\<\>]*$ ]] || { echo "not KEY=VALUE: $kv" >&2; exit 1; }
-      env_sed+=" -e 's|<key>RWA_RADEONSI</key>|<key>${kv%%=*}</key><string>${kv#*=}</string><key>RWA_RADEONSI</key>|'"
     done
-    # shellcheck disable=SC2016,SC2029  # the job's paths expand on macOS; dir expands locally on purpose.
-    ssh "$mac" "set -e; job=/Library/LaunchDaemons/local.malum-gpud.plist; si=/var/run/local.malum-gpud-si.plist
-      if [ $1 = desktop ]; then
-        sed -e 's|<string>/usr/local/malum-gpu/malum_gpud</string>|<string>$dir/malum_gpud.macsi</string>|' \
-          -e 's|<key>RWA_SOFTWARE</key><string>1</string>|<key>RWA_RADEONSI</key><string>/dev/null</string>|' \
-          -e 's|<string>local.malum-gpud</string>|<string>local.malum-gpud-si</string>|' \
-          -e 's|/usr/local/malum-gpu/cache<|/usr/local/malum-gpu/cache-si<|' $env_sed \$job > \$si
-        grep -q malum_gpud.macsi \$si
-        launchctl bootout system \$job 2>/dev/null || true; launchctl bootout system/local.malum-gpud-si 2>/dev/null || true
-        sleep 1; launchctl bootstrap system \$si
-      else
-        launchctl bootout system \$si 2>/dev/null || true; sleep 1; launchctl bootstrap system \$job
-      fi"
+    # shellcheck disable=SC2029  # dir and the pairs expand locally on purpose.
+    if [[ $1 = desktop ]]; then ssh "$mac" "bash $dir/polaris-boot.sh renderer ${*:2}"
+    else ssh "$mac" "bash $dir/polaris-boot.sh llvmpipe"; fi
     echo "malum_gpud restarted on $([[ $1 = desktop ]] && echo radeonsi || echo llvmpipe); its log: /var/log/malum_gpud.log"
     ;;
+  boot)
+    for kv in "${@:2}"; do
+      [[ $kv =~ ^[A-Z_][A-Z0-9_]*=[^\|\'\"\<\>]*$ ]] || { echo "not KEY=VALUE: $kv" >&2; exit 1; }
+    done
+    # local.malum-gpud stays installed (astra-desktop writes it) but disabled: the boot script starts a renderer.
+    # shellcheck disable=SC2029  # dir expands locally on purpose.
+    printf '%s\n' "${@:2}" | ssh "$mac" "set -e; [ -x $dir/polaris-boot.sh ] || { echo 'run astra-polaris install first' >&2; exit 1; }
+      cat > $dir/boot.env; p=/Library/LaunchDaemons/local.malum-polaris.plist
+      cat > \$p.new <<'PLIST'
+$(cat "$REPO_DIR/malum/altra-gpu/local.malum-polaris.plist")
+PLIST
+      chown root:wheel \$p.new && chmod 644 \$p.new && mv \$p.new \$p
+      launchctl disable system/local.malum-gpud"
+    echo "from the next boot on the card starts at boot, with: ${*:2}"
+    ;;
+  boot-off)
+    ssh "$mac" "rm -f /Library/LaunchDaemons/local.malum-polaris.plist; launchctl enable system/local.malum-gpud"
+    echo "from the next boot on llvmpipe draws the desktop until astra-polaris start and desktop"
+    ;;
   *)
-    sed -n 3,18p "$0" >&2
+    sed -n 3,21p "$0" >&2
     exit 1
     ;;
 esac

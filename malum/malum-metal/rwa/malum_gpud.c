@@ -1762,6 +1762,7 @@ static int serve(int rfd, int fd, int keeper) {
             fwrite(&h, sizeof h, 1, rec_file);
             fwrite(buf, 1, h.len, rec_file);
             rec_left -= (long long)(sizeof h + h.len);
+            if (h.type == MG_PRESENT) fflush(rec_file); /* launchd's bootout kills the job: keep whole frames on disk */
             if (rec_left < 0 || ferror(rec_file)) {
                 fclose(rec_file);
                 rec_file = NULL;

@@ -3,7 +3,9 @@
  * and no frames kept, for machines without Python (macOS). Run the daemon with MALUM_GPU_DUMP=N:DIR to compare its
  * textures with another renderer's (test/cmptex.py).
  * usage: rec_replay RECORDING FIFO_PREFIX [WARM_SECONDS]   e.g. rec_replay rec.bin /private/tmp/malum-gpu 45 */
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +18,11 @@ static int send_all(const void *p, size_t n)
 {
    for (const uint8_t *b = p; n;) {
       const long w = write(req, b, n);
+      if (w < 0 && errno == EAGAIN) { /* a blocked FIFO writer here can miss its wakeup for good: wait a little, retry */
+         struct pollfd pf = {.fd = req, .events = POLLOUT};
+         poll(&pf, 1, 20);
+         continue;
+      }
       if (w <= 0)
          return -1;
       b += w, n -= (size_t)w;
@@ -45,7 +52,7 @@ int main(int argc, char **argv)
    char path[512];
    const int rec = open(argv[1], O_RDONLY);
    snprintf(path, sizeof path, "%s.req", argv[2]);
-   req = open(path, O_WRONLY);
+   req = open(path, O_WRONLY | O_NONBLOCK);
    snprintf(path, sizeof path, "%s.rep", argv[2]);
    rep = open(path, O_RDONLY);
    if (rec < 0 || req < 0 || rep < 0) {
