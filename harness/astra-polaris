@@ -46,7 +46,7 @@ case "${1:-}" in
         zstd -q -d -f /lib/firmware/amdgpu/\${c}_\$f.bin.zst -o fw/\${c}_\$f.bin
       done; done"
     mkdir -p "$out"
-    rsync -a "$ASTRA:polaris-build/"{pectin-amdgpu,fill.paco,copy.paco,fw,PectinPolaris.bundle,polaris-metal-test} \
+    rsync -a --checksum "$ASTRA:polaris-build/"{pectin-amdgpu,fill.paco,copy.paco,fw,PectinPolaris.bundle,polaris-metal-test} \
       "$ASTRA:polaris-build/"{malum_gpud.macsi,si_probe.mac,host_dma.mac,vram_peek.mac,rec_replay.mac} "$out/"
     sha256sum "$out/pectin-amdgpu" "$out"/*.paco
     ;;
