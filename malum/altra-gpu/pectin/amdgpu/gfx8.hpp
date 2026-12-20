@@ -28,8 +28,9 @@ struct Bus {
 };
 
 // Polaris 10/20/30 (RX 470/480/570/580/590): 4 shader engines, 256-bit memory.
-// Everything else this tool knows is Polaris 11 (RX 460/560).
+// Polaris 11 (RX 460/560): 2 shader engines. Polaris 12 (RX 540/550) and other IDs are not supported.
 inline bool is_polaris10(uint16_t deviceId) { return deviceId == 0x67df || deviceId == 0x6fdf; }
+inline bool is_polaris11(uint16_t deviceId) { return deviceId == 0x67ef || deviceId == 0x67ff; }
 inline const char *firmware_chip(uint16_t deviceId) { return is_polaris10(deviceId) ? "polaris10" : "polaris11"; }
 
 // What gfx_init hands to PectinPolarisAccelerator (its HANDOFF selector).

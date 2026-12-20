@@ -165,7 +165,7 @@ The GPU also reaches 256 MiB of host RAM below 4 GiB, since its addresses have 4
 Mesa's radeonsi, the GL and Gallium driver Linux uses for this card, also runs on macOS here: `ac_pectin_drm.c` gives it the kernel interface it expects, over the same accelerator. `build` makes `si_probe.mac`, which tests it, and `malum_gpud.macsi`, the renderer built with it. radeonsi asks the kernel about the card at start, and macOS has no amdgpu to answer, so record amdgpu's answers once while Linux runs, before `build`:
 
 ```bash
-harness/astra-polaris record   # on the Astra's Linux, with amdgpu bound: writes build/polaris/rx460.rec
+harness/astra-polaris record   # on the Astra's Linux, with amdgpu bound: writes build/polaris/DEVICE-REV.rec, e.g. 67ef-cf.rec
 ```
 
 After `install` and `start`, `cd /usr/local/malum-gpu/polaris && ./si_probe.mac /dev/null` clears and copies buffers and textures on the card, checks them from the CPU, and times a GPU copy. It runs as root, because it sets the card's tiling tables as amdgpu does. DCC compression and 2D tiling are off for now, since both still go wrong here; `AC_PECTIN_DCC=1` and `AC_PECTIN_2D=1` turn them back on. radeonsi's GTT buffers live in the host window (128 MiB per process, `AC_PECTIN_GTT_MB`), so reading the GPU's results back runs at about 10 GB/s, against 78 MB/s from VRAM.
@@ -173,6 +173,17 @@ After `install` and `start`, `cd /usr/local/malum-gpu/polaris && ./si_probe.mac 
 `harness/astra-polaris desktop`, after `start`, restarts WindowServer's renderer on radeonsi, so the desktop is drawn on the card; `desktop-off` goes back to llvmpipe. This is experimental: blurred materials (menu bar, widgets, Dock) come out broken in columns, and the GPU can hang, which needs a reboot.
 
 The card's HDMI port can show the desktop too, a copy of the VGA picture. As root on macOS, in `/usr/local/malum-gpu/polaris`, run `./pectin-amdgpu modeset --hdmi` (the monitor's preferred mode from its EDID, and a test pattern), then `./pectin-amdgpu mirror`: the kernel then copies every change on the screen to the card as well as to the VGA. `./pectin-amdgpu mirror-off` stops it and `./pectin-amdgpu off` turns the output off. Both screens must have the same size for a full copy; the CPU moves every pixel. The firmware comes from Linux's `linux-firmware` and stays out of git.
+
+Other Polaris 10 and 11 cards (RX 470/480/570/580/590, RX 460/560) should work the same way, but only the RX 460 has run so far. pectin picks the firmware, golden registers and shader-engine count from the PCI ID, and refuses other chips, Polaris 12 (RX 540/550) included. After a swap, under Linux:
+
+```bash
+harness/astra-machine astra SERIAL USB GPU   # new IDs and BARs; compare the VRAM BAR with lspci -vv
+harness/astra-polaris record                 # this card's recording, build/polaris/DEVICE-REV.rec
+harness/astra-polaris build                  # firmware for both families
+harness/astra-pack --macos --desktop
+```
+
+Then boot, `install` (which refuses if the card has no recording) and `start` as above.
 
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 
