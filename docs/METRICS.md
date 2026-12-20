@@ -8,7 +8,7 @@ How smooth, fast and responsive the desktop is, by rendering path: CPU (llvmpipe
 |---|---|---|
 | CPU | llvmpipe in `malum_gpud` (Astra's 80 cores) | shared frame file → WindowServer plug-in copy → kext's framebuffer (EFI GOP, BMC VGA) |
 | GPU, copied back | radeonsi in `malum_gpud.macsi` | GPU render target → copy to the CPU → same path as CPU |
-| GPU direct | radeonsi | GPU blit of each screen present into the scanout surface the RX 460's display engine shows on HDMI (`MALUM_GPU_SCANOUT`); VGA still gets the CPU path |
+| GPU direct | radeonsi | GPU blit of each screen present into the scanout surface the RX 460's display engine shows on HDMI (`MALUM_GPU_SCANOUT`); VGA still gets the CPU path, except in scanout-only mode, where VGA stops changing |
 
 ## Measurements
 
@@ -62,6 +62,7 @@ How smooth, fast and responsive the desktop is, by rendering path: CPU (llvmpipe
 | 2026-12-20 | `m13-ring2-20261220-031040` | GPU direct, scanout only | macOS | window move / Safari screen | 17.0–17.3 ms, 5–6 gaps over 25 ms, longest 100 ms / present every 33.3–33.4 ms (30/s), 0–1 gaps over 50 ms, longest 38–90 ms | requests through the shared ring; renderer's other requests 10.6 ms a frame |
 | 2026-12-20 | `m13-dispatch2-20261220-035444` | GPU direct, scanout only | macOS | window move / Safari screen | 16.9–17.5 ms, 5–8 gaps over 25 ms, longest 100 ms / present every 31.1–31.9 ms (31–32/s), 0–2 gaps over 50 ms, longest 34 ms (one window 77 ms) | dispatches unwaited: other requests 1.7 ms, draws' wait 7.7 ms a frame |
 | 2026-12-20 | `m13-flush2-20261220-044419` | GPU direct, scanout only | macOS | window move / Safari screen | 16.9–17.3 ms, 5–7 gaps over 25 ms, longest 100 ms / present every 17.9–19.2 ms (**52–56/s**), 22–42 gaps over 25 ms, 0–2 over 50 ms, longest 33–34 ms (one window 79 ms) | each pass flushed to the GPU when the next starts: draws' wait 5.6 ms, other requests 2.6 ms |
+| 2026-12-20 | `m13-direct-20261220-081754` | GPU direct, scanout only | macOS | window move / Safari screen | 17.2–17.3 ms, 5–10 gaps over 25 ms, longest 83–100 ms; move.js 5716 moves in 20 s (was 4262), its longest step 48 ms / present every 16.7–16.9 ms (**59–60/s**), 1–3 gaps over 25 ms per 300 (was 58–74 on boot 77), longest 33–67 ms | the kext no longer composes VGA (3.5 ms a swap) when the frame was page-flipped; kext swaps 594–599 per 10 s. Safari's restored window right after boot still had 40–55 gaps |
 
 Every path sat at 30 fps in the 60 Hz move test because the test caps itself: `setFrameOrigin` waits about a frame for WindowServer, then the script pauses another 1/60 s, so each move takes two frames. The scripted window-move rows before boot 45 measure that cap, not the paths. From boot 45 the test runs at `HZ` 1000 and the metric is frames delivered: the renderer's present interval and the kext's changed swaps. The copy back to the CPU costs 14 ms a frame.
 
