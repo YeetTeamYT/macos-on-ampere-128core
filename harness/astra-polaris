@@ -29,7 +29,7 @@ dir=/usr/local/malum-gpu/polaris
 case "${1:-}" in
   build)
     rsync -a --delete --exclude build "$REPO_DIR/malum/" "$ASTRA:malum/"
-    ssh "$ASTRA" "set -e
+    ssh "$ASTRA" "set -eo pipefail
       ZIG=\$HOME/malum-gpu/zig/ziglang/zig PECTIN_LINUX_PM=\$HOME/polaris-build/linux-pm \
         malum/altra-gpu/pectin/amdgpu/build.sh macos polaris-build/pectin-amdgpu
       PECTIN_ACO_BUILD=\$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 malum/altra-gpu/pectin/amdgpu/aco/build.sh

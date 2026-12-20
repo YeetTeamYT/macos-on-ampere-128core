@@ -333,7 +333,7 @@ SPDX-License-Identifier: MIT
 +/* RWA_NO16=1: 16-bit float arithmetic in 32 bits, rounded at the conversions only, as llvmpipe computes it. A test
 + * switch: Apple's glass shaders draw the hover X on llvmpipe and not on the RX 460, where ACO runs f16 natively. */
 +static unsigned
-+si_no16(const nir_instr *instr, const void *data)
++si_no16(const nir_instr *instr, void *data)
 +{
 +   if (instr->type != nir_instr_type_alu)
 +      return 0;
