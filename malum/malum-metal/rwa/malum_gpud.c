@@ -1383,6 +1383,7 @@ static int scanout_only; /* MALUM_GPU_SCANOUT_ONLY=1: no copy for WindowServer, 
 static double tm_last, tm_sum[5], tm_busy; /* tm_busy: in other requests since the last present */
 static double tm_gap_max; /* longest gap between presents while frames come, per log line */
 static unsigned tm_gaps[3];
+static double tm_pres, tm_gsum[3]; /* last present's own time; over 25 ms gaps: present, requests, idle */
 static int tm_moving;
 static unsigned long long tm_req_n[16], tm_req_bytes[16]; /* requests by type since the last times line */
 static unsigned tm_n;
@@ -1453,6 +1454,7 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         const double g = t0 - tm_last;
         tm_gap_max = g > tm_gap_max ? g : tm_gap_max;
         tm_gaps[0] += g > 25, tm_gaps[1] += g > 50, tm_gaps[2] += g > 100;
+        if (g > 25) tm_gsum[0] += tm_pres, tm_gsum[1] += tm_busy, tm_gsum[2] += g - tm_pres - tm_busy;
     }
     if (!m->dw) tm_moving = timed || !tm_last || t0 - tm_last < 100;
     if (!m->dw) tm_busy = 0;
@@ -1575,6 +1577,11 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
                "CPU %.2f ms; gaps over 25/50/100 ms %u/%u/%u, longest %.1f ms\n",
                tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n,
                tm_gaps[0], tm_gaps[1], tm_gaps[2], tm_gap_max);
+        /* idle: the renderer waited for WindowServer, so the late frame was decided upstream */
+        if (tm_gaps[0])
+            printf("gaps over 25 ms, mean: last present %.2f, other requests %.2f, idle %.2f ms\n",
+                   tm_gsum[0] / tm_gaps[0], tm_gsum[1] / tm_gaps[0], tm_gsum[2] / tm_gaps[0]);
+        memset(tm_gsum, 0, sizeof tm_gsum);
         /* what the plug-in sends a frame: the FIFO is a copy each way, so bytes here are WindowServer's time too */
         printf("requests a frame: draws %.0f (%.2f MB), textures %.1f (%.2f MB), passes %.1f (%.2f MB), copies %.1f\n",
                (double)tm_req_n[MG_DRAW] / tm_n, tm_req_bytes[MG_DRAW] / 1048576.0 / tm_n, (double)tm_req_n[MG_TEX] / tm_n,
@@ -2022,11 +2029,12 @@ static int serve(int rfd, int fd, int keeper) {
             }
             if (!locks_itself(h.type)) pipe_enter();
 #if TARGET_ALTRA
-            const double td = h.type == MG_PRESENT ? 0 : now_ms();
+            const double td = now_ms();
 #endif
             reply = dispatch(&h, buf, &rep);
 #if TARGET_ALTRA
             if (h.type != MG_PRESENT) tm_busy += now_ms() - td;
+            else if (tm_last >= td) tm_pres = now_ms() - td; /* a screen present, not a copy for the CPU */
 #endif
             if (!locks_itself(h.type)) pipe_leave();
         }
