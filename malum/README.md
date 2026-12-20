@@ -14,7 +14,7 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, for one drive serial, and takes OSKext's lock before registering classes; Pi 5 objects stay byte-identical |
 | `malum-kext/build_malum_kext.py` | Modified: `--altra` added, which also reserves x18 |
 | `malum-kext/apple_usb_patches.py` | Modified: `altra` option, which skips the Pi 5's DMA and cache hooks |
-| `malum-kext/iomfb_pi5.cpp` | Modified: no Pi firmware calls with `TARGET_ALTRA`, and a swap of the same surface with the same unlock seed and cursor is skipped; Pi 5 object stays byte-identical |
+| `malum-kext/iomfb_pi5.cpp` | Modified: no Pi firmware calls with `TARGET_ALTRA`, and a swap of the same surface with the same unlock seed and cursor is skipped, and a frame the RX 460 page-flips is not composed for VGA; Pi 5 object stays byte-identical |
 | `malum-kext/graphics_altra.cpp` | New: RAM screen copied to the VGA, and the accelerator for the Metal plug-in. Follows Malum's `display_bcm2712.cpp` and `malum_v3d_service.cpp` |
 | `malum-kext/usb_altra.cpp` | New: the Astra's USB controller for Apple's driver. The method is Malum's `docs/APPLE-USB-STACK.md` |
 | `malum-kext/gpu_pci_altra.cpp`, `gpu_pci_altra.hpp` | New: lists the PCIe GPU as 00:01.0 on that bridge, from a read-only copy of its config space, and names its slot for System Information. Then it checks the GPU's BARs against the machine config, turns on memory decode, copies the option ROM and publishes the accelerator |
