@@ -133,7 +133,7 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
 - [x] Step 3a: display output from the card. The frame WindowServer already draws, scanned out through pectin's ATOM mode set: the kext's VGA copy thread also writes it to the card (`pectin-amdgpu mirror`).
 - [ ] Step 3b: a real display driver for the card's outputs.
 - [ ] Smooth 60 fps (owner's priority after PR #45): GPU direct to HDMI already presents at 57 fps, with about 5% of frames taking two refreshes. Every frame on time at 1080p60, from the card's own vertical blank; Safari scrolling smooth; everything drawn right (Dock folder icons, glass, text), checked over HDMI with JetKVM captures.
-- [ ] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first.
+- [x] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first. Done: [GPUS.md](docs/GPUS.md#prior-art-snapintosh-reviewed-2026-12-20). The lead for the parked glass bug is to answer NO to the Apple families, so Core Animation draws blurs with fragment pipelines instead of imageblock kernels.
 
 **Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
 
