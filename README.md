@@ -185,6 +185,21 @@ harness/astra-pack --macos --desktop
 
 Then boot, `install` (which refuses if the card has no recording) and `start` as above.
 
+llama.cpp runs on the card through `PectinPolaris.bundle` (as root on macOS, after `start`). Building it needs Apple's Command Line Tools, which `softwareupdate` installs without an Apple ID, and cmake:
+
+```bash
+touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
+softwareupdate -i "Command Line Tools for Xcode 27.3-27.3"   # the label softwareupdate -l shows
+python3 -m pip install --user cmake && export PATH=$HOME/Library/Python/3.9/bin:$PATH
+git clone https://github.com/ggml-org/llama.cpp && cd llama.cpp
+git apply /path/to/malum/altra-gpu/pectin/polaris/llama.cpp/ggml-metal-device.patch
+cmake -B build -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF && cmake --build build -j32 --target llama-bench llama-simple
+GGML_METAL_DEVICE_NAME="RX 460" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 \
+  ./build/bin/llama-bench -m MODEL.gguf -ngl 99
+```
+
+`GGML_METAL_SIMDGROUP_MM=1` turns on the matrix-matrix kernels, about 5× faster on prompts. The card is slower than the Altra's CPU for now; [docs/METRICS.md](docs/METRICS.md) has the numbers.
+
 To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
 
 ```bash
