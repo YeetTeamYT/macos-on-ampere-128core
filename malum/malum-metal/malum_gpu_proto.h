@@ -60,6 +60,7 @@ enum {
 };
 
 #define MG_CAP_TEX_RELEASE (1u << 0)
+#define MG_CAP_SAME (1u << 1) /* draws may carry MG_SAME lengths */
 
 struct mg_hdr {
     uint32_t magic, type, len, seq;
@@ -112,7 +113,7 @@ struct mg_draw {
 /* One mip level of a texture is a texture of its own: its ID is the texture's, a multiple of 16, plus the level.
  * mg_pass.pad is the number of levels of the target; 0 means 1. */
 #define MG_LEVELS 15u
-/* A draw's vb_len or fb_len with this bit: the same bytes as the last draw sent for that slot (of up to MG_SAME_MAX
+/* With MG_CAP_SAME, a draw's vb_len or fb_len with this bit: the same bytes as the last draw sent for that slot (of up to MG_SAME_MAX
  * bytes), and none follow. Both ends keep each slot's last bytes and forget them at MG_HELLO. */
 #define MG_SAME 0x80000000u
 #define MG_SAME_MAX 4096u

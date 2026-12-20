@@ -4527,7 +4527,11 @@ static int malum_gpu_ready(void) {
     }
     struct mg_reply rep;
     gGpuHelloDeadline = now + 250000000ull;
-    uint32_t caps = MG_CAP_TEX_RELEASE;
+    uint32_t caps = MG_CAP_TEX_RELEASE
+#if TARGET_ALTRA
+                    | MG_CAP_SAME
+#endif
+        ;
     int hok = malum_gpu_msg(MG_HELLO, &caps, sizeof caps, NULL, 0) == 0 && malum_gpu_reply(&rep) == 0 &&
               rep.status == 0;
     gGpuHelloDeadline = 0;
@@ -4884,7 +4888,7 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
         memset(gSameLen, 0, sizeof gSameLen);
         gSameEpoch = gGpuEpoch;
     }
-    for (int k = 0; k < 32; k++) {
+    for (int k = 0; k < 32 && (gGpuCaps & MG_CAP_SAME); k++) {
         const uint8_t *p = k < 16 ? vb[k].p : fb[k - 16].p;
         uint32_t n = k < 16 ? vb[k].n : fb[k - 16].n, *len = k < 16 ? &m.vb_len[k] : &m.fb_len[k - 16];
         if (!n || n > MG_SAME_MAX) continue;

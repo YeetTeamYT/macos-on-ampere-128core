@@ -1777,9 +1777,10 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         if (h->len != 0 && h->len != sizeof client_caps) return -1;
         client_caps = 0;
         if (h->len) memcpy(&client_caps, buf, sizeof client_caps);
-        client_caps &= MG_CAP_TEX_RELEASE;
+        client_caps &= MG_CAP_TEX_RELEASE | MG_CAP_SAME;
         memset(same_len, 0, sizeof same_len); /* MG_SAME starts again with each client */
-        printf("client hello (texture release %s)\n", client_caps ? "enabled" : "disabled");
+        printf("client hello (texture release %s, unchanged constants %s)\n", client_caps & MG_CAP_TEX_RELEASE ? "enabled" : "disabled",
+               client_caps & MG_CAP_SAME ? "as a flag" : "sent");
 #if TARGET_ALTRA
         /* We start while the clock reads 1970, so macOS's tmp_cleaner deletes the file once the clock is set.
          * One client at a time: whoever mapped the old file has gone. */
