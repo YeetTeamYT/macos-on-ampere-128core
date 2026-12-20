@@ -1861,6 +1861,22 @@ POLARIS_FORWARDING("MTLArchitecture")
 POLARIS_FORWARDING("MTLCompiler")
 @end
 
+/* Apple's own programs (icon services, the Dock, Safari, ...) get no device: their frameworks take any device they
+ * find, then need textures and render pipelines this compute-only device lacks, and icon services crashed with it
+ * (boot 58). PECTIN_POLARIS_SYSTEM=1 lists it there anyway, =0 hides it everywhere. */
+extern int _NSGetExecutablePath(char *buf, uint32_t *bufsize);
+static int polaris_for_this_process(void) {
+    const char *e = getenv("PECTIN_POLARIS_SYSTEM");
+    if (e) return e[0] == '1';
+    char path[1024];
+    uint32_t n = sizeof path;
+    if (_NSGetExecutablePath(path, &n)) return 1;
+    static const char *const kApple[] = {"/System/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/bin/", "/sbin/"};
+    for (size_t i = 0; i < sizeof kApple / sizeof kApple[0]; ++i)
+        if (!strncmp(path, kApple[i], strlen(kApple[i]))) return 0;
+    return 1;
+}
+
 @interface PectinPolarisDevice : _MTLDevice {
     id _polarisService;
 }
@@ -1876,7 +1892,7 @@ POLARIS_FORWARDING("MTLCompiler")
     self = [super init];
     if (!self) return nil;
     /* WindowServer composites with PectinMetal; it gets no device here. */
-    if (!strcmp(getprogname(), "WindowServer") || !polaris_open(port)) {
+    if (!strcmp(getprogname(), "WindowServer") || !polaris_for_this_process() || !polaris_open(port)) {
         [self release];
         return nil;
     }
@@ -1898,6 +1914,9 @@ POLARIS_FORWARDING("MTLCompiler")
 - (void)_purgeDevice { }
 - (NSString *)name { return [NSString stringWithUTF8String:gPol.model]; }
 - (NSString *)vendorName { return @"AMD"; }
+/* Metal asserts when this is nil (+[MTLLoader sliceIDForDevice:...], as RenderBox loads its binary archive); an empty
+ * architecture is enough there. */
+- (id)targetDeviceArchitecture { return [[NSClassFromString(@"MTLTargetDeviceArchitecture") new] autorelease]; }
 - (NSString *)familyName { return @"Polaris"; }
 - (NSString *)productName { return [self name]; }
 - (uint64_t)registryID { return gPol.registryID; }

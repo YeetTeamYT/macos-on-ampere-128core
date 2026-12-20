@@ -793,7 +793,64 @@ SPDX-License-Identifier: MIT
           break;
        }
     }
-@@ -9067,6 +9452,102 @@
+@@ -8504,7 +8889,17 @@
+       say(why, why_size, "a render pipeline with no attachment description");
+       return NULL;
+    }
+-   if (!fragment_bitcode || fragment_size < 4) {
++   /* No fragment function: Metal rasterizes for depth and stencil only and writes no colour (RenderBox fills paths
++    * this way, stencil first). An empty fragment stage and every colour write masked off do the same. */
++   const bool no_fragment = !fragment_bitcode && fragment_size == 0;
++   struct rwa_render_shape masked;
++   if (no_fragment) {
++      masked = *shape;
++      masked.color_blend_count = masked.color_count;
++      for (unsigned i = 0; i < 8; i++)
++         masked.color_blend[i] = (struct rwa_color_blend){ 0 };
++      shape = &masked;
++   } else if (!fragment_bitcode || fragment_size < 4) {
+       say(why, why_size, "%zu bytes is not a fragment shader module", fragment_size);
+       return NULL;
+    }
+@@ -8662,20 +9057,30 @@
+     * error between the stages cannot surface until the draw, because ir3 compiles and
+     * links at draw time (ir3_cache_lookup), so the two belong to two different calls.
+     */
+-   struct air_constant_value *ffc;
+-   unsigned num_ffc =
++   struct air_constant_value *ffc = NULL;
++   unsigned num_ffc = no_fragment ? 0 :
+       module_constants(render->mem_ctx, fragment_bitcode, fragment_size, &ffc);
+-   struct air_linked_function *flinked;
+-   unsigned num_flinked = module_linked(render->mem_ctx, fragment_bitcode, &flinked);
++   struct air_linked_function *flinked = NULL;
++   unsigned num_flinked = no_fragment ? 0 : module_linked(render->mem_ctx, fragment_bitcode, &flinked);
+    /* (softpipe draws a multisampled attachment with one sample: fake_sw_msaa) */
+    const struct air_to_nir_options fopts = { .constants = ffc, .num_constants = num_ffc,
+                                              .linked = flinked, .num_linked = num_flinked,
+                                              .sample_count = device->software ? 1 : shape->sample_count };
+    const char *error;
+    double t_fs = cost_now_ms();
+-   nir_shader *fs = air_to_nir_kept(render->mem_ctx, fragment_bitcode, fragment_size,
+-                                    fragment_entry, &fopts, device->nir_options, &render->finfo,
+-                                    &error);
++   nir_shader *fs;
++   if (no_fragment) {
++      nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, device->nir_options, "no_fragment");
++      fs = b.shader;
++      ralloc_steal(render->mem_ctx, fs);
++      memset(&render->finfo, 0, sizeof(render->finfo));
++      render->finfo.stage = MESA_SHADER_FRAGMENT;
++      error = NULL;
++   } else {
++      fs = air_to_nir_kept(render->mem_ctx, fragment_bitcode, fragment_size,
++                           fragment_entry, &fopts, device->nir_options, &render->finfo,
++                           &error);
++   }
+    render->times_ms[0] = cost_now_ms() - t_fs;
+    if (!fs) {
+       say(why, why_size, "%s", error ? error : "the fragment module could not be translated");
+@@ -9067,6 +9472,102 @@
        ms[i] = render ? render->times_ms[i] : 0;
  }
  
@@ -896,7 +953,7 @@ SPDX-License-Identifier: MIT
  void
  rwa_render_destroy(struct rwa_render *render)
  {
-@@ -9523,6 +10004,7 @@
+@@ -9523,6 +10024,7 @@
        fb.cbufs[i].texture = draw->color[i]->res;
        fb.cbufs[i].format = TEXFMT(draw->color[i]);
        fb.cbufs[i].level = draw->color_level ? draw->color_level[i] : 0;
@@ -904,7 +961,7 @@ SPDX-License-Identifier: MIT
        fb.cbufs[i].first_layer = fb.cbufs[i].last_layer = draw->color_layer ? draw->color_layer[i] : 0;
     }
     if (draw->depth) {
-@@ -9674,6 +10156,7 @@
+@@ -9674,6 +10176,7 @@
           continue;
        struct pipe_resource *src = draw->color[i]->res;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -912,7 +969,7 @@ SPDX-License-Identifier: MIT
        unsigned layer = draw->color_layer ? draw->color_layer[i] : 0;
        struct pipe_resource tmpl = {
           .target = PIPE_TEXTURE_2D, .format = src->format,
-@@ -9766,6 +10249,7 @@
+@@ -9766,6 +10269,7 @@
        if (!fetch_views[i] || !((draw->clear_colors ? draw->clear_mask : draw->clear_color ? ~0u : 0) & (1u << i)))
           continue;
        unsigned level = draw->color_level ? draw->color_level[i] : 0;
@@ -920,7 +977,7 @@ SPDX-License-Identifier: MIT
        pipe->resource_copy_region(pipe, fetch_views[i]->texture, 0, 0, 0, 0, draw->color[i]->res, level,
                                   &fetch_boxes[i]);
     }
-@@ -9778,9 +10262,8 @@
+@@ -9778,9 +10282,8 @@
         * buffer's base), and `index_bias` is the base vertex. Nothing below is
         * conditional except what the index buffer itself provides.
         *
@@ -932,7 +989,7 @@ SPDX-License-Identifier: MIT
         *
         * take_index_buffer_ownership stays off as well: the reference belongs to the
         * caller's rwa_buffer, which outlives this draw and may be drawn with again.
-@@ -9794,6 +10277,10 @@
+@@ -9794,6 +10297,10 @@
        };
        if (index_size)
           info.index.resource = draw->index_buffer->res;
@@ -943,7 +1000,7 @@ SPDX-License-Identifier: MIT
        struct pipe_draw_start_count_bias sc = {
           .start = index_size ? index_start : draw->vertex_start,
           .count = draw->vertex_count,
-@@ -9851,7 +10338,9 @@
+@@ -9851,7 +10358,9 @@
      * a context still holding a surface of a freed resource is the same trap as a bound
      * sampler state (rwa_sampler_destroy).
      */
