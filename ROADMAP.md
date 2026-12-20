@@ -165,9 +165,10 @@ llama.cpp already runs on the RX 460 through Metal (`PectinPolaris`), slower tha
 
 - [ ] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1.
 - [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
-- [ ] Before the Geekbench runs, make uploads work. Project Malum fixed this upstream in `b576465` ("kext: en0 is the primary interface; report shipping silicon in /chosen"); take the same two changes into `malum/` and record them in malum/README.md:
+- [x] Before the Geekbench runs, make uploads work. Project Malum fixed this upstream in `b576465` ("kext: en0 is the primary interface; report shipping silicon in /chosen"); take the same two changes into `malum/` and record them in malum/README.md:
   - The network interface macOS uses (en0 here, the AX88179 through `usb_ethernet`) sets `IOPrimaryInterface`. Apps find the machine's MAC address that way, and Geekbench hashes it into `system_uuid`, which was being uploaded empty.
   - `/chosen` gets `effective-production-status-ap = 1`. The vmapple device tree says the chip is a dev-fused prototype, and Geekbench Browser silently drops results from those (`{"id":0}`). `certificate-production-status` and the SEP values stay as they are. Upstream keeps the old value behind `malum_devfused=1`.
+  - On the Astra this also took the boot argument `-engineering_sample_hide_status`: `hw.engineering_sample` read 1 without it, and results were still dropped (docs/BENCHMARKS.md).
   - Upstream's results on a Pi 5 after the fix: 728 / 1777 at stock 2.4 GHz (https://browser.geekbench.com/v7/cpu/1140693), 936 / 2097 at 3.4 GHz (https://browser.geekbench.com/v7/cpu/1140590).
 - [ ] Geekbench 6 (or 7, if it's out): the CPU test, and the GPU compute test on Metal through the RX 460/580 driver. Report each result's browser link and its claim URL, if Geekbench gives one, so the owner can adopt the result.
 - [ ] Cinebench, the current build with Apple Silicon support, as a fallback or as well: its CPU test, and the GPU test if it runs. If scripting can't download or start it, use the JetKVM's screen, keyboard and mouse.
