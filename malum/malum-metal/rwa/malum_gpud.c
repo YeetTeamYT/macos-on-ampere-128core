@@ -35,11 +35,12 @@
 /* MALUM_GPU_FIFO=PREFIX: other FIFOs and frame file, so that a second daemon can replay a recording beside
  * WindowServer's (altra-gpu/test/rec_replay.c) */
 static char mg_req[256] = MG_REQ, mg_rep[256] = MG_REP, mg_fb[256] = MG_FB, mg_fb_new[264] = MG_FB ".new",
-            mg_sizes[256] = MG_SIZES;
+            mg_sizes[256] = MG_SIZES, mg_ring[256] = MG_RING;
 static void mg_paths(void) {
     const char *p = getenv("MALUM_GPU_FIFO");
     if (!p) return;
     snprintf(mg_sizes, sizeof mg_sizes, "%s.sizes", p);
+    snprintf(mg_ring, sizeof mg_ring, "%s.ring", p);
     snprintf(mg_req, sizeof mg_req, "%s.req", p);
     snprintf(mg_rep, sizeof mg_rep, "%s.rep", p);
     snprintf(mg_fb, sizeof mg_fb, "%s.fb", p);
@@ -1622,6 +1623,60 @@ static int rq_fd, rq_eof, rq_stop;
 static pthread_mutex_t rq_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t rq_cv = PTHREAD_COND_INITIALIZER;
 
+#ifdef __APPLE__
+extern int os_sync_wait_on_address_with_timeout(void *addr, uint64_t value, size_t size, uint32_t flags, uint32_t clock,
+                                                uint64_t timeout_ns);
+extern int os_sync_wake_by_address_all(void *addr, size_t size, uint32_t flags);
+static struct mg_ring *ring; /* MG_RING, and whether this client's requests come through it */
+static int rq_shm;
+
+static int map_ring(void) {
+    if (ring) munmap(ring, MG_RING_SIZE), ring = NULL;
+    int fd = open(mg_ring, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0 || ftruncate(fd, MG_RING_SIZE)) {
+        perror(mg_ring);
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    fchmod(fd, 0666); /* WindowServer writes it */
+    void *m = mmap(NULL, MG_RING_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m != MAP_FAILED) ring = m;
+    return ring ? 0 : -1;
+}
+
+static void ring_wake(uint32_t *wait, uint32_t *seq) {
+    if (!__atomic_load_n(wait, __ATOMIC_SEQ_CST)) return;
+    __atomic_store_n(wait, 0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(seq, 1, __ATOMIC_SEQ_CST);
+    os_sync_wake_by_address_all(seq, 4, 1 /* shared */);
+}
+
+/* Bytes taken from MG_RING; 0 after a wait with nothing; -1 when the client's FIFO ended, or sent bytes it shouldn't */
+static ssize_t ring_take(uint8_t *dst, size_t n) {
+    const uint64_t t = ring->tail;
+    uint64_t h = __atomic_load_n(&ring->head, __ATOMIC_ACQUIRE);
+    if (h == t) {
+        const uint32_t seq = __atomic_load_n(&ring->rd_seq, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&ring->rd_wait, 1, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&ring->head, __ATOMIC_SEQ_CST) == t)
+            os_sync_wait_on_address_with_timeout(&ring->rd_seq, seq, 4, 1 /* shared */, 32 /* mach absolute time */,
+                                                 50000000);
+        struct pollfd pf = {.fd = rq_fd, .events = POLLIN};
+        if (poll(&pf, 1, 0) > 0) return errno = EPIPE, -1;
+        return 0;
+    }
+    const size_t off = t % MG_RING_DATA;
+    size_t k = h - t;
+    if (k > n) k = n;
+    if (k > MG_RING_DATA - off) k = MG_RING_DATA - off;
+    memcpy(dst, (uint8_t *)ring + MG_RING_HDR + off, k);
+    __atomic_store_n(&ring->tail, t + k, __ATOMIC_SEQ_CST);
+    ring_wake(&ring->wr_wait, &ring->wr_seq);
+    return (ssize_t)k;
+}
+#endif
+
 static void *rq_reader(void *arg) {
     (void)arg;
     for (;;) {
@@ -1629,12 +1684,24 @@ static void *rq_reader(void *arg) {
         while (rq_head - rq_tail == RQ_SIZE && !rq_stop) pthread_cond_wait(&rq_cv, &rq_mu);
         size_t off = rq_head % RQ_SIZE, n = RQ_SIZE - (rq_head - rq_tail);
         int stop = rq_stop;
+#ifdef __APPLE__
+        int shm = rq_shm;
+#endif
         pthread_mutex_unlock(&rq_mu);
         if (n > RQ_SIZE - off) n = RQ_SIZE - off;
         if (stop) return NULL;
-        struct pollfd pf = {.fd = rq_fd, .events = POLLIN};
-        if (poll(&pf, 1, 100) == 0) continue; /* look at rq_stop now and then */
-        ssize_t r = read(rq_fd, rq_ring + off, n); /* the reader alone writes past rq_head */
+        ssize_t r;
+#ifdef __APPLE__
+        if (shm) {
+            r = ring_take(rq_ring + off, n);
+            if (r == 0) continue;
+        } else
+#endif
+        {
+            struct pollfd pf = {.fd = rq_fd, .events = POLLIN};
+            if (poll(&pf, 1, 100) == 0) continue; /* look at rq_stop now and then */
+            r = read(rq_fd, rq_ring + off, n);    /* the reader alone writes past rq_head */
+        }
         if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         pthread_mutex_lock(&rq_mu);
         if (r <= 0) rq_eof = 1;
@@ -1672,6 +1739,9 @@ static int rq_start(int fd, pthread_t *t) {
     rq_fd = fd;
     rq_head = rq_tail = 0;
     rq_eof = rq_stop = 0;
+#ifdef __APPLE__
+    rq_shm = 0;
+#endif
     return pthread_create(t, NULL, rq_reader, NULL);
 }
 
@@ -1777,7 +1847,7 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         if (h->len != 0 && h->len != sizeof client_caps) return -1;
         client_caps = 0;
         if (h->len) memcpy(&client_caps, buf, sizeof client_caps);
-        client_caps &= MG_CAP_TEX_RELEASE | MG_CAP_SAME;
+        client_caps &= MG_CAP_TEX_RELEASE | MG_CAP_SAME | MG_CAP_RING;
         memset(same_len, 0, sizeof same_len); /* MG_SAME starts again with each client */
         printf("client hello (texture release %s, unchanged constants %s)\n", client_caps & MG_CAP_TEX_RELEASE ? "enabled" : "disabled",
                client_caps & MG_CAP_SAME ? "as a flag" : "sent");
@@ -1789,6 +1859,19 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
             printf("%s was deleted; making it again\n", MG_FB_PATH);
             if (map_fb()) return -1;
         }
+#ifdef __APPLE__
+        if ((client_caps & MG_CAP_RING) && (!ring || (stat(mg_ring, &st) && errno == ENOENT)) && map_ring()) printf("no %s\n", mg_ring);
+        if (!ring) client_caps &= ~MG_CAP_RING;
+        if (client_caps & MG_CAP_RING) {
+            memset(ring, 0, sizeof *ring); /* the client starts writing at 0 once it has the reply */
+            pthread_mutex_lock(&rq_mu);
+            rq_shm = 1;
+            pthread_mutex_unlock(&rq_mu);
+        }
+#else
+        client_caps &= ~MG_CAP_RING;
+#endif
+        printf("requests through %s\n", client_caps & MG_CAP_RING ? "shared memory" : "the FIFO");
 #endif
         memset(rep, 0, sizeof *rep);
         rep->draws = client_caps;

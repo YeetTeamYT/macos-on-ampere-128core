@@ -4345,6 +4345,14 @@ static struct mg_lock gGpuLock;
 static int gGpuOff;
 static uint32_t gGpuEpoch, gGpuSeq, gGpuTry, gGpuCaps;
 #if TARGET_ALTRA
+extern int os_sync_wait_on_address_with_timeout(void *a, uint64_t value, size_t size, uint32_t flags, uint32_t clock,
+                                                uint64_t timeout_ns);
+extern int os_sync_wake_by_address_all(void *a, size_t size, uint32_t flags);
+static struct mg_ring *gRing; /* MG_RING while the daemon takes requests through it */
+static uint64_t gRingHead;
+static int gRingBad; /* it could not be mapped: offer only the FIFO from now on */
+#endif
+#if TARGET_ALTRA
 static uint8_t gSame[32][MG_SAME_MAX]; /* each draw slot's last bytes sent (MG_SAME) */
 static uint32_t gSameLen[32], gSameEpoch;
 #endif
@@ -4387,6 +4395,10 @@ static void malum_gpu_drop(void) {
     if (gGpuFd >= 0) close(gGpuFd);
     if (gGpuWr >= 0) close(gGpuWr);
     if (gGpuFb) munmap((void *)gGpuFb, MG_FB_SIZE);
+#if TARGET_ALTRA
+    if (gRing) munmap(gRing, MG_RING_SIZE);
+    gRing = NULL;
+#endif
     gGpuFd = gGpuWr = -1;
     gGpuFb = NULL;
     gGpuCaps = 0;
@@ -4410,8 +4422,51 @@ static int malum_gpu_wait(int fd, short events, uint64_t deadline) {
     }
 }
 
+#if TARGET_ALTRA
+static void malum_gpu_ring_wake(uint32_t *wait, uint32_t *seq) {
+    if (!__atomic_load_n(wait, __ATOMIC_SEQ_CST)) return;
+    __atomic_store_n(wait, 0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(seq, 1, __ATOMIC_SEQ_CST);
+    os_sync_wake_by_address_all(seq, 4, 1 /* shared */);
+}
+
+static int malum_gpu_ring_put(const uint8_t *q, size_t n) {
+    struct mg_ring *r = gRing;
+    uint8_t *data = (uint8_t *)r + MG_RING_HDR;
+    uint64_t deadline = malum_gpu_now() + 20000000000ull;
+    while (n) {
+        uint64_t t = __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+        size_t room = MG_RING_DATA - (size_t)(gRingHead - t);
+        if (!room) {
+            uint32_t seq = __atomic_load_n(&r->wr_seq, __ATOMIC_ACQUIRE);
+            __atomic_store_n(&r->wr_wait, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&r->tail, __ATOMIC_SEQ_CST) != t) continue;
+            if (malum_gpu_now() >= deadline) {
+                *__error() = MG_ETIMEDOUT;
+                malum_gpu_drop();
+                return -1;
+            }
+            os_sync_wait_on_address_with_timeout(&r->wr_seq, seq, 4, 1 /* shared */, 32 /* mach absolute */, 100000000);
+            continue;
+        }
+        size_t off = (size_t)(gRingHead % MG_RING_DATA), k = n < room ? n : room;
+        if (k > MG_RING_DATA - off) k = MG_RING_DATA - off;
+        memcpy(data + off, q, k);
+        q += k;
+        n -= k;
+        gRingHead += k;
+        __atomic_store_n(&r->head, gRingHead, __ATOMIC_SEQ_CST);
+        malum_gpu_ring_wake(&r->rd_wait, &r->rd_seq); /* before any wait for room: the reader may sleep on an empty ring */
+    }
+    return 0;
+}
+#endif
+
 static int malum_gpu_wr(const void *p, size_t n) {
     const uint8_t *q = p;
+#if TARGET_ALTRA
+    if (gRing) return malum_gpu_ring_put(q, n);
+#endif
     uint64_t deadline = gGpuHelloDeadline ? gGpuHelloDeadline : malum_gpu_now() + 20000000000ull;
     while (n) {
         if (malum_gpu_wait(gGpuWr, MG_POLLOUT, deadline)) {
@@ -4529,7 +4584,7 @@ static int malum_gpu_ready(void) {
     gGpuHelloDeadline = now + 250000000ull;
     uint32_t caps = MG_CAP_TEX_RELEASE
 #if TARGET_ALTRA
-                    | MG_CAP_SAME
+                    | MG_CAP_SAME | (gRingBad ? 0 : MG_CAP_RING)
 #endif
         ;
     int hok = malum_gpu_msg(MG_HELLO, &caps, sizeof caps, NULL, 0) == 0 && malum_gpu_reply(&rep) == 0 &&
@@ -4564,9 +4619,26 @@ static int malum_gpu_ready(void) {
         return 0;
     }
     gGpuCaps = rep.draws & caps;
+#if TARGET_ALTRA
+    if (gGpuCaps & MG_CAP_RING) {
+        int rf = open(MG_RING, 2 /* O_RDWR */, 0);
+        void *m = rf >= 0 ? mmap(NULL, MG_RING_SIZE, 3 /* PROT_READ | PROT_WRITE */, 1 /* MAP_SHARED */, rf, 0) : (void *)-1;
+        int saved = *__error();
+        if (rf >= 0) close(rf);
+        if (m == (void *)-1) { /* the daemon waits on the ring now: start again without it */
+            gRingBad = 1;
+            malum_gpu_fail("map " MG_RING, saved);
+            malum_gpu_drop();
+            return 0;
+        }
+        gRing = m;
+        gRingHead = __atomic_load_n(&gRing->head, __ATOMIC_ACQUIRE);
+    }
+#endif
     if (++gGpuEpoch == 0) ++gGpuEpoch;
     char b[96];
-    snprintf(b, sizeof b, "gpu daemon connected (epoch %u)", gGpuEpoch);
+    snprintf(b, sizeof b, "gpu daemon connected (epoch %u, requests through %s)", gGpuEpoch,
+             gGpuCaps & MG_CAP_RING ? "shared memory" : "the FIFO");
     ravyn_public_log(b);
     return 1;
 }

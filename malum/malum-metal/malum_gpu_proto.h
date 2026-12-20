@@ -61,6 +61,18 @@ enum {
 
 #define MG_CAP_TEX_RELEASE (1u << 0)
 #define MG_CAP_SAME (1u << 1) /* draws may carry MG_SAME lengths */
+#define MG_CAP_RING (1u << 2) /* requests after HELLO go through MG_RING; the FIFO then only says the client has gone */
+
+/* MG_RING: a shared byte ring for requests. XNU's FIFO holds 8 KB, so a frame of 1.3 MB took ~160 sleeps and wakes.
+ * Each side sleeps on its *_seq word only when the ring is empty (reader) or full (writer), and says so in *_wait. */
+#define MG_RING "/private/tmp/malum-gpu.ring"
+#define MG_RING_DATA (32u << 20)
+struct mg_ring {
+    uint64_t head, tail; /* bytes ever written, ever read */
+    uint32_t rd_wait, rd_seq, wr_wait, wr_seq;
+};
+#define MG_RING_HDR 4096u
+#define MG_RING_SIZE ((size_t)MG_RING_HDR + MG_RING_DATA)
 
 struct mg_hdr {
     uint32_t magic, type, len, seq;
