@@ -458,7 +458,8 @@ def main() -> None:
     root.add_argument("--macos", action="store_true",
                       help="boot the full system on the NVMe (harness/astra-install-macos)")
     ap.add_argument("--single-user", action="store_true", help="with --macos: stop at a root shell")
-    ap.add_argument("--cpus", type=int, default=STOCK_CPUS, help=f"1 to {XNU_MAX_CPUS}; default %(default)s")
+    ap.add_argument("--cpus", type=int, default=min(XNU_MAX_CPUS, BOARD_CPUS),
+                    help=f"1 to {XNU_MAX_CPUS}; default %(default)s, the most the kernel can use")
     ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")
     ap.add_argument("--screen", action="store_true",
                     help="console on the UEFI screen; typing still comes from serial")
