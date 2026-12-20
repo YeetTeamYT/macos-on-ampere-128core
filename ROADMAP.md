@@ -184,6 +184,15 @@ Not scheduled.
 - [ ] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower.
 - [ ] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login.
 
+### Metal heaps and textures in PectinPolaris (for MPSGraph)
+
+`PectinPolaris` is compute-only: no textures, samplers or heaps. Geekbench 7's Metal test asserts in MPSGraph during its first workload because of this, on the Astra's RX 460 and on the Pi 5's RX 580. Calls that come back unimplemented include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
+
+- [ ] Heaps: `newHeapWithDescriptor:` and buffers placed in a heap, with sizes and alignment that MPSGraph accepts.
+- [ ] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures.
+- [ ] Buffers backed by an IOSurface, if MPSGraph still asks for them once heaps work.
+- [ ] Geekbench 7's Metal test passes on the RX 580 (more room for kernel code than the RX 460's 4 GB). Record the score in docs/BENCHMARKS.md.
+
 ### Two GPUs at once
 
 - [ ] Stretch goal: the RX 460 and the RX 580 side by side, if the Astra has the slots and lanes. Two nubs and two accelerators in the kext, one machine config entry per card, two Metal devices, and llama.cpp split across both.
