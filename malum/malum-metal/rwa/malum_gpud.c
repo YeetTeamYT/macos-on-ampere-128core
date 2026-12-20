@@ -1264,23 +1264,29 @@ static void dump_textures(void) {
     if (!env || sscanf(env, "%llu:%199s", &at, dir) != 2 || frame_no != at) return;
     for (unsigned i = 0; i < ntex; i++) {
         struct tex *t = &texs[i];
-        size_t row = (size_t)t->w * t->bpp, size = row * t->h;
-        uint8_t *px = t->id & MG_LEVELS ? NULL : malloc(size);
-        unsigned zero[3] = {0, 0, 0}, extent[3] = {t->w, t->h, 1};
-        if (!px) continue;
-        if (!rwa_texture_read(t->t, 0, 0, zero, extent, px, row, why, sizeof why)) {
-            snprintf(path, sizeof path, "%s/%llx.bin", dir, (unsigned long long)t->id);
-            FILE *f = fopen(path, "wb");
-            uint32_t hdr[4] = {t->w, t->h, t->bpp, t->fmt};
-            if (f) {
-                fwrite(hdr, sizeof hdr, 1, f);
-                fwrite(px, size, 1, f);
-                fclose(f);
+        if (t->id & MG_LEVELS) continue; /* a view of one level: dumped with its texture */
+        /* every mip level: Core Animation's blurs build theirs with compute kernels, and its glass shaders sample them */
+        for (unsigned lv = 0; lv < (t->mips > 1 ? t->mips : 1); lv++) {
+            unsigned w = t->w >> lv ? t->w >> lv : 1, h = t->h >> lv ? t->h >> lv : 1;
+            size_t row = (size_t)w * t->bpp, size = row * h;
+            uint8_t *px = malloc(size);
+            unsigned zero[3] = {0, 0, 0}, extent[3] = {w, h, 1};
+            if (!px) continue;
+            if (!rwa_texture_read(t->t, lv, 0, zero, extent, px, row, why, sizeof why)) {
+                if (lv) snprintf(path, sizeof path, "%s/%llx-lv%u.bin", dir, (unsigned long long)t->id, lv);
+                else snprintf(path, sizeof path, "%s/%llx.bin", dir, (unsigned long long)t->id);
+                FILE *f = fopen(path, "wb");
+                uint32_t hdr[4] = {w, h, t->bpp, t->fmt};
+                if (f) {
+                    fwrite(hdr, sizeof hdr, 1, f);
+                    fwrite(px, size, 1, f);
+                    fclose(f);
+                }
             }
+            free(px);
         }
-        free(px);
     }
-    printf("dumped %u textures at present %llu to %s\n", ntex, at, dir);
+    printf("dumped %u textures (each mip level) at present %llu to %s\n", ntex, at, dir);
 }
 #endif
 
