@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MIT
  * ac_pectin_drm: Mesa's ac_linux_drm.h on macOS, over PectinPolarisAccelerator (malum-kext/polaris_accel.hpp)
- * instead of Linux's amdgpu, so radeonsi and its amdgpu winsys run unchanged on the Astra's RX 460.
+ * instead of Linux's amdgpu, so radeonsi and its amdgpu winsys run unchanged on the Astra's Polaris card.
  *
  * - The GPU runs VMID 0 without page tables, so a buffer's GPU address is its VRAM's MC address. Each process takes
  *   one large block of VRAM from the kernel and hands out buffers inside it. The whole of VRAM is in the CPU's
@@ -64,7 +64,7 @@ static void load_replies(void)
 {
    const char *path = getenv("AC_DRM_REPLAY");
    if (!path)
-      path = "/usr/local/malum-gpu/polaris/rx460.rec";
+      path = "/usr/local/malum-gpu/polaris/gpu.rec"; /* astra-polaris install: this card's recording */
    FILE *f = fopen(path, "r");
    if (!f) {
       LOG("cannot read %s: %s\n", path, strerror(errno));
