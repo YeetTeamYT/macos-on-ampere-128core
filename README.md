@@ -14,6 +14,16 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 4. **More than 32 cores**: 64, the most this kernel can address. Done (M11).
 5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Mostly done on the RX 460 (M13); the RX 580 and llama.cpp next (M14, M15).
 
+## Why 64 cores?
+
+![Activity Monitor's CPU History on the Astra, Core 1 to Core 64 busy under HPL](docs/images/activity-monitor-64-cores.jpg)
+
+*Activity Monitor during HPL at 64 CPUs (`m11-desk64-20261218-101219`).*
+
+Apple's kernel for this platform is built for at most 32 CPUs. We patched the compiled kernel to make room for more: its per-CPU tables were moved and enlarged, which got us to 48 and then 64. The Astra has 128 cores, but 64 is as far as this kernel can go, for a reason no patch can fix.
+
+The kernel tracks groups of CPUs (which are running, which may take work, which have something waiting) as a single 64-bit number, one bit per CPU. CPU 0 is bit 0, CPU 63 is bit 63, and there is no bit 64. On arm64, shifting a 1 left by 64 places wraps around to shift 0, so CPU 64 would land on CPU 0's bit and the two would be mistaken for each other. Fixing that means turning every one of those numbers into a wider structure and changing every instruction that reads or writes them. That needs the kernel's source code, and Apple hasn't published the source for this release. Intel Macs stop at 64 cores for the same reason. Details: [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11).
+
 ## How it works
 
 Malum translates Apple's `vma2` (Apple VM platform) kernelcache from arm64e to ARMv8.2 and boots it at EL1 with a tiny EL2 stub. Neoverse N1 is the same CPU class as the Pi 5's Cortex-A76, so the translation carries over. This repo adds what the Altra needs:
