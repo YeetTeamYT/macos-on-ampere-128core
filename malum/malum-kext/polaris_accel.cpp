@@ -258,7 +258,12 @@ IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments 
     args->scalarOutputCount = kOut[selector];
     if (selector == 7) {
         // The display needs no ring: pectin-amdgpu modeset programs it from user space.
-        const uint64_t offset = in[0], width = in[1], height = in[2], pitch = in[3];
+        uint64_t offset = in[0];
+        const uint64_t width = in[1], height = in[2], pitch = in[3];
+        // After GPU direct the CRTC may be on any scanout buffer; mirror() shows the first, so copy there.
+        if (offset > kScanoutOffset && offset < kScanoutOffset + 3 * kScanoutSlotBytes &&
+            (offset - kScanoutOffset) % kScanoutSlotBytes == 0)
+            offset = kScanoutOffset;
         if (width && (offset % 8 || pitch % 8 || width > pitch / 4 || height > 4096 ||
                       offset + pitch * height > a->vramBytes))
             return kIOReturnBadArgument;
