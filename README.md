@@ -174,7 +174,7 @@ After `install` and `start`, `cd /usr/local/malum-gpu/polaris && ./si_probe.mac 
 
 The card's HDMI port can show the desktop too, a copy of the VGA picture. As root on macOS, in `/usr/local/malum-gpu/polaris`, run `./pectin-amdgpu modeset --hdmi` (the monitor's preferred mode from its EDID, and a test pattern), then `./pectin-amdgpu mirror`: the kernel then copies every change on the screen to the card as well as to the VGA. `./pectin-amdgpu mirror-off` stops it and `./pectin-amdgpu off` turns the output off. Both screens must have the same size for a full copy; the CPU moves every pixel. The firmware comes from Linux's `linux-firmware` and stays out of git.
 
-Other Polaris 10 and 11 cards (RX 470/480/570/580/590, RX 460/560) should work the same way, but only the RX 460 has run so far. pectin picks the firmware, golden registers and shader-engine count from the PCI ID, and refuses other chips, Polaris 12 (RX 540/550) included. After a swap, under Linux:
+Other Polaris 10 and 11 cards (RX 470/480/570/580/590, RX 460/560) should work the same way, but only the RX 460 has run on the Astra so far; [docs/GPUS.md](docs/GPUS.md) lists them by PCI ID, with what is tested. pectin picks the firmware, golden registers and shader-engine count from the PCI ID, and refuses other chips, Polaris 12 (RX 540/550) included. After a swap, under Linux:
 
 ```bash
 harness/astra-machine astra SERIAL USB GPU   # new IDs and BARs; compare the VRAM BAR with lspci -vv

@@ -1379,10 +1379,10 @@ int main(int argc, char **argv) {
         if (!memsize || memsize == 0xffffffffu) die("the GPU is not posted; boot a kernel with AtomBIOS post support");
     }
 
-    if (!chip && !pectin::amdgpu::is_polaris10(dev.deviceId) && !pectin::amdgpu::is_polaris11(dev.deviceId))
+    if (!chip && !pectin_polaris_chip(dev.deviceId, dev.revision))
         die("PCI device 0x%04x is not a Polaris 10 or 11 this tool knows; --chip polaris10|polaris11 tries anyway",
             dev.deviceId);
-    if (!chip) chip = pectin::amdgpu::firmware_chip(dev.deviceId);
+    if (!chip) chip = pectin::amdgpu::firmware_chip(dev.deviceId, dev.revision);
     if (cmd == "gfx-init") {
         pectin::amdgpu::Bus bus{&dev, card_rd, card_wr, dev.vram, dev.vramSize, dev.deviceId, dev.revision};
         pectin_pm_host pm{};
