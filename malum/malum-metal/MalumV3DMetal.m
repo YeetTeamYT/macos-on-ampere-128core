@@ -4349,6 +4349,23 @@ static uint32_t gSameLen[32], gSameEpoch;
 #endif
 static uint64_t gGpuNextTry, gGpuHelloDeadline;
 static const uint8_t *gGpuFb;
+#if TARGET_ALTRA
+static const struct mg_sizes_ent *gGpuSizes; /* MG_SIZES, mapped once: the sizes are the shaders', so they never go stale */
+/* the bytes a draw of `label` sends of constant buffer `i` (fragment or vertex): what its shader can read, else `guess` */
+static size_t malum_gpu_size(uint64_t key, int frag, int i, size_t guess) {
+    if (!gGpuSizes || !key) return guess;
+    for (unsigned j = 0; j < MG_SIZES_N; j++) {
+        const struct mg_sizes_ent *e = &gGpuSizes[(key + j) % MG_SIZES_N];
+        uint64_t k = __atomic_load_n(&e->key, __ATOMIC_ACQUIRE);
+        if (!k) return guess;
+        if (k != key) continue;
+        size_t n = frag ? e->fb[i] : e->vb[i];
+        n = (n + 15) & ~(size_t)15; /* whole vec4s: drivers bound constant reads by 16 bytes */
+        return n && n < guess ? n : guess;
+    }
+    return guess;
+}
+#endif
 static uint8_t *gGpuBuf;
 static size_t gGpuBufCap;
 static unsigned gGpuStat[4];
@@ -4526,6 +4543,16 @@ static int malum_gpu_ready(void) {
         close(ff);
         *__error() = saved;
     }
+#if TARGET_ALTRA
+    if (!gGpuSizes) {
+        int sf = open(MG_SIZES, 0 /* O_RDONLY */, 0);
+        if (sf >= 0) {
+            void *m = mmap(NULL, MG_SIZES_SIZE, 1 /* PROT_READ */, 1 /* MAP_SHARED */, sf, 0);
+            if (m != (void *)-1) gGpuSizes = m;
+            close(sf);
+        }
+    }
+#endif
     if (!gGpuFb) {
         malum_gpu_fail("map " MG_FB, *__error());
         malum_gpu_drop();
@@ -4791,6 +4818,9 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
         uint32_t n;
     } vb[16], fb[16];
     size_t total = 0;
+#if TARGET_ALTRA
+    const uint64_t skey = label ? mg_label_key(label) : 0;
+#endif
     for (int i = 0; i < 16; i++) {
         vb[i].p = NULL;
         vb[i].n = 0;
@@ -4801,6 +4831,9 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
             vb[i].n = (uint32_t)e->_vlen[i];
         } else if (e->_vbufs[i] && e->_vbufs[i]->_contents && e->_vbufs[i]->_length > e->_voffs[i]) {
             size_t rem = e->_vbufs[i]->_length - e->_voffs[i], need = rem < 4096 ? rem : 4096;
+#if TARGET_ALTRA
+            need = malum_gpu_size(skey, 0, i, need);
+#endif
             uint32_t stride = e->_pso->_vstride[i], step = e->_pso->_vstep[i];
             if (stride) {
                 size_t verts = step == 2 ? (size_t)(inst ? inst : 1)
@@ -4821,7 +4854,7 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
             fb[i].p = (const uint8_t *)e->_fbufs[i]->_contents + e->_foffs[i];
 #if TARGET_ALTRA
             size_t cap = i == 7 && malum_has_suffix(label, "_Xghfc") ? MG_TABLE_MAX : 4096;
-            fb[i].n = (uint32_t)(rem < cap ? rem : cap);
+            fb[i].n = (uint32_t)malum_gpu_size(skey, 1, i, rem < cap ? rem : cap);
 #else
             fb[i].n = (uint32_t)(rem < 4096 ? rem : 4096);
 #endif

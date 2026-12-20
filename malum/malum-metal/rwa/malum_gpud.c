@@ -34,10 +34,12 @@
 #if TARGET_ALTRA
 /* MALUM_GPU_FIFO=PREFIX: other FIFOs and frame file, so that a second daemon can replay a recording beside
  * WindowServer's (altra-gpu/test/rec_replay.c) */
-static char mg_req[256] = MG_REQ, mg_rep[256] = MG_REP, mg_fb[256] = MG_FB, mg_fb_new[264] = MG_FB ".new";
+static char mg_req[256] = MG_REQ, mg_rep[256] = MG_REP, mg_fb[256] = MG_FB, mg_fb_new[264] = MG_FB ".new",
+            mg_sizes[256] = MG_SIZES;
 static void mg_paths(void) {
     const char *p = getenv("MALUM_GPU_FIFO");
     if (!p) return;
+    snprintf(mg_sizes, sizeof mg_sizes, "%s.sizes", p);
     snprintf(mg_req, sizeof mg_req, "%s.req", p);
     snprintf(mg_rep, sizeof mg_rep, "%s.rep", p);
     snprintf(mg_fb, sizeof mg_fb, "%s.fb", p);
@@ -861,6 +863,9 @@ static struct rcache *render_for(const struct pipe_ent *pipeline, unsigned fmt, 
     return rc;
 }
 
+#if TARGET_ALTRA
+static void note_sizes(const char *label, const struct rwa_render *r);
+#endif
 static void build_pipeline(struct rcache *rc) {
     const struct pipe_ent *pe = rc->pipeline;
     const char *label = pe->label;
@@ -872,6 +877,9 @@ static void build_pipeline(struct rcache *rc) {
     double dt = now_ms() - t0;
     if (dt > 500) printf("pipeline %s fmt %u: %.0f ms\n", label, rc->fmt, dt);
     if (rc->r) {
+#if TARGET_ALTRA
+        note_sizes(label, rc->r);
+#endif
         char w2[400] = "";
         if (rwa_module_textures(dev, pe->fs->bc, pe->fs->bcsize, pe->fs->base, rc->td, 16, &rc->ntd, w2,
                                 sizeof w2)) {
@@ -1694,6 +1702,52 @@ static int write_full(int fd, const void *buf, size_t n) {
 }
 
 #if TARGET_ALTRA
+/* MG_SIZES: the plug-in's table of constant buffer sizes, kept from the start; none means the plug-in guesses as before */
+static struct mg_sizes_ent *sizes;
+static void map_sizes(void) {
+    int fd = open(mg_sizes, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0 || ftruncate(fd, MG_SIZES_SIZE)) {
+        perror(mg_sizes);
+        if (fd >= 0) close(fd);
+        return;
+    }
+    fchmod(fd, 0644);
+    void *m = mmap(NULL, MG_SIZES_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m != MAP_FAILED) sizes = m;
+}
+
+static void note_sizes(const char *label, const struct rwa_render *r) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (!sizes) return;
+    const uint64_t key = mg_label_key(label);
+    uint16_t vb[16], fb[16];
+    for (unsigned i = 0; i < 16; i++) {
+        unsigned v = rwa_render_buffer_bytes(r, 0, i), f = rwa_render_buffer_bytes(r, 1, i);
+        vb[i] = v > 0xffff ? 0 : (uint16_t)v;
+        fb[i] = f > 0xffff ? 0 : (uint16_t)f;
+    }
+    pthread_mutex_lock(&lock);
+    for (unsigned j = 0; j < MG_SIZES_N; j++) {
+        struct mg_sizes_ent *e = &sizes[(key + j) % MG_SIZES_N];
+        const uint64_t k = __atomic_load_n(&e->key, __ATOMIC_ACQUIRE);
+        if (k == key) { /* two pipelines of one label: the larger, and unknown wins */
+            for (unsigned i = 0; i < 16; i++) {
+                e->vb[i] = !e->vb[i] || !vb[i] ? 0 : e->vb[i] > vb[i] ? e->vb[i] : vb[i];
+                e->fb[i] = !e->fb[i] || !fb[i] ? 0 : e->fb[i] > fb[i] ? e->fb[i] : fb[i];
+            }
+            break;
+        }
+        if (!k) {
+            memcpy(e->vb, vb, sizeof vb);
+            memcpy(e->fb, fb, sizeof fb);
+            __atomic_store_n(&e->key, key, __ATOMIC_RELEASE);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 /* The frame file, made whole under a new name and then renamed into place. */
 static int map_fb(void) {
     int ffd = open(MG_FB_NEW_PATH, O_RDWR | O_CREAT | O_TRUNC, 0666);
@@ -1966,6 +2020,7 @@ int main(int argc, char **argv) {
     if (load_manifest(argv[1], argv[2])) return 1;
 
 #if TARGET_ALTRA
+    map_sizes();
     if (map_fb()) return 1;
 #else
     int ffd = open(MG_FB_PATH, O_RDWR | O_CREAT, 0666);

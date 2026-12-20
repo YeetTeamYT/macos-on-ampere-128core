@@ -26,6 +26,21 @@
 #define MG_FB_ROWS 2304u
 #define MG_FB_SIZE ((size_t)MG_FB_STRIDE * MG_FB_ROWS)
 #define MG_MAGIC 0x4d475055u /* 'MGPU' */
+/* What each pipeline's shaders can read of each constant buffer (air.buffer_size), by label: the daemon fills it as it
+ * makes pipelines, and the plug-in sends that many bytes of a bound buffer instead of its 4096-byte guess. 0: unknown.
+ * Entries are found from mg_label_key and written key last. */
+#define MG_SIZES "/private/tmp/malum-gpu.sizes"
+#define MG_SIZES_N 4096u
+struct mg_sizes_ent {
+    uint64_t key;
+    uint16_t vb[16], fb[16];
+};
+#define MG_SIZES_SIZE ((size_t)MG_SIZES_N * sizeof(struct mg_sizes_ent))
+static inline uint64_t mg_label_key(const char *s) {
+    uint64_t h = 0xcbf29ce484222325ull; /* FNV-1a of what fits in mg_draw's label */
+    for (unsigned n = 0; *s && n < 159; n++) h = (h ^ (uint8_t)*s++) * 0x100000001b3ull;
+    return h | 1;
+}
 
 enum {
     MG_HELLO = 1, /* empty for legacy clients or uint32_t feature mask; accepted bits in mg_reply.draws */
