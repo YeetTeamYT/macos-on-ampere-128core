@@ -67,7 +67,11 @@ for pass in 1 2 3 4 5 6 7 8; do
   was=$late
 done
 
+# One icon at a time for the cache the Dock reads: together, the Apps icon took over RenderBox's 5 s even warm (alone
+# 2.2 s), and both icon services and the Dock's own cache kept the grid placeholder it got instead.
 forget
+for a in "${apps[@]}"; do (cd /tmp && as osascript -l JavaScript -e "$draw" "$a" >/dev/null 2>&1); done
+rm -f "$(as getconf DARWIN_USER_CACHE_DIR)com.apple.dock.iconcache"
 killall Dock 2>/dev/null
 killall Finder 2>/dev/null
 echo "$build" > "$stamp"

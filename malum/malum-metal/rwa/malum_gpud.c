@@ -1137,6 +1137,70 @@ static void draw_ready(const struct mg_draw *m, const uint8_t *data, struct tex 
         dirty_full(rt);
 }
 
+/* MG_SAME: each slot's last bytes, as the plug-in keeps them */
+static uint8_t same_bytes[32][MG_SAME_MAX];
+static uint32_t same_len[32];
+
+/* A draw with every MG_SAME slot filled in from the last bytes of that slot, in a buffer of its own; NULL when a slot
+ * was never sent (the plug-in and the daemon disagree: refuse the draw rather than draw with other constants). */
+static const struct mg_draw *draw_unsame(const struct mg_draw *m, const uint8_t *data, size_t data_len) {
+    static uint8_t *out;
+    static size_t out_cap;
+    size_t total = data_len;
+    int any = 0;
+    for (unsigned k = 0; k < 32; k++) {
+        uint32_t len = k < 16 ? m->vb_len[k] : m->fb_len[k - 16];
+        if (!(len & MG_SAME)) continue;
+        len &= ~MG_SAME;
+        if (len > MG_SAME_MAX || same_len[k] != len) {
+            note(m->label, "constants sent as unchanged, but never sent");
+            n_refused++;
+            return NULL;
+        }
+        total += len;
+        any = 1;
+    }
+    /* remember what this draw sends, in order: vertex buffers, then fragment buffers */
+    const uint8_t *p = data;
+    for (unsigned k = 0; k < 32; k++) {
+        uint32_t len = k < 16 ? m->vb_len[k] : m->fb_len[k - 16];
+        if (!len || len & MG_SAME) continue;
+        if (len <= MG_SAME_MAX) {
+            memcpy(same_bytes[k], p, len);
+            same_len[k] = len;
+        }
+        p += len;
+    }
+    if (!any) return m;
+    if (sizeof *m + total > out_cap) {
+        free(out);
+        out_cap = sizeof *m + total + 65536;
+        out = malloc(out_cap);
+        if (!out) {
+            out_cap = 0;
+            return NULL;
+        }
+    }
+    struct mg_draw *d = (struct mg_draw *)out;
+    memcpy(d, m, sizeof *m);
+    uint8_t *w = out + sizeof *m;
+    p = data;
+    for (unsigned k = 0; k < 32; k++) {
+        uint32_t *len = k < 16 ? &d->vb_len[k] : &d->fb_len[k - 16];
+        if (!*len) continue;
+        if (*len & MG_SAME) {
+            *len &= ~MG_SAME;
+            memcpy(w, same_bytes[k], *len);
+        } else {
+            memcpy(w, p, *len);
+            p += *len;
+        }
+        w += *len;
+    }
+    memcpy(w, p, data + data_len - p); /* index data */
+    return d;
+}
+
 static void on_draw(const struct mg_draw *m, const uint8_t *data) {
     n_draws++;
     struct tex *rt = tex_find(m->rt_id);
@@ -1307,6 +1371,7 @@ static double tm_last, tm_sum[5], tm_busy; /* tm_busy: in other requests since t
 static double tm_gap_max; /* longest gap between presents while frames come, per log line */
 static unsigned tm_gaps[3];
 static int tm_moving;
+static unsigned long long tm_req_n[16], tm_req_bytes[16]; /* requests by type since the last times line */
 static unsigned tm_n;
 static unsigned scanout_copy(struct tex *e, unsigned fb, unsigned x, unsigned y, unsigned w, unsigned h) {
     static int tried;
@@ -1497,6 +1562,13 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
                "CPU %.2f ms; gaps over 25/50/100 ms %u/%u/%u, longest %.1f ms\n",
                tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n,
                tm_gaps[0], tm_gaps[1], tm_gaps[2], tm_gap_max);
+        /* what the plug-in sends a frame: the FIFO is a copy each way, so bytes here are WindowServer's time too */
+        printf("requests a frame: draws %.0f (%.2f MB), textures %.1f (%.2f MB), passes %.1f (%.2f MB), copies %.1f\n",
+               (double)tm_req_n[MG_DRAW] / tm_n, tm_req_bytes[MG_DRAW] / 1048576.0 / tm_n, (double)tm_req_n[MG_TEX] / tm_n,
+               tm_req_bytes[MG_TEX] / 1048576.0 / tm_n, (double)tm_req_n[MG_PASS] / tm_n,
+               tm_req_bytes[MG_PASS] / 1048576.0 / tm_n, (double)tm_req_n[MG_COPY] / tm_n);
+        memset(tm_req_n, 0, sizeof tm_req_n);
+        memset(tm_req_bytes, 0, sizeof tm_req_bytes);
         memset(tm_sum, 0, sizeof tm_sum);
         memset(tm_gaps, 0, sizeof tm_gaps);
         tm_gap_max = 0;
@@ -1652,6 +1724,7 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         client_caps = 0;
         if (h->len) memcpy(&client_caps, buf, sizeof client_caps);
         client_caps &= MG_CAP_TEX_RELEASE;
+        memset(same_len, 0, sizeof same_len); /* MG_SAME starts again with each client */
         printf("client hello (texture release %s)\n", client_caps ? "enabled" : "disabled");
 #if TARGET_ALTRA
         /* We start while the clock reads 1970, so macOS's tmp_cleaner deletes the file once the clock is set.
@@ -1711,9 +1784,11 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
             const struct mg_draw *draw = (const struct mg_draw *)buf;
             size_t need = (size_t)draw->ib_len + sizeof *draw;
             for (unsigned i = 0; i < 16; i++)
-                need += (size_t)draw->vb_len[i] + draw->fb_len[i];
+                need += (size_t)(draw->vb_len[i] & MG_SAME ? 0 : draw->vb_len[i]) +
+                        (draw->fb_len[i] & MG_SAME ? 0 : draw->fb_len[i]);
             if (need > h->len || !memchr(draw->label, 0, sizeof draw->label)) return -1;
-            on_draw(draw, buf + sizeof *draw);
+            draw = draw_unsame(draw, buf + sizeof *draw, h->len - sizeof *draw);
+            if (draw) on_draw(draw, (const uint8_t *)(draw + 1));
         }
         break;
     case MG_PRESENT:
@@ -1777,6 +1852,7 @@ static int serve(int rfd, int fd, int keeper) {
         }
         if (h.len && read_full(rfd, buf, h.len)) return 0;
 #if TARGET_ALTRA
+        if (h.type < 16) tm_req_n[h.type]++, tm_req_bytes[h.type] += sizeof h + h.len;
         if (rec_file) {
             fwrite(&h, sizeof h, 1, rec_file);
             fwrite(buf, 1, h.len, rec_file);

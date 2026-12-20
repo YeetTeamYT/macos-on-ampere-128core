@@ -4343,6 +4343,10 @@ static int gGpuFd = -1, gGpuWr = -1; /* replies (MG_REP) and requests (MG_REQ) *
 static struct mg_lock gGpuLock;
 static int gGpuOff;
 static uint32_t gGpuEpoch, gGpuSeq, gGpuTry, gGpuCaps;
+#if TARGET_ALTRA
+static uint8_t gSame[32][MG_SAME_MAX]; /* each draw slot's last bytes sent (MG_SAME) */
+static uint32_t gSameLen[32], gSameEpoch;
+#endif
 static uint64_t gGpuNextTry, gGpuHelloDeadline;
 static const uint8_t *gGpuFb;
 static uint8_t *gGpuBuf;
@@ -4839,12 +4843,37 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
         malum_gpu_unlock();
         return 0;
     }
+#if TARGET_ALTRA
+    /* Core Animation binds the same constants to draw after draw: send each slot's bytes only when they change. A
+     * frame of Safari is ~230 draws of ~40 KB, and the FIFO holds 64 KB, so WindowServer waited on the copy. */
+    if (gSameEpoch != gGpuEpoch) {
+        memset(gSameLen, 0, sizeof gSameLen);
+        gSameEpoch = gGpuEpoch;
+    }
+    for (int k = 0; k < 32; k++) {
+        const uint8_t *p = k < 16 ? vb[k].p : fb[k - 16].p;
+        uint32_t n = k < 16 ? vb[k].n : fb[k - 16].n, *len = k < 16 ? &m.vb_len[k] : &m.fb_len[k - 16];
+        if (!n || n > MG_SAME_MAX) continue;
+        if (gSameLen[k] == n && !memcmp(gSame[k], p, n)) {
+            *len = n | MG_SAME;
+            total -= n;
+            if (k < 16) vb[k].n = 0;
+            else fb[k - 16].n = 0;
+        } else {
+            memcpy(gSame[k], p, n);
+            gSameLen[k] = n;
+        }
+    }
+#endif
     size_t need = sizeof(struct mg_hdr) + sizeof m + total;
     if (need > gGpuBufCap) {
         free(gGpuBuf);
         gGpuBuf = (uint8_t *)malloc(need + (need >> 1));
         gGpuBufCap = gGpuBuf ? need + (need >> 1) : 0;
         if (!gGpuBuf) {
+#if TARGET_ALTRA
+            gSameEpoch = 0; /* not sent: the daemon does not have these bytes */
+#endif
             malum_gpu_unlock();
             return 0;
         }
