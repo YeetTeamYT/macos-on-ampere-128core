@@ -1282,7 +1282,7 @@ static void on_compute(const struct mg_compute *m, const uint8_t *data) {
     rwa_grid_threads(k->c, m->threads[0] ? m->threads : NULL);
     struct rwa_bindings b = {.buffers = buf, .buffer_count = 16, .textures = tex, .texture_count = 16,
                              .samplers = smp, .sampler_count = 16};
-    finish();
+    if (getenv("MALUM_GPU_SYNC")) finish(); /* otherwise the dispatch keeps the GPU's order without waiting (air.patch) */
     if (rwa_dispatch_buffers(k->c, &b, tab, 16, m->groups, m->size, why, sizeof why)) goto refuse;
     n_ok++;
     pipe_leave();
