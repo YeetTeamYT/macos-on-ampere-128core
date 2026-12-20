@@ -213,6 +213,7 @@ exports:
       - _IOSurfaceGetBytesPerRowOfPlane
       - _IOSurfaceGetPixelFormat
       - _IOSurfaceCopyValue
+      - _IOSurfaceSetValue
 ...
 """,
     "Metal.tbd": """--- !tapi-tbd

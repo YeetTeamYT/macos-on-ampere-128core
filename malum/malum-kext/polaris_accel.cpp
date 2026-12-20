@@ -238,6 +238,10 @@ constexpr uint32_t kCursorEn = 1u, kCursorPremultiplied = 2u << 8, kCursorUpdate
 // Between pectin-amdgpu's scanout (VRAM +16 MiB, under 38 MiB even at 4096x2304) and the clients (+64 MiB).
 constexpr uint64_t kCursorOffset = 60u << 20;
 constexpr uint32_t kCursorSide = 128u; // the largest cursor; always the whole square, so its pitch is never in doubt
+// CRTC0's surface: the address latches at the next vertical blank (GRPH_FLIP_CONTROL's H_RETRACE_EN is 0).
+constexpr uint32_t kGrphPrimarySurfaceAddress = 0x1a04, kGrphPrimarySurfaceAddressHigh = 0x1a07;
+// The renderer's three scanout buffers (MALUM_GPU_SCANOUT=16), 8 MiB apart: below the cursor at 60 MiB.
+constexpr uint64_t kScanoutOffset = 16u << 20, kScanoutSlotBytes = 8u << 20;
 
 
 IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *,
@@ -254,7 +258,12 @@ IOReturn client_method(void *self, uint32_t selector, IOExternalMethodArguments 
     args->scalarOutputCount = kOut[selector];
     if (selector == 7) {
         // The display needs no ring: pectin-amdgpu modeset programs it from user space.
-        const uint64_t offset = in[0], width = in[1], height = in[2], pitch = in[3];
+        uint64_t offset = in[0];
+        const uint64_t width = in[1], height = in[2], pitch = in[3];
+        // After GPU direct the CRTC may be on any scanout buffer; mirror() shows the first, so copy there.
+        if (offset > kScanoutOffset && offset < kScanoutOffset + 3 * kScanoutSlotBytes &&
+            (offset - kScanoutOffset) % kScanoutSlotBytes == 0)
+            offset = kScanoutOffset;
         if (width && (offset % 8 || pitch % 8 || width > pitch / 4 || height > 4096 ||
                       offset + pitch * height > a->vramBytes))
             return kIOReturnBadArgument;
@@ -371,6 +380,15 @@ bool prepare(Accel *a, bool gpu) {
 }
 
 } // namespace
+
+void flip(void *ctx, uint32_t slot) noexcept {
+    auto *a = static_cast<Accel *>(ctx);
+    if (!a || !a->ready || slot > 2u || !(rd(a, kGrphEnable) & 1u)) return;
+    const uint64_t mc = a->fbMc + kScanoutOffset + slot * kScanoutSlotBytes;
+    if (rd(a, kGrphPrimarySurfaceAddress) == uint32_t(mc)) return;
+    wr(a, kGrphPrimarySurfaceAddressHigh, uint32_t(mc >> 32));
+    wr(a, kGrphPrimarySurfaceAddress, uint32_t(mc));
+}
 
 void hw_cursor(void *ctx, const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept {
     auto *a = static_cast<Accel *>(ctx);

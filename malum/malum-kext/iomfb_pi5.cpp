@@ -18,6 +18,7 @@ static inline bool blank_screen(bool) noexcept { return true; }
 namespace altra::display { /* graphics_altra.cpp: the card's own cursor, while its screen is the renderer's */
 void cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept;
 bool cursor_stale() noexcept; /* the card's cursor needs the current one, which may not move for a while */
+void flip(uint32_t slot) noexcept; /* with the copy off: show this framebuffer's scanout buffer */
 }
 #endif
 
@@ -237,6 +238,11 @@ uint32_t g_window_unchanged = 0u;
 #endif
 uint32_t g_cursor_logs = 0u;
 uint64_t g_compose_us = 0u;
+#if TARGET_ALTRA
+uint64_t g_wait_us = 0u; /* in wait_frame, by swaps that changed something */
+uint32_t g_pace = 0u; /* malum_iomfb_pace: 0 wait for the tick, then compose; 1 compose, then wait; 2 no wait;
+                       * 3 no wait, and vblanks come from a thread every period, as a display's interrupt would */
+#endif
 uint64_t g_window_start_us = 0u;
 uint32_t g_window_swaps = 0u;
 uint32_t g_window_full = 0u;
@@ -404,6 +410,23 @@ void compose(uint8_t *fb, const Rect &r) noexcept {
     }
 }
 
+#if TARGET_ALTRA
+/* The plug-in tags each display framebuffer with the RX 460 scanout buffer the renderer copies it to. */
+void scanout_flip(const IOSurface *s) noexcept {
+    if (!s) return;
+    uint32_t err = 0u;
+    OSObject *v = kpi_IOSurface_copyValue(s, "MalumScanoutSlot", &err);
+    if (!v) return;
+    const OSMetaClass *meta = vcall<const OSMetaClass *>(v, kpi::kSlotGetMetaClass);
+    const char *cls = meta ? kpi_OSMetaClass_getClassName(meta) : nullptr;
+    if (cls && cls[0] == 'O' && cls[1] == 'S' && cls[2] == 'S') { // OSString / OSSymbol
+        const char *t = kpi_OSString_getCStringNoCopy(v);
+        if (t && t[0] >= '0' && t[0] <= '2' && !t[1]) altra::display::flip(uint32_t(t[0] - '0'));
+    }
+    release(v);
+}
+#endif
+
 /* Log how WindowServer tagged a surface's colour: its IOSurfaceColorSpace value (name or ICC profile) and the
  * raw bulk colour attachments (transfer function / primaries enums, private layout). */
 void log_surface_color(const IOSurface *s) noexcept {
@@ -547,6 +570,25 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     }
 }
 
+#if TARGET_ALTRA
+/* malum_iomfb_pace=3: a vblank every period whether or not a swap came, which WindowServer's frame clock runs on. */
+void vbl_thread(void *self) noexcept {
+    uint64_t next = now_usec();
+    for (;;) {
+        next += g_period_us;
+        const uint64_t now = now_usec();
+        if (now >= next) {
+            next = now;
+        } else {
+            if (next - now >= 1000u) kpi_IOSleep(static_cast<unsigned int>((next - now) / 1000u));
+            const uint64_t after = now_usec();
+            if (after < next) udelay(static_cast<uint32_t>(next - after));
+        }
+        kpi_IOMFBLegacy_note_vbl_ISR(self, g_period_ns);
+    }
+}
+#endif
+
 /* Wait for the next vertical blank. The firmware's wait-for-vsync call is used while it really blocks; if it
  * keeps returning at once, frames are paced by the clock instead. */
 void wait_frame() noexcept {
@@ -595,6 +637,7 @@ void program_swap(void *self, void *req) noexcept {
     }
 #if TARGET_ALTRA
     if (!cursor && g_cur.surf && altra::display::cursor_stale()) set_cursor(g_cur.surf, g_cur.x, g_cur.y);
+    if (updates & 1u) scanout_flip(at<IOSurface *>(req, off::kLayer0Surface));
 #endif
 
 #if TARGET_ALTRA
@@ -613,7 +656,7 @@ void program_swap(void *self, void *req) noexcept {
         if (s == shown_surf && seed == shown_seed && seeds_move) {
             ++g_swaps;
             ++g_window_unchanged;
-            kpi_IOMFBLegacy_note_vbl_ISR(self, g_period_ns);
+            if (g_pace != 3u) kpi_IOMFBLegacy_note_vbl_ISR(self, g_period_ns);
             return;
         }
         shown_surf = s;
@@ -629,7 +672,17 @@ void program_swap(void *self, void *req) noexcept {
 
     if (g_out.lock) kpi_IOLockLock(g_out.lock);
     const uint64_t t0 = now_usec();
+#if TARGET_ALTRA
+    if (!g_out.double_buffered && g_pace == 0u) wait_frame();
+    static bool vbl_started;
+    if (g_pace == 3u && !vbl_started) {
+        vbl_started = true;
+        (void)kpi_IOCreateThread(vbl_thread, self);
+        klog("[MALUM-IOMFB] vblanks every %llu us from a thread\n", static_cast<unsigned long long>(g_period_us));
+    }
+#else
     if (!g_out.double_buffered) wait_frame();
+#endif
     const uint64_t t1 = now_usec();
     /* Drawn whatever the power state: AppleParavirtDisplay also programs every swap, and a power-off only
      * blanks the HDMI output. */
@@ -658,10 +711,22 @@ void program_swap(void *self, void *req) noexcept {
     }
     const uint64_t t2 = now_usec();
     if (g_out.lock) kpi_IOLockUnlock(g_out.lock);
+#if TARGET_ALTRA
+    if (!g_out.double_buffered && g_pace == 1u) { /* complete on the tick, as a display's vblank would */
+        wait_frame();
+        g_wait_us += now_usec() - t2;
+    }
+#endif
 
-    kpi_IOMFBLegacy_note_vbl_ISR(self, g_period_ns);
+#if TARGET_ALTRA
+    if (g_pace != 3u)
+#endif
+        kpi_IOMFBLegacy_note_vbl_ISR(self, g_period_ns);
 
     g_compose_us += t2 - t1;
+#if TARGET_ALTRA
+    g_wait_us += t1 - t0;
+#endif
     ++g_window_swaps;
     if (g_window_start_us == 0u) g_window_start_us = t0;
     if (t2 - g_window_start_us >= 10000000u) {
@@ -671,7 +736,9 @@ void program_swap(void *self, void *req) noexcept {
              static_cast<unsigned long long>(g_compose_us / (g_window_swaps ? g_window_swaps : 1u)),
              g_vsync_hw ? "firmware" : "clock");
 #if TARGET_ALTRA
-        klog("[MALUM-IOMFB] and %u swaps of an unchanged frame skipped\n", g_window_unchanged);
+        klog("[MALUM-IOMFB] and %u swaps of an unchanged frame skipped; frame wait avg %llu us\n", g_window_unchanged,
+             static_cast<unsigned long long>(g_wait_us / (g_window_swaps ? g_window_swaps : 1u)));
+        g_wait_us = 0u;
         g_window_unchanged = 0u;
 #endif
         g_window_start_us = t2;
@@ -1152,6 +1219,9 @@ IOService *start(IOService *provider, const Scanout &scanout) noexcept {
     uint32_t linear = 0u;
     (void)kpi_PE_parse_boot_argn("malum_iomfb_linear", &linear, sizeof(linear));
     g_half_linear = linear != 0u;
+#if TARGET_ALTRA
+    (void)kpi_PE_parse_boot_argn("malum_iomfb_pace", &g_pace, sizeof(g_pace));
+#endif
     build_half_lut();
 
     set_vslot(g_vptr, kpi::kSlotDtorD1, dtor_noop);

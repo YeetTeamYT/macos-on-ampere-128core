@@ -1161,15 +1161,33 @@ void show_clocks(atom::Context *ctx, const pectin::amdgpu::Bus &bus, const char 
     pectin::amdgpu::print_thermal(bus);
 }
 
-constexpr int kMaxTempForRaise = 80; // C; Polaris throttles near 90 and shuts down near 104
+constexpr int kMaxTempForRaise = 80;
+constexpr int kMclkLevelMax = 100; // --mclk-level max // C; Polaris throttles near 90 and shuts down near 104
 
-int set_clocks(atom::Context *ctx, const pectin::amdgpu::Bus &bus, uint32_t sclkMHz, uint32_t mclkMHz, int fanPct) {
+int set_clocks(atom::Context *ctx, const pectin::amdgpu::Bus &bus, uint32_t sclkMHz, uint32_t mclkMHz, int fanPct,
+               int mclkLevel) {
     uint32_t ds = 0, dm = 0;
     atom::default_clocks(ctx, &ds, &dm);
     printf("VBIOS defaults (FirmwareInfo): engine %u MHz, memory %u MHz\n", ds / 100, dm / 100);
     show_clocks(ctx, bus, "Before");
     int r = 0;
     if (fanPct >= 0) r |= pectin::amdgpu::set_fan_percent(bus, uint32_t(fanPct));
+    if (mclkLevel >= 0) {
+        // With DPM running, restrict its memory levels instead: the display starves at the lowest under GPU load.
+        const int temp = pectin::amdgpu::gpu_temperature(bus);
+        bool ok = pectin::amdgpu::dpm_running(bus) && temp >= 0 && temp < kMaxTempForRaise;
+        if (ok && mclkLevel == kMclkLevelMax) { // the SMC refuses a level the card lacks: highest it takes
+            int l = 7;
+            while (l >= 0 && !pectin::amdgpu::dpm_memory_levels(bus, 1u << l)) l--;
+            ok = l >= 0;
+        } else {
+            ok = ok && mclkLevel < 8 && pectin::amdgpu::dpm_memory_levels(bus, 1u << mclkLevel);
+        }
+        usleep(100000);
+        show_clocks(ctx, bus, "After");
+        printf("\n===== Results =====\nRESULT: %s\n", ok ? "done" : "refused (DPM off, too hot, or the SMC said no)");
+        return ok ? 0 : 1;
+    }
     if ((sclkMHz || mclkMHz) && pectin::amdgpu::dpm_running(bus)) {
         printf("Not changing clocks: power management is running and picks the clocks itself\n");
         printf("\n===== Results =====\nRESULT: refused, DPM is on\n");
@@ -1223,6 +1241,7 @@ void usage() {
             "                                          give the ring to the kernel)\n"
             "       pectin-amdgpu client-run FILE.paco [--check fill-buffer]   (no sudo; after gfx-init)\n"
             "       sudo pectin-amdgpu clocks [--sclk MHZ] [--mclk MHZ] [--fan PCT]   (show clocks/temp/fan, or set)\n"
+            "       sudo pectin-amdgpu clocks --mclk-level N|max   (DPM running: memory clock level N only)\n"
             "       pectin-amdgpu --rom FILE info\n"
             "options:\n"
             "  --connector N   connector index from 'info' (default: first with a monitor, else 0)\n"
@@ -1261,6 +1280,7 @@ int main(int argc, char **argv) {
     int connectorIndex = -1;
     bool hdmi = false, left = false;
     uint32_t sclkMHz = 0, mclkMHz = 0;
+    int mclkLevel = -1;
     int fanPct = -1;
     const char *regList = nullptr, *regWrites = nullptr;
     int regSe = -1;
@@ -1282,6 +1302,10 @@ int main(int argc, char **argv) {
         else if (a == "--left") left = true;
         else if (a == "--sclk" && i + 1 < argc) sclkMHz = uint32_t(strtoul(argv[++i], nullptr, 10));
         else if (a == "--mclk" && i + 1 < argc) mclkMHz = uint32_t(strtoul(argv[++i], nullptr, 10));
+        else if (a == "--mclk-level" && i + 1 < argc) {
+            const std::string v = argv[++i];
+            mclkLevel = v == "max" ? kMclkLevelMax : int(strtol(v.c_str(), nullptr, 10));
+        }
         else if (a == "--no-pm") noPm = true;
         else if (a == "--fan" && i + 1 < argc) fanPct = int(strtol(argv[++i], nullptr, 10));
         else if (a == "-v") verbose = g_atom_trace = true;
@@ -1384,7 +1408,7 @@ int main(int argc, char **argv) {
     }
     if (cmd == "clocks") {
         const pectin::amdgpu::Bus bus{&dev, card_rd, card_wr, dev.vram, dev.vramSize, dev.deviceId, dev.revision};
-        const int r = set_clocks(ctx, bus, sclkMHz, mclkMHz, fanPct);
+        const int r = set_clocks(ctx, bus, sclkMHz, mclkMHz, fanPct, mclkLevel);
         atom::destroy(ctx);
         return r;
     }

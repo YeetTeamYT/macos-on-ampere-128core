@@ -117,12 +117,18 @@ struct mg_present {
     uint64_t id;
     uint32_t w, h;         /* of the target */
     uint32_t x, y, dw, dh; /* rectangle wanted; dw == 0: all of it */
+#if TARGET_ALTRA
+    uint32_t slot; /* 1 + which of WindowServer's two display framebuffers this is, 0 for neither */
+#endif
 };
 
 struct mg_reply {
     uint32_t status;     /* 0 ok */
     uint32_t x, y, w, h; /* what was written to MG_FB */
     uint32_t draws, drawn, refused;
+#if TARGET_ALTRA
+    uint32_t slot; /* 1 + the RX 460 scanout buffer that now holds this framebuffer's frame, 0 for none */
+#endif
 };
 
 #endif

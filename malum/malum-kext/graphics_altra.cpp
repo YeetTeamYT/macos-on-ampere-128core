@@ -184,6 +184,7 @@ bool altra::display::mirror(uint64_t phys, uint32_t width, uint32_t height, uint
         return true;
     }
     pectin::pci::polaris::hw_cursor(ctx, nullptr, 0, 0, 0, 0, 0); /* the copy carries the cursor again */
+    pectin::pci::polaris::flip(ctx, 0u);                           /* and fills the first buffer */
     const size_t size = g_video.row_bytes * g_video.height;
     if (!g_mirror_shown) g_mirror_shown = static_cast<uint64_t *>(kpi_IOMallocData(size));
     auto *m = static_cast<Mirror *>(kpi_IOMallocData(sizeof(Mirror)));
@@ -208,6 +209,11 @@ void altra::display::cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint
     if (!m || m->fb) return;
     pectin::pci::polaris::hw_cursor(m->ctx, px, stride, w, h, x, y);
     m->cursor_stale = false;
+}
+
+void altra::display::flip(uint32_t slot) noexcept {
+    const Mirror *m = g_mirror;
+    if (m && !m->fb) pectin::pci::polaris::flip(m->ctx, slot);
 }
 
 bool altra::display::cursor_stale() noexcept {

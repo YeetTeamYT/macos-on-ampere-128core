@@ -1285,20 +1285,42 @@ static void dump_textures(void) {
 #endif
 
 #if TARGET_ALTRA
-/* MALUM_GPU_SCANOUT=MIB (radeonsi): the screen also goes, GPU to GPU, into the display's surface at VRAM +MIB (what
- * pectin-amdgpu's modeset scans out), before the copy to the CPU that WindowServer gets. */
-static struct rwa_texture *scanout;
+/* MALUM_GPU_SCANOUT=MIB (radeonsi): the screen also goes, GPU to GPU, into a display surface at VRAM +MIB, +MIB+8
+ * or +MIB+16 (what pectin-amdgpu's modeset scans out is the first), before the copy to the CPU that WindowServer
+ * gets. Each new frame of one of WindowServer's two framebuffers goes into the buffer neither holds now: never the
+ * one on screen, nor the one waiting for the next vertical blank. The plug-in tags the framebuffer with it, and the
+ * kext shows it when it swaps that framebuffer in. */
+static struct rwa_texture *scanout[3];
+static int scanout_of[2] = {-1, -1}, scanout_last_fb = -1;
 static unsigned scanout_mib, scanout_w, scanout_h;
-static void scanout_copy(struct tex *e, unsigned x, unsigned y, unsigned w, unsigned h) {
+static int scanout_only; /* MALUM_GPU_SCANOUT_ONLY=1: no copy for WindowServer, so VGA stops changing */
+
+/* Per present, in ms: since the last one, the draws' wait, the scanout blit, the copy to the CPU. Averages are
+ * printed with the "present #" line, for docs/METRICS.md. */
+static double tm_last, tm_sum[5], tm_busy; /* tm_busy: in other requests since the last present */
+static unsigned tm_n;
+static unsigned scanout_copy(struct tex *e, unsigned fb, unsigned x, unsigned y, unsigned w, unsigned h) {
     static int tried;
     char why[300] = "";
     if (!tried) {
         tried = 1;
         const char *v = getenv("MALUM_GPU_SCANOUT");
         scanout_mib = v ? (unsigned)strtoul(v, NULL, 0) : 0;
+        v = getenv("MALUM_GPU_SCANOUT_ONLY");
+        scanout_only = scanout_mib && v && v[0] == '1';
     }
-    if (!scanout_mib) return;
-    if (!scanout) {
+    if (!scanout_mib || !fb || fb > 2) return 0; /* only WindowServer's display framebuffers */
+    fb--;
+    int full = 0;
+    if (scanout_of[fb] < 0 || (int)fb != scanout_last_fb) { /* a new frame of this framebuffer */
+        int s = 0;
+        while (s == scanout_of[0] || s == scanout_of[1]) s++;
+        scanout_of[fb] = s;
+        full = 1;
+    }
+    scanout_last_fb = (int)fb;
+    const unsigned slot = (unsigned)scanout_of[fb];
+    if (!scanout[slot]) {
         struct rwa_texture_shape sh = {.pixel_format = 80, /* BGRA8Unorm: the screen's halves are gamma-encoded */
                                        .type = 2,
                                        .width = e->w,
@@ -1308,25 +1330,45 @@ static void scanout_copy(struct tex *e, unsigned x, unsigned y, unsigned w, unsi
                                        .mip_levels = 1,
                                        .sample_count = 1,
                                        .usage = 1 | 4};
-        scanout = rwa_texture_from_surface(dev, &sh, (int)scanout_mib, 0, e->w * 4, why, sizeof why);
-        if (!scanout) {
-            printf("scanout at VRAM +%u MiB: %s\n", scanout_mib, why);
+        const unsigned mib = scanout_mib + 8 * slot;
+        scanout[slot] = rwa_texture_from_surface(dev, &sh, (int)mib, 0, e->w * 4, why, sizeof why);
+        if (!scanout[slot]) {
+            printf("scanout at VRAM +%u MiB: %s\n", mib, why);
             scanout_mib = 0;
-            return;
+            return 0;
         }
-        scanout_w = e->w, scanout_h = e->h;
-        printf("scanout: %ux%u screens also go to VRAM +%u MiB\n", e->w, e->h, scanout_mib);
+        if (!scanout_w) scanout_w = e->w, scanout_h = e->h;
+        printf("scanout: %ux%u screens also go to VRAM +%u MiB\n", e->w, e->h, mib);
     }
-    if (e->w != scanout_w || e->h != scanout_h) return;
+    if (e->w != scanout_w || e->h != scanout_h) return 0;
+    /* All of it, every time: draws are not all the writes to a framebuffer (copies, clears), so what changed is not
+     * known, and the buffer must equal the framebuffer when it is swapped in. */
+    (void)full, (void)x, (void)y, (void)w, (void)h;
+    x = y = 0, w = e->w, h = e->h;
     unsigned o[3] = {x, y, 0}, sz[3] = {w, h, 1};
-    if (rwa_texture_copy(e->t, 0, 0, o, sz, scanout, 0, 0, o, why, sizeof why)) printf("scanout: %s\n", why);
+    if (rwa_texture_copy(e->t, 0, 0, o, sz, scanout[slot], 0, 0, o, why, sizeof why)) {
+        printf("scanout: %s\n", why);
+        return 0;
+    }
+    return slot + 1;
 }
 #endif
 
 static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     char why[300] = "";
     memset(rep, 0, sizeof *rep);
+#if TARGET_ALTRA
+    double t0 = now_ms();
+    const int timed = !m->dw && tm_last && t0 - tm_last < 100; /* while things move, not after a pause */
+    if (timed) tm_sum[0] += t0 - tm_last, tm_sum[4] += tm_busy, tm_n++;
+    if (!m->dw) tm_busy = 0;
+    if (!m->dw) tm_last = t0;
+#endif
     finish();
+#if TARGET_ALTRA
+    double t1 = now_ms();
+    if (timed) tm_sum[1] += t1 - t0;
+#endif
     rep->draws = n_draws;
     rep->drawn = n_ok;
     rep->refused = n_refused;
@@ -1371,15 +1413,22 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         return;
     }
 #if TARGET_ALTRA
-    if (!m->dw) scanout_copy(e, x, y, w, h);
+    double t2 = now_ms();
+    const unsigned shown = m->dw ? 0 : scanout_copy(e, m->slot, x, y, w, h);
+    rep->slot = shown;
+    const int to_cpu = m->dw || !scanout_only; /* else WindowServer keeps its old pixels: the screen is the card's */
+    if (!to_cpu && rwa_finish(dev, why, sizeof why)) printf("scanout finish: %s\n", why);
+    double t3 = now_ms();
+    if (timed) tm_sum[2] += t3 - t2;
     /* straight into the shared frame: a 16 MB half-float screen is a copy saved per frame */
     unsigned f3[3] = {x, y, 0}, fs3[3] = {w, h, 1};
-    if (rwa_texture_read(e->t, 0, 0, f3, fs3, fb_map + (size_t)y * MG_FB_STRIDE + (size_t)x * e->bpp, MG_FB_STRIDE,
-                         why, sizeof why)) {
+    if (to_cpu && rwa_texture_read(e->t, 0, 0, f3, fs3, fb_map + (size_t)y * MG_FB_STRIDE + (size_t)x * e->bpp,
+                                   MG_FB_STRIDE, why, sizeof why)) {
         printf("present read: %s\n", why);
         rep->status = 6;
         return;
     }
+    if (timed) tm_sum[3] += now_ms() - t3;
 #else
     size_t need = (size_t)w * h * e->bpp;
     if (need > rb_cap) {
@@ -1403,10 +1452,16 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
         memcpy(fb_map + (size_t)(y + r) * MG_FB_STRIDE + (size_t)x * e->bpp, rb_buf + (size_t)r * w * e->bpp,
                (size_t)w * e->bpp);
 #endif
-    rep->x = x;
-    rep->y = y;
-    rep->w = w;
-    rep->h = h;
+#if TARGET_ALTRA
+    if (to_cpu) {
+#endif
+        rep->x = x;
+        rep->y = y;
+        rep->w = w;
+        rep->h = h;
+#if TARGET_ALTRA
+    }
+#endif
     if ((rep->drawn && !logged_drawn) || (frame_no % 30) == 1)
         printf(
 #if TARGET_ALTRA
@@ -1420,6 +1475,15 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
                (unsigned long long)frame_no, e->w, e->h, x, y, w, h, rep->draws, rep->drawn, rep->refused,
                ntex, (unsigned long long)(tex_bytes() >> 20), (unsigned long long)textures_released);
     if (rep->drawn) logged_drawn = 1;
+#if TARGET_ALTRA
+    if (tm_n >= 300) {
+        printf("present times, mean of %u: every %.1f ms; other requests %.2f, draws' wait %.2f, scanout %.2f, copy to "
+               "CPU %.2f ms\n",
+               tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n);
+        memset(tm_sum, 0, sizeof tm_sum);
+        tm_n = 0;
+    }
+#endif
     pool_reset();
     evict();
 }
@@ -1719,7 +1783,13 @@ static int serve(int rfd, int fd, int keeper) {
                 reset_pending = 0;
             }
             if (!locks_itself(h.type)) pipe_enter();
+#if TARGET_ALTRA
+            const double td = h.type == MG_PRESENT ? 0 : now_ms();
+#endif
             reply = dispatch(&h, buf, &rep);
+#if TARGET_ALTRA
+            if (h.type != MG_PRESENT) tm_busy += now_ms() - td;
+#endif
             if (!locks_itself(h.type)) pipe_leave();
         }
         if (reply < 0) return 1;

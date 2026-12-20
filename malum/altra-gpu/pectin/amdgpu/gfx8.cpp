@@ -1174,6 +1174,12 @@ bool dpm_running(const Bus &bus) {
     return (smc_rd(g, ixFIRMWARE_FLAGS) & 1) && (smc_rd(g, kFeatureStatus) & kFeatureVoltageControllerOn);
 }
 
+// PPSMC_MSG_MCLKDPM_SetEnabledMask (smu7_ppsmc.h), as powerplay sends it to force a level.
+bool dpm_memory_levels(const Bus &bus, uint32_t mask) {
+    Gpu g{bus};
+    return smc_msg(g, 0x146, mask);
+}
+
 int gpu_temperature(const Bus &bus) {
     Gpu g{bus};
     const uint32_t t = (smc_rd(g, ixCG_MULT_THERMAL_STATUS) >> 9) & 0x1ff;

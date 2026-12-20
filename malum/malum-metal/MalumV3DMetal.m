@@ -5033,6 +5033,45 @@ static int malum_gpu_copy(RavynV3DMTLTexture *src, NSUInteger sl, MTLOrigin so, 
 #endif
 
 /* the frame is done: the daemon finishes, and the pixels that changed are copied to the scanout framebuffer; 1 when that happened */
+#if TARGET_ALTRA
+extern void IOSurfaceSetValue(void *surface, void *key, void *value);
+/* Which of WindowServer's two display framebuffers this is. The renderer copies each of its frames into an RX 460
+ * scanout buffer neither framebuffer holds (MALUM_GPU_SCANOUT) and says which; the tag tells the display driver
+ * which buffer to show when it swaps this framebuffer to the screen. */
+static uint32_t gScanoutTag[2] = {~0u, ~0u};
+static void malum_scanout_tag(RavynV3DMTLTexture *tex, uint32_t fb, uint32_t slot) {
+    if (!fb || !slot || fb > 2 || slot > 3 || gScanoutTag[fb - 1] == slot - 1) return;
+    gScanoutTag[fb - 1] = slot - 1;
+    char v[2] = {(char)('0' + slot - 1), 0};
+    IOSurfaceSetValue(tex->_iosurface, (void *)[NSString stringWithUTF8String:"MalumScanoutSlot"],
+                      (void *)[NSString stringWithUTF8String:v]);
+}
+static uint32_t malum_scanout_slot(RavynV3DMTLTexture *tex) {
+    static uint32_t ids[2], last;
+    /* the display framebuffers ("CA Framebuffer") are half-float; screen-sized BGRA targets (backdrops) are not */
+    if (!tex->_iosurface || tex->_pixelFormat != 115u || tex->_width < 1024 || tex->_height < 700 ||
+        (uint64_t)tex->_width * tex->_height * 4u > (8u << 20)) /* each buffer is 8 MiB */
+        return 0;
+    const uint32_t sid = IOSurfaceGetID(tex->_iosurface);
+    uint32_t s;
+    if (ids[0] == sid) {
+        s = 0;
+    } else if (ids[1] == sid) {
+        s = 1;
+    } else { /* a new framebuffer replaces the one not presented last */
+        s = !ids[0] ? 0 : !ids[1] ? 1 : last ^ 1u;
+        ids[s] = sid;
+        char b[96];
+        snprintf(b, sizeof b, "scanout slot %u: surface %u, %lux%lu", s, sid, (unsigned long)tex->_width,
+                 (unsigned long)tex->_height);
+        ravyn_public_log(b);
+        gScanoutTag[s] = ~0u;
+    }
+    last = s;
+    return s + 1;
+}
+#endif
+
 static int malum_gpu_present(RavynV3DMTLTexture *tex, uint32_t epoch) {
     malum_gpu_lock();
     if (!malum_gpu_ready() || !epoch || epoch != gGpuEpoch || tex->_gpuRT != epoch) {
@@ -5047,11 +5086,15 @@ static int malum_gpu_present(RavynV3DMTLTexture *tex, uint32_t epoch) {
     p.h = (uint32_t)tex->_height;
     struct mg_reply r;
 #if TARGET_ALTRA
+    p.slot = malum_scanout_slot(tex);
     static uint64_t tWait, tCopy, tGap, tLast; /* microseconds over the last 20 presents */
     uint64_t t0 = malum_gpu_now() / 1000u;
 #endif
     if (gGpuFd >= 0 && malum_gpu_msg(MG_PRESENT, &p, sizeof p, NULL, 0) == 0 && malum_gpu_reply(&r) == 0 &&
         r.status == 0) {
+#if TARGET_ALTRA
+        malum_scanout_tag(tex, p.slot, r.slot);
+#endif
         size_t bpp = (tex->_pixelFormat == 115u || tex->_pixelFormat == 113u) ? 8 : 4;
         uint32_t x1 = r.x + r.w, y1 = r.y + r.h;
         if (x1 > tex->_width) x1 = (uint32_t)tex->_width;

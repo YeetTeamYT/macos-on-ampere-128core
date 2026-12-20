@@ -26,5 +26,32 @@ How smooth, fast and responsive the desktop is, by rendering path: CPU (llvmpipe
 | 2026-12-19 | `m13-default1-20261219-113247` | GPU, copied back | macOS | desktop renders correctly | yes, no hang | first correct radeonsi desktop on macOS; not timed yet |
 | 2026-12-19 | `m13-scanout1-20261219-123500` | GPU direct | macOS | HDMI scanned out from the GPU's own blit | yes, matches VGA | no cursor on HDMI yet; not timed yet |
 | 2026-12-19 | `m13-cursor2-20261219-125814` | GPU direct | macOS | cursor on HDMI | RX 460 hardware cursor | the kext rewrites the glyph only when it changes; a move is register writes only |
+| 2026-12-19 | `m13-cursor2-20261219-125814` | CPU | macOS | scripted window move, 70 s (`test/move.js`) | 29.7 fps (2080 moves) | kext 294–297 frames per 10 s; same boot as the next two rows |
+| 2026-12-19 | `m13-cursor2-20261219-125814` | GPU, copied back | macOS | scripted window move, 70 s | 28.4 fps (1991 moves) | kext 274–282 frames per 10 s |
+| 2026-12-19 | `m13-cursor2-20261219-125814` | GPU direct | macOS | scripted window move, 70 s | 21.2 fps (1481 moves) | HDMI shows each present (~1470); the copy back for VGA still runs, after the blit |
+| 2026-12-19 | `m13-cursor2-20261219-125814` | GPU direct | macOS | cursor follows the mouse on HDMI | yes | JetKVM `move_mouse` to 640,360: CUR_POSITION 0x03bb0217 (955,535 = 1920x1080 scale, hotspot) |
+| 2026-12-19 | `m13-timing1-20261219-141031` | CPU | macOS | scripted window move, 70 s | 30.2 fps (2117 moves) | the boot's llvmpipe renderer (older build: no stage times) |
+| 2026-12-19 | `m13-timing1-20261219-141031` | GPU, copied back | macOS | scripted window move, 70 s | 30.0 fps (2102 moves) | |
+| 2026-12-19 | `m13-timing1-20261219-141031` | GPU, copied back | macOS | present: every / draws' wait / copy to CPU | 34.0 / 1.40 / 13.9 ms | renderer's `present times`, means of 300 |
+| 2026-12-19 | `m13-timing1-20261219-141031` | GPU direct | macOS | scripted window move, 70 s | 29.3 fps (2056 moves) | boot 42's 21 fps did not come back |
+| 2026-12-19 | `m13-timing1-20261219-141031` | GPU direct | macOS | present: every / draws' wait / blit + copy to CPU | 34.8 / 1.39 / 16.2 ms | the copy waits for the blit too |
+| 2026-12-19 | `m13-timing1-20261219-141031` | GPU direct, scanout only | macOS | scripted window move, 70 s | 30.4 fps (2125 moves) | `MALUM_GPU_SCANOUT_ONLY=1`: VGA stops changing |
+| 2026-12-19 | `m13-timing1-20261219-141031` | GPU direct, scanout only | macOS | present: every / draws' wait / blit done | 33.6 / 1.39 / 1.93 ms | frame on HDMI 3.3 ms after the present arrives; renderer idle ~90% |
+| 2026-12-19 | `m13-pace1-20261219-143458` | all four | macOS | scripted window move, 70 s, kext `malum_iomfb_pace=1` | 30.2 / 30.0 / 29.2 / 30.3 fps | CPU / GPU copied back / GPU direct / scanout only: completing swaps on the tick changes nothing |
+| 2026-12-19 | `m13-pace1-20261219-143458` | all | macOS | kext frame wait per changed swap | 0–5 µs | swaps arrive after the tick already; WindowServer swaps 60/s, half with no new frame |
+| 2026-12-19 | `m13-pace1-20261219-143458` | GPU direct, scanout only | macOS | plug-in: present wait / WindowServer gap between presents | 3.4 / 30 ms | the plug-in's own `gpu present` log; the renderer handles other requests in 0.6 ms a frame |
+| 2026-12-19 | `m13-pace3-20261219-145627` | CPU | macOS | window move at `HZ` 1000, 70 s: frames on screen | 29.6/s (kext 295–297 per 10 s) | 12838 moves; kext `malum_iomfb_pace=3` (vblanks from a thread) |
+| 2026-12-19 | `m13-pace3-20261219-145627` | GPU, copied back | macOS | same: frames / present every / copy to CPU | 29.4/s / 34.0 ms / 14.0 ms | kext 291–296 per 10 s |
+| 2026-12-19 | `m13-pace3-20261219-145627` | GPU direct | macOS | same: frames / present every / blit + copy to CPU | 29.4/s / 34.0 ms / 16.3 ms | |
+| 2026-12-19 | `m13-pace3-20261219-145627` | GPU direct, scanout only | macOS | same: frames / present every / draws' wait + blit | **57.6/s** / 17.3 ms / 1.1 + 1.06 ms | first path past 30: the copy back to the CPU was what held frames at 30. HDMI flashed half-drawn frames while moving (white, brown, black below a line) |
+| 2026-12-19 | `m13-flip1-20261219-152851` | GPU direct, scanout only | macOS | window move at `HZ` 1000: frames / present every | 54–58/s / 17.8–19.8 ms | default pacing (`malum_iomfb_pace=0`): the vblank thread is not what gets past 30 |
+| 2026-12-19 | `m13-flip2-20261219-154454` | GPU direct | macOS | present every, swap waiting for the flip to latch | 47 ms (copy back on) / 33.4 ms (scanout only) | waiting at each swap costs a third to a half of the frames; reverted |
+| 2026-12-19 | `m13-flip4-20261219-161106` | GPU direct, scanout only, three buffers | macOS | window move at `HZ` 1000: present every | 18.7 ms (54/s) | page flipping costs nothing measurable over boot 46 |
+| 2026-12-19 | `m13-trace1-20261219-170843` | GPU direct, three buffers | macOS | flips / time from a frame's copy to its flip on screen | 60/s / 16.0–20.2 ms, median 17.1 | the frame shows one refresh after it is copied; copy back on |
+| 2026-12-19 | `m13-mclk1-20261219-181615` | GPU direct, memory at 1750 MHz | macOS | window move at `HZ` 1000: present every / draws' wait + blit + copy to CPU | 34.5 ms (29/s) / 0.88 + 0.07 + 14.2 ms | clean on HDMI in 8 of 8 captures (at 300 MHz: 2–5 of 8 broken); draws' wait 1.39 → 0.88 ms, copy to CPU 16.1 → 14.2 ms |
+| 2026-12-19 | `m13-mclk1-20261219-181615` | GPU direct, scanout only, memory at 1750 MHz | macOS | same: present every / draws' wait + blit | **17.6 ms (57/s)** / 0.88 + 0.40 ms | **clean on HDMI in 8 of 8**: the first fast and clean GPU-to-screen path; VGA stops changing in this mode |
+| 2026-12-19 | `m13-accept1-20261219-183050` | GPU direct, scanout only, memory at 1750 MHz | macOS | same: present every | 17.2–17.5 ms (57–58/s) | the PR's build; clean in 8 of 8 |
 
-Not measured yet: GPU-on-macOS frame times and window-move fps, any end-to-end latency (input to photons), GPU direct timing.
+Every path sat at 30 fps in the 60 Hz move test because the test caps itself: `setFrameOrigin` waits about a frame for WindowServer, then the script pauses another 1/60 s, so each move takes two frames. The scripted window-move rows before boot 45 measure that cap, not the paths. From boot 45 the test runs at `HZ` 1000 and the metric is frames delivered: the renderer's present interval and the kext's changed swaps. The copy back to the CPU costs 14 ms a frame.
+
+Not measured yet: any end-to-end latency (input to photons); per-stage times for llvmpipe.

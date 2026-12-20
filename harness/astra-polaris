@@ -68,7 +68,9 @@ case "${1:-}" in
     ;;
   start)
     # shellcheck disable=SC2029  # dir expands locally on purpose.
-    ssh "$mac" "cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3"
+    # Memory at its top level: at the lowest, VRAM-to-VRAM copies starve the display and HDMI breaks up.
+    ssh "$mac" "cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3 &&
+      ./pectin-amdgpu clocks --mclk-level max | grep 'Power management' | tail -1"
     ;;
   desktop|desktop-off)
     # The same job as astra-desktop's, under another label, with radeonsi's binary and its own shader cache.
