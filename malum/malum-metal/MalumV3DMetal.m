@@ -58,6 +58,7 @@ extern void *calloc(size_t n, size_t sz);
 extern void free(void *p);
 extern void *memcpy(void *dst, const void *src, size_t n);
 extern void *memset(void *dst, int c, size_t n);
+extern int memcmp(const void *a, const void *b, size_t n);
 extern int printf(const char *fmt, ...);
 
 extern kern_return_t IOServiceOpen(mach_port_t svc, mach_port_t task, uint32_t type, mach_port_t *conn);
@@ -4343,8 +4344,37 @@ static int gGpuFd = -1, gGpuWr = -1; /* replies (MG_REP) and requests (MG_REQ) *
 static struct mg_lock gGpuLock;
 static int gGpuOff;
 static uint32_t gGpuEpoch, gGpuSeq, gGpuTry, gGpuCaps;
+#if TARGET_ALTRA
+extern int os_sync_wait_on_address_with_timeout(void *a, uint64_t value, size_t size, uint32_t flags, uint32_t clock,
+                                                uint64_t timeout_ns);
+extern int os_sync_wake_by_address_all(void *a, size_t size, uint32_t flags);
+static struct mg_ring *gRing; /* MG_RING while the daemon takes requests through it */
+static uint64_t gRingHead;
+static int gRingBad; /* it could not be mapped: offer only the FIFO from now on */
+#endif
+#if TARGET_ALTRA
+static uint8_t gSame[32][MG_SAME_MAX]; /* each draw slot's last bytes sent (MG_SAME) */
+static uint32_t gSameLen[32], gSameEpoch;
+#endif
 static uint64_t gGpuNextTry, gGpuHelloDeadline;
 static const uint8_t *gGpuFb;
+#if TARGET_ALTRA
+static const struct mg_sizes_ent *gGpuSizes; /* MG_SIZES, mapped once: the sizes are the shaders', so they never go stale */
+/* the bytes a draw of `label` sends of constant buffer `i` (fragment or vertex): what its shader can read, else `guess` */
+static size_t malum_gpu_size(uint64_t key, int frag, int i, size_t guess) {
+    if (!gGpuSizes || !key) return guess;
+    for (unsigned j = 0; j < MG_SIZES_N; j++) {
+        const struct mg_sizes_ent *e = &gGpuSizes[(key + j) % MG_SIZES_N];
+        uint64_t k = __atomic_load_n(&e->key, __ATOMIC_ACQUIRE);
+        if (!k) return guess;
+        if (k != key) continue;
+        size_t n = frag ? e->fb[i] : e->vb[i];
+        n = (n + 15) & ~(size_t)15; /* whole vec4s: drivers bound constant reads by 16 bytes */
+        return n && n < guess ? n : guess;
+    }
+    return guess;
+}
+#endif
 static uint8_t *gGpuBuf;
 static size_t gGpuBufCap;
 static unsigned gGpuStat[4];
@@ -4365,6 +4395,10 @@ static void malum_gpu_drop(void) {
     if (gGpuFd >= 0) close(gGpuFd);
     if (gGpuWr >= 0) close(gGpuWr);
     if (gGpuFb) munmap((void *)gGpuFb, MG_FB_SIZE);
+#if TARGET_ALTRA
+    if (gRing) munmap(gRing, MG_RING_SIZE);
+    gRing = NULL;
+#endif
     gGpuFd = gGpuWr = -1;
     gGpuFb = NULL;
     gGpuCaps = 0;
@@ -4388,8 +4422,51 @@ static int malum_gpu_wait(int fd, short events, uint64_t deadline) {
     }
 }
 
+#if TARGET_ALTRA
+static void malum_gpu_ring_wake(uint32_t *wait, uint32_t *seq) {
+    if (!__atomic_load_n(wait, __ATOMIC_SEQ_CST)) return;
+    __atomic_store_n(wait, 0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(seq, 1, __ATOMIC_SEQ_CST);
+    os_sync_wake_by_address_all(seq, 4, 1 /* shared */);
+}
+
+static int malum_gpu_ring_put(const uint8_t *q, size_t n) {
+    struct mg_ring *r = gRing;
+    uint8_t *data = (uint8_t *)r + MG_RING_HDR;
+    uint64_t deadline = malum_gpu_now() + 20000000000ull;
+    while (n) {
+        uint64_t t = __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+        size_t room = MG_RING_DATA - (size_t)(gRingHead - t);
+        if (!room) {
+            uint32_t seq = __atomic_load_n(&r->wr_seq, __ATOMIC_ACQUIRE);
+            __atomic_store_n(&r->wr_wait, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&r->tail, __ATOMIC_SEQ_CST) != t) continue;
+            if (malum_gpu_now() >= deadline) {
+                *__error() = MG_ETIMEDOUT;
+                malum_gpu_drop();
+                return -1;
+            }
+            os_sync_wait_on_address_with_timeout(&r->wr_seq, seq, 4, 1 /* shared */, 32 /* mach absolute */, 100000000);
+            continue;
+        }
+        size_t off = (size_t)(gRingHead % MG_RING_DATA), k = n < room ? n : room;
+        if (k > MG_RING_DATA - off) k = MG_RING_DATA - off;
+        memcpy(data + off, q, k);
+        q += k;
+        n -= k;
+        gRingHead += k;
+        __atomic_store_n(&r->head, gRingHead, __ATOMIC_SEQ_CST);
+        malum_gpu_ring_wake(&r->rd_wait, &r->rd_seq); /* before any wait for room: the reader may sleep on an empty ring */
+    }
+    return 0;
+}
+#endif
+
 static int malum_gpu_wr(const void *p, size_t n) {
     const uint8_t *q = p;
+#if TARGET_ALTRA
+    if (gRing) return malum_gpu_ring_put(q, n);
+#endif
     uint64_t deadline = gGpuHelloDeadline ? gGpuHelloDeadline : malum_gpu_now() + 20000000000ull;
     while (n) {
         if (malum_gpu_wait(gGpuWr, MG_POLLOUT, deadline)) {
@@ -4505,7 +4582,11 @@ static int malum_gpu_ready(void) {
     }
     struct mg_reply rep;
     gGpuHelloDeadline = now + 250000000ull;
-    uint32_t caps = MG_CAP_TEX_RELEASE;
+    uint32_t caps = MG_CAP_TEX_RELEASE
+#if TARGET_ALTRA
+                    | MG_CAP_SAME | (gRingBad ? 0 : MG_CAP_RING)
+#endif
+        ;
     int hok = malum_gpu_msg(MG_HELLO, &caps, sizeof caps, NULL, 0) == 0 && malum_gpu_reply(&rep) == 0 &&
               rep.status == 0;
     gGpuHelloDeadline = 0;
@@ -4522,15 +4603,42 @@ static int malum_gpu_ready(void) {
         close(ff);
         *__error() = saved;
     }
+#if TARGET_ALTRA
+    if (!gGpuSizes) {
+        int sf = open(MG_SIZES, 0 /* O_RDONLY */, 0);
+        if (sf >= 0) {
+            void *m = mmap(NULL, MG_SIZES_SIZE, 1 /* PROT_READ */, 1 /* MAP_SHARED */, sf, 0);
+            if (m != (void *)-1) gGpuSizes = m;
+            close(sf);
+        }
+    }
+#endif
     if (!gGpuFb) {
         malum_gpu_fail("map " MG_FB, *__error());
         malum_gpu_drop();
         return 0;
     }
     gGpuCaps = rep.draws & caps;
+#if TARGET_ALTRA
+    if (gGpuCaps & MG_CAP_RING) {
+        int rf = open(MG_RING, 2 /* O_RDWR */, 0);
+        void *m = rf >= 0 ? mmap(NULL, MG_RING_SIZE, 3 /* PROT_READ | PROT_WRITE */, 1 /* MAP_SHARED */, rf, 0) : (void *)-1;
+        int saved = *__error();
+        if (rf >= 0) close(rf);
+        if (m == (void *)-1) { /* the daemon waits on the ring now: start again without it */
+            gRingBad = 1;
+            malum_gpu_fail("map " MG_RING, saved);
+            malum_gpu_drop();
+            return 0;
+        }
+        gRing = m;
+        gRingHead = __atomic_load_n(&gRing->head, __ATOMIC_ACQUIRE);
+    }
+#endif
     if (++gGpuEpoch == 0) ++gGpuEpoch;
     char b[96];
-    snprintf(b, sizeof b, "gpu daemon connected (epoch %u)", gGpuEpoch);
+    snprintf(b, sizeof b, "gpu daemon connected (epoch %u, requests through %s)", gGpuEpoch,
+             gGpuCaps & MG_CAP_RING ? "shared memory" : "the FIFO");
     ravyn_public_log(b);
     return 1;
 }
@@ -4787,6 +4895,9 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
         uint32_t n;
     } vb[16], fb[16];
     size_t total = 0;
+#if TARGET_ALTRA
+    const uint64_t skey = label ? mg_label_key(label) : 0;
+#endif
     for (int i = 0; i < 16; i++) {
         vb[i].p = NULL;
         vb[i].n = 0;
@@ -4797,6 +4908,9 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
             vb[i].n = (uint32_t)e->_vlen[i];
         } else if (e->_vbufs[i] && e->_vbufs[i]->_contents && e->_vbufs[i]->_length > e->_voffs[i]) {
             size_t rem = e->_vbufs[i]->_length - e->_voffs[i], need = rem < 4096 ? rem : 4096;
+#if TARGET_ALTRA
+            need = malum_gpu_size(skey, 0, i, need);
+#endif
             uint32_t stride = e->_pso->_vstride[i], step = e->_pso->_vstep[i];
             if (stride) {
                 size_t verts = step == 2 ? (size_t)(inst ? inst : 1)
@@ -4817,7 +4931,7 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
             fb[i].p = (const uint8_t *)e->_fbufs[i]->_contents + e->_foffs[i];
 #if TARGET_ALTRA
             size_t cap = i == 7 && malum_has_suffix(label, "_Xghfc") ? MG_TABLE_MAX : 4096;
-            fb[i].n = (uint32_t)(rem < cap ? rem : cap);
+            fb[i].n = (uint32_t)malum_gpu_size(skey, 1, i, rem < cap ? rem : cap);
 #else
             fb[i].n = (uint32_t)(rem < 4096 ? rem : 4096);
 #endif
@@ -4839,12 +4953,37 @@ static int malum_gpu_draw(RavynV3DMTLRenderCommandEncoder *e, NSUInteger prim, N
         malum_gpu_unlock();
         return 0;
     }
+#if TARGET_ALTRA
+    /* Core Animation binds the same constants to draw after draw: send each slot's bytes only when they change. A
+     * frame of Safari is ~230 draws of ~40 KB, and the FIFO holds 64 KB, so WindowServer waited on the copy. */
+    if (gSameEpoch != gGpuEpoch) {
+        memset(gSameLen, 0, sizeof gSameLen);
+        gSameEpoch = gGpuEpoch;
+    }
+    for (int k = 0; k < 32 && (gGpuCaps & MG_CAP_SAME); k++) {
+        const uint8_t *p = k < 16 ? vb[k].p : fb[k - 16].p;
+        uint32_t n = k < 16 ? vb[k].n : fb[k - 16].n, *len = k < 16 ? &m.vb_len[k] : &m.fb_len[k - 16];
+        if (!n || n > MG_SAME_MAX) continue;
+        if (gSameLen[k] == n && !memcmp(gSame[k], p, n)) {
+            *len = n | MG_SAME;
+            total -= n;
+            if (k < 16) vb[k].n = 0;
+            else fb[k - 16].n = 0;
+        } else {
+            memcpy(gSame[k], p, n);
+            gSameLen[k] = n;
+        }
+    }
+#endif
     size_t need = sizeof(struct mg_hdr) + sizeof m + total;
     if (need > gGpuBufCap) {
         free(gGpuBuf);
         gGpuBuf = (uint8_t *)malloc(need + (need >> 1));
         gGpuBufCap = gGpuBuf ? need + (need >> 1) : 0;
         if (!gGpuBuf) {
+#if TARGET_ALTRA
+            gSameEpoch = 0; /* not sent: the daemon does not have these bytes */
+#endif
             malum_gpu_unlock();
             return 0;
         }

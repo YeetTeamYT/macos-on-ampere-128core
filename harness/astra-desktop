@@ -35,7 +35,10 @@ scp -q "$REPO_DIR/malum/altra-setup/iconwarm.sh" "$mac:/usr/local/malum-gpu/icon
 for job in malum-gpud malum-appgpud malum-iconwarm; do
   # shellcheck disable=SC2029  # job expands locally on purpose.
   ssh "$mac" "p=/Library/LaunchDaemons/local.$job.plist; cat > \$p && chown root:wheel \$p && chmod 644 \$p
-    launchctl bootout system \$p 2>/dev/null; sleep 1; launchctl bootstrap system \$p" < "$REPO_DIR/malum/altra-gpu/local.$job.plist"
+    launchctl bootout system \$p 2>/dev/null; sleep 1
+    # astra-polaris boot disables llvmpipe's renderer: its boot job starts one
+    [ $job = malum-gpud ] && [ -e /Library/LaunchDaemons/local.malum-polaris.plist ] && exit 0
+    launchctl bootstrap system \$p" < "$REPO_DIR/malum/altra-gpu/local.$job.plist"
 done
 
 scp -q "$REPO_DIR/malum/altra-setup/desktop.sh" "$mac:/var/root/desktop.sh"

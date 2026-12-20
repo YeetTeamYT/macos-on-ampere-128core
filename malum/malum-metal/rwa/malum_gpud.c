@@ -34,10 +34,13 @@
 #if TARGET_ALTRA
 /* MALUM_GPU_FIFO=PREFIX: other FIFOs and frame file, so that a second daemon can replay a recording beside
  * WindowServer's (altra-gpu/test/rec_replay.c) */
-static char mg_req[256] = MG_REQ, mg_rep[256] = MG_REP, mg_fb[256] = MG_FB, mg_fb_new[264] = MG_FB ".new";
+static char mg_req[256] = MG_REQ, mg_rep[256] = MG_REP, mg_fb[256] = MG_FB, mg_fb_new[264] = MG_FB ".new",
+            mg_sizes[256] = MG_SIZES, mg_ring[256] = MG_RING;
 static void mg_paths(void) {
     const char *p = getenv("MALUM_GPU_FIFO");
     if (!p) return;
+    snprintf(mg_sizes, sizeof mg_sizes, "%s.sizes", p);
+    snprintf(mg_ring, sizeof mg_ring, "%s.ring", p);
     snprintf(mg_req, sizeof mg_req, "%s.req", p);
     snprintf(mg_rep, sizeof mg_rep, "%s.rep", p);
     snprintf(mg_fb, sizeof mg_fb, "%s.fb", p);
@@ -684,6 +687,10 @@ static unsigned char *bake_swizzle(const unsigned char *src, unsigned fmt, unsig
 /* ---- messages ----------------------------------------------------------------------------------------------------- */
 static void on_pass(const struct mg_pass *m, const uint8_t *init) {
     char why[600] = "";
+#if TARGET_ALTRA
+    if (dirty_since_finish && !getenv("MALUM_GPU_SYNC")) rwa_flush(dev); /* serve() holds the pipe lock; the last pass
+                                                                           starts on the GPU now, not at present */
+#endif
     struct tex *e = tex_find(m->id);
     int fresh = 0;
 #if TARGET_ALTRA
@@ -861,6 +868,9 @@ static struct rcache *render_for(const struct pipe_ent *pipeline, unsigned fmt, 
     return rc;
 }
 
+#if TARGET_ALTRA
+static void note_sizes(const char *label, const struct rwa_render *r);
+#endif
 static void build_pipeline(struct rcache *rc) {
     const struct pipe_ent *pe = rc->pipeline;
     const char *label = pe->label;
@@ -872,6 +882,9 @@ static void build_pipeline(struct rcache *rc) {
     double dt = now_ms() - t0;
     if (dt > 500) printf("pipeline %s fmt %u: %.0f ms\n", label, rc->fmt, dt);
     if (rc->r) {
+#if TARGET_ALTRA
+        note_sizes(label, rc->r);
+#endif
         char w2[400] = "";
         if (rwa_module_textures(dev, pe->fs->bc, pe->fs->bcsize, pe->fs->base, rc->td, 16, &rc->ntd, w2,
                                 sizeof w2)) {
@@ -1137,6 +1150,70 @@ static void draw_ready(const struct mg_draw *m, const uint8_t *data, struct tex 
         dirty_full(rt);
 }
 
+/* MG_SAME: each slot's last bytes, as the plug-in keeps them */
+static uint8_t same_bytes[32][MG_SAME_MAX];
+static uint32_t same_len[32];
+
+/* A draw with every MG_SAME slot filled in from the last bytes of that slot, in a buffer of its own; NULL when a slot
+ * was never sent (the plug-in and the daemon disagree: refuse the draw rather than draw with other constants). */
+static const struct mg_draw *draw_unsame(const struct mg_draw *m, const uint8_t *data, size_t data_len) {
+    static uint8_t *out;
+    static size_t out_cap;
+    size_t total = data_len;
+    int any = 0;
+    for (unsigned k = 0; k < 32; k++) {
+        uint32_t len = k < 16 ? m->vb_len[k] : m->fb_len[k - 16];
+        if (!(len & MG_SAME)) continue;
+        len &= ~MG_SAME;
+        if (len > MG_SAME_MAX || same_len[k] != len) {
+            note(m->label, "constants sent as unchanged, but never sent");
+            n_refused++;
+            return NULL;
+        }
+        total += len;
+        any = 1;
+    }
+    /* remember what this draw sends, in order: vertex buffers, then fragment buffers */
+    const uint8_t *p = data;
+    for (unsigned k = 0; k < 32; k++) {
+        uint32_t len = k < 16 ? m->vb_len[k] : m->fb_len[k - 16];
+        if (!len || len & MG_SAME) continue;
+        if (len <= MG_SAME_MAX) {
+            memcpy(same_bytes[k], p, len);
+            same_len[k] = len;
+        }
+        p += len;
+    }
+    if (!any) return m;
+    if (sizeof *m + total > out_cap) {
+        free(out);
+        out_cap = sizeof *m + total + 65536;
+        out = malloc(out_cap);
+        if (!out) {
+            out_cap = 0;
+            return NULL;
+        }
+    }
+    struct mg_draw *d = (struct mg_draw *)out;
+    memcpy(d, m, sizeof *m);
+    uint8_t *w = out + sizeof *m;
+    p = data;
+    for (unsigned k = 0; k < 32; k++) {
+        uint32_t *len = k < 16 ? &d->vb_len[k] : &d->fb_len[k - 16];
+        if (!*len) continue;
+        if (*len & MG_SAME) {
+            *len &= ~MG_SAME;
+            memcpy(w, same_bytes[k], *len);
+        } else {
+            memcpy(w, p, *len);
+            p += *len;
+        }
+        w += *len;
+    }
+    memcpy(w, p, data + data_len - p); /* index data */
+    return d;
+}
+
 static void on_draw(const struct mg_draw *m, const uint8_t *data) {
     n_draws++;
     struct tex *rt = tex_find(m->rt_id);
@@ -1209,7 +1286,7 @@ static void on_compute(const struct mg_compute *m, const uint8_t *data) {
     rwa_grid_threads(k->c, m->threads[0] ? m->threads : NULL);
     struct rwa_bindings b = {.buffers = buf, .buffer_count = 16, .textures = tex, .texture_count = 16,
                              .samplers = smp, .sampler_count = 16};
-    finish();
+    if (getenv("MALUM_GPU_SYNC")) finish(); /* otherwise the dispatch keeps the GPU's order without waiting (air.patch) */
     if (rwa_dispatch_buffers(k->c, &b, tab, 16, m->groups, m->size, why, sizeof why)) goto refuse;
     n_ok++;
     pipe_leave();
@@ -1264,23 +1341,29 @@ static void dump_textures(void) {
     if (!env || sscanf(env, "%llu:%199s", &at, dir) != 2 || frame_no != at) return;
     for (unsigned i = 0; i < ntex; i++) {
         struct tex *t = &texs[i];
-        size_t row = (size_t)t->w * t->bpp, size = row * t->h;
-        uint8_t *px = t->id & MG_LEVELS ? NULL : malloc(size);
-        unsigned zero[3] = {0, 0, 0}, extent[3] = {t->w, t->h, 1};
-        if (!px) continue;
-        if (!rwa_texture_read(t->t, 0, 0, zero, extent, px, row, why, sizeof why)) {
-            snprintf(path, sizeof path, "%s/%llx.bin", dir, (unsigned long long)t->id);
-            FILE *f = fopen(path, "wb");
-            uint32_t hdr[4] = {t->w, t->h, t->bpp, t->fmt};
-            if (f) {
-                fwrite(hdr, sizeof hdr, 1, f);
-                fwrite(px, size, 1, f);
-                fclose(f);
+        if (t->id & MG_LEVELS) continue; /* a view of one level: dumped with its texture */
+        /* every mip level: Core Animation's blurs build theirs with compute kernels, and its glass shaders sample them */
+        for (unsigned lv = 0; lv < (t->mips > 1 ? t->mips : 1); lv++) {
+            unsigned w = t->w >> lv ? t->w >> lv : 1, h = t->h >> lv ? t->h >> lv : 1;
+            size_t row = (size_t)w * t->bpp, size = row * h;
+            uint8_t *px = malloc(size);
+            unsigned zero[3] = {0, 0, 0}, extent[3] = {w, h, 1};
+            if (!px) continue;
+            if (!rwa_texture_read(t->t, lv, 0, zero, extent, px, row, why, sizeof why)) {
+                if (lv) snprintf(path, sizeof path, "%s/%llx-lv%u.bin", dir, (unsigned long long)t->id, lv);
+                else snprintf(path, sizeof path, "%s/%llx.bin", dir, (unsigned long long)t->id);
+                FILE *f = fopen(path, "wb");
+                uint32_t hdr[4] = {w, h, t->bpp, t->fmt};
+                if (f) {
+                    fwrite(hdr, sizeof hdr, 1, f);
+                    fwrite(px, size, 1, f);
+                    fclose(f);
+                }
             }
+            free(px);
         }
-        free(px);
     }
-    printf("dumped %u textures at present %llu to %s\n", ntex, at, dir);
+    printf("dumped %u textures (each mip level) at present %llu to %s\n", ntex, at, dir);
 }
 #endif
 
@@ -1298,6 +1381,10 @@ static int scanout_only; /* MALUM_GPU_SCANOUT_ONLY=1: no copy for WindowServer, 
 /* Per present, in ms: since the last one, the draws' wait, the scanout blit, the copy to the CPU. Averages are
  * printed with the "present #" line, for docs/METRICS.md. */
 static double tm_last, tm_sum[5], tm_busy; /* tm_busy: in other requests since the last present */
+static double tm_gap_max; /* longest gap between presents while frames come, per log line */
+static unsigned tm_gaps[3];
+static int tm_moving;
+static unsigned long long tm_req_n[16], tm_req_bytes[16]; /* requests by type since the last times line */
 static unsigned tm_n;
 static unsigned scanout_copy(struct tex *e, unsigned fb, unsigned x, unsigned y, unsigned w, unsigned h) {
     static int tried;
@@ -1361,6 +1448,13 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     double t0 = now_ms();
     const int timed = !m->dw && tm_last && t0 - tm_last < 100; /* while things move, not after a pause */
     if (timed) tm_sum[0] += t0 - tm_last, tm_sum[4] += tm_busy, tm_n++;
+    /* hitches: gaps a mean hides, counted while frames come (a gap up to 0.5 s after one under 100 ms) */
+    if (!m->dw && tm_last && tm_moving && t0 - tm_last < 500) {
+        const double g = t0 - tm_last;
+        tm_gap_max = g > tm_gap_max ? g : tm_gap_max;
+        tm_gaps[0] += g > 25, tm_gaps[1] += g > 50, tm_gaps[2] += g > 100;
+    }
+    if (!m->dw) tm_moving = timed || !tm_last || t0 - tm_last < 100;
     if (!m->dw) tm_busy = 0;
     if (!m->dw) tm_last = t0;
 #endif
@@ -1478,9 +1572,19 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
 #if TARGET_ALTRA
     if (tm_n >= 300) {
         printf("present times, mean of %u: every %.1f ms; other requests %.2f, draws' wait %.2f, scanout %.2f, copy to "
-               "CPU %.2f ms\n",
-               tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n);
+               "CPU %.2f ms; gaps over 25/50/100 ms %u/%u/%u, longest %.1f ms\n",
+               tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n,
+               tm_gaps[0], tm_gaps[1], tm_gaps[2], tm_gap_max);
+        /* what the plug-in sends a frame: the FIFO is a copy each way, so bytes here are WindowServer's time too */
+        printf("requests a frame: draws %.0f (%.2f MB), textures %.1f (%.2f MB), passes %.1f (%.2f MB), copies %.1f\n",
+               (double)tm_req_n[MG_DRAW] / tm_n, tm_req_bytes[MG_DRAW] / 1048576.0 / tm_n, (double)tm_req_n[MG_TEX] / tm_n,
+               tm_req_bytes[MG_TEX] / 1048576.0 / tm_n, (double)tm_req_n[MG_PASS] / tm_n,
+               tm_req_bytes[MG_PASS] / 1048576.0 / tm_n, (double)tm_req_n[MG_COPY] / tm_n);
+        memset(tm_req_n, 0, sizeof tm_req_n);
+        memset(tm_req_bytes, 0, sizeof tm_req_bytes);
         memset(tm_sum, 0, sizeof tm_sum);
+        memset(tm_gaps, 0, sizeof tm_gaps);
+        tm_gap_max = 0;
         tm_n = 0;
     }
 #endif
@@ -1523,6 +1627,60 @@ static int rq_fd, rq_eof, rq_stop;
 static pthread_mutex_t rq_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t rq_cv = PTHREAD_COND_INITIALIZER;
 
+#ifdef __APPLE__
+extern int os_sync_wait_on_address_with_timeout(void *addr, uint64_t value, size_t size, uint32_t flags, uint32_t clock,
+                                                uint64_t timeout_ns);
+extern int os_sync_wake_by_address_all(void *addr, size_t size, uint32_t flags);
+static struct mg_ring *ring; /* MG_RING, and whether this client's requests come through it */
+static int rq_shm;
+
+static int map_ring(void) {
+    if (ring) munmap(ring, MG_RING_SIZE), ring = NULL;
+    int fd = open(mg_ring, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0 || ftruncate(fd, MG_RING_SIZE)) {
+        perror(mg_ring);
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    fchmod(fd, 0666); /* WindowServer writes it */
+    void *m = mmap(NULL, MG_RING_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m != MAP_FAILED) ring = m;
+    return ring ? 0 : -1;
+}
+
+static void ring_wake(uint32_t *wait, uint32_t *seq) {
+    if (!__atomic_load_n(wait, __ATOMIC_SEQ_CST)) return;
+    __atomic_store_n(wait, 0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(seq, 1, __ATOMIC_SEQ_CST);
+    os_sync_wake_by_address_all(seq, 4, 1 /* shared */);
+}
+
+/* Bytes taken from MG_RING; 0 after a wait with nothing; -1 when the client's FIFO ended, or sent bytes it shouldn't */
+static ssize_t ring_take(uint8_t *dst, size_t n) {
+    const uint64_t t = ring->tail;
+    uint64_t h = __atomic_load_n(&ring->head, __ATOMIC_ACQUIRE);
+    if (h == t) {
+        const uint32_t seq = __atomic_load_n(&ring->rd_seq, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&ring->rd_wait, 1, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&ring->head, __ATOMIC_SEQ_CST) == t)
+            os_sync_wait_on_address_with_timeout(&ring->rd_seq, seq, 4, 1 /* shared */, 32 /* mach absolute time */,
+                                                 50000000);
+        struct pollfd pf = {.fd = rq_fd, .events = POLLIN};
+        if (poll(&pf, 1, 0) > 0) return errno = EPIPE, -1;
+        return 0;
+    }
+    const size_t off = t % MG_RING_DATA;
+    size_t k = h - t;
+    if (k > n) k = n;
+    if (k > MG_RING_DATA - off) k = MG_RING_DATA - off;
+    memcpy(dst, (uint8_t *)ring + MG_RING_HDR + off, k);
+    __atomic_store_n(&ring->tail, t + k, __ATOMIC_SEQ_CST);
+    ring_wake(&ring->wr_wait, &ring->wr_seq);
+    return (ssize_t)k;
+}
+#endif
+
 static void *rq_reader(void *arg) {
     (void)arg;
     for (;;) {
@@ -1530,12 +1688,24 @@ static void *rq_reader(void *arg) {
         while (rq_head - rq_tail == RQ_SIZE && !rq_stop) pthread_cond_wait(&rq_cv, &rq_mu);
         size_t off = rq_head % RQ_SIZE, n = RQ_SIZE - (rq_head - rq_tail);
         int stop = rq_stop;
+#ifdef __APPLE__
+        int shm = rq_shm;
+#endif
         pthread_mutex_unlock(&rq_mu);
         if (n > RQ_SIZE - off) n = RQ_SIZE - off;
         if (stop) return NULL;
-        struct pollfd pf = {.fd = rq_fd, .events = POLLIN};
-        if (poll(&pf, 1, 100) == 0) continue; /* look at rq_stop now and then */
-        ssize_t r = read(rq_fd, rq_ring + off, n); /* the reader alone writes past rq_head */
+        ssize_t r;
+#ifdef __APPLE__
+        if (shm) {
+            r = ring_take(rq_ring + off, n);
+            if (r == 0) continue;
+        } else
+#endif
+        {
+            struct pollfd pf = {.fd = rq_fd, .events = POLLIN};
+            if (poll(&pf, 1, 100) == 0) continue; /* look at rq_stop now and then */
+            r = read(rq_fd, rq_ring + off, n);    /* the reader alone writes past rq_head */
+        }
         if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         pthread_mutex_lock(&rq_mu);
         if (r <= 0) rq_eof = 1;
@@ -1573,6 +1743,9 @@ static int rq_start(int fd, pthread_t *t) {
     rq_fd = fd;
     rq_head = rq_tail = 0;
     rq_eof = rq_stop = 0;
+#ifdef __APPLE__
+    rq_shm = 0;
+#endif
     return pthread_create(t, NULL, rq_reader, NULL);
 }
 
@@ -1603,6 +1776,52 @@ static int write_full(int fd, const void *buf, size_t n) {
 }
 
 #if TARGET_ALTRA
+/* MG_SIZES: the plug-in's table of constant buffer sizes, kept from the start; none means the plug-in guesses as before */
+static struct mg_sizes_ent *sizes;
+static void map_sizes(void) {
+    int fd = open(mg_sizes, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0 || ftruncate(fd, MG_SIZES_SIZE)) {
+        perror(mg_sizes);
+        if (fd >= 0) close(fd);
+        return;
+    }
+    fchmod(fd, 0644);
+    void *m = mmap(NULL, MG_SIZES_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m != MAP_FAILED) sizes = m;
+}
+
+static void note_sizes(const char *label, const struct rwa_render *r) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (!sizes) return;
+    const uint64_t key = mg_label_key(label);
+    uint16_t vb[16], fb[16];
+    for (unsigned i = 0; i < 16; i++) {
+        unsigned v = rwa_render_buffer_bytes(r, 0, i), f = rwa_render_buffer_bytes(r, 1, i);
+        vb[i] = v > 0xffff ? 0 : (uint16_t)v;
+        fb[i] = f > 0xffff ? 0 : (uint16_t)f;
+    }
+    pthread_mutex_lock(&lock);
+    for (unsigned j = 0; j < MG_SIZES_N; j++) {
+        struct mg_sizes_ent *e = &sizes[(key + j) % MG_SIZES_N];
+        const uint64_t k = __atomic_load_n(&e->key, __ATOMIC_ACQUIRE);
+        if (k == key) { /* two pipelines of one label: the larger, and unknown wins */
+            for (unsigned i = 0; i < 16; i++) {
+                e->vb[i] = !e->vb[i] || !vb[i] ? 0 : e->vb[i] > vb[i] ? e->vb[i] : vb[i];
+                e->fb[i] = !e->fb[i] || !fb[i] ? 0 : e->fb[i] > fb[i] ? e->fb[i] : fb[i];
+            }
+            break;
+        }
+        if (!k) {
+            memcpy(e->vb, vb, sizeof vb);
+            memcpy(e->fb, fb, sizeof fb);
+            __atomic_store_n(&e->key, key, __ATOMIC_RELEASE);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 /* The frame file, made whole under a new name and then renamed into place. */
 static int map_fb(void) {
     int ffd = open(MG_FB_NEW_PATH, O_RDWR | O_CREAT | O_TRUNC, 0666);
@@ -1632,8 +1851,10 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
         if (h->len != 0 && h->len != sizeof client_caps) return -1;
         client_caps = 0;
         if (h->len) memcpy(&client_caps, buf, sizeof client_caps);
-        client_caps &= MG_CAP_TEX_RELEASE;
-        printf("client hello (texture release %s)\n", client_caps ? "enabled" : "disabled");
+        client_caps &= MG_CAP_TEX_RELEASE | MG_CAP_SAME | MG_CAP_RING;
+        memset(same_len, 0, sizeof same_len); /* MG_SAME starts again with each client */
+        printf("client hello (texture release %s, unchanged constants %s)\n", client_caps & MG_CAP_TEX_RELEASE ? "enabled" : "disabled",
+               client_caps & MG_CAP_SAME ? "as a flag" : "sent");
 #if TARGET_ALTRA
         /* We start while the clock reads 1970, so macOS's tmp_cleaner deletes the file once the clock is set.
          * One client at a time: whoever mapped the old file has gone. */
@@ -1642,6 +1863,19 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
             printf("%s was deleted; making it again\n", MG_FB_PATH);
             if (map_fb()) return -1;
         }
+#ifdef __APPLE__
+        if ((client_caps & MG_CAP_RING) && (!ring || (stat(mg_ring, &st) && errno == ENOENT)) && map_ring()) printf("no %s\n", mg_ring);
+        if (!ring) client_caps &= ~MG_CAP_RING;
+        if (client_caps & MG_CAP_RING) {
+            memset(ring, 0, sizeof *ring); /* the client starts writing at 0 once it has the reply */
+            pthread_mutex_lock(&rq_mu);
+            rq_shm = 1;
+            pthread_mutex_unlock(&rq_mu);
+        }
+#else
+        client_caps &= ~MG_CAP_RING;
+#endif
+        printf("requests through %s\n", client_caps & MG_CAP_RING ? "shared memory" : "the FIFO");
 #endif
         memset(rep, 0, sizeof *rep);
         rep->draws = client_caps;
@@ -1692,9 +1926,11 @@ static int dispatch(const struct mg_hdr *h, uint8_t *buf, struct mg_reply *rep) 
             const struct mg_draw *draw = (const struct mg_draw *)buf;
             size_t need = (size_t)draw->ib_len + sizeof *draw;
             for (unsigned i = 0; i < 16; i++)
-                need += (size_t)draw->vb_len[i] + draw->fb_len[i];
+                need += (size_t)(draw->vb_len[i] & MG_SAME ? 0 : draw->vb_len[i]) +
+                        (draw->fb_len[i] & MG_SAME ? 0 : draw->fb_len[i]);
             if (need > h->len || !memchr(draw->label, 0, sizeof draw->label)) return -1;
-            on_draw(draw, buf + sizeof *draw);
+            draw = draw_unsame(draw, buf + sizeof *draw, h->len - sizeof *draw);
+            if (draw) on_draw(draw, (const uint8_t *)(draw + 1));
         }
         break;
     case MG_PRESENT:
@@ -1758,10 +1994,12 @@ static int serve(int rfd, int fd, int keeper) {
         }
         if (h.len && read_full(rfd, buf, h.len)) return 0;
 #if TARGET_ALTRA
+        if (h.type < 16) tm_req_n[h.type]++, tm_req_bytes[h.type] += sizeof h + h.len;
         if (rec_file) {
             fwrite(&h, sizeof h, 1, rec_file);
             fwrite(buf, 1, h.len, rec_file);
             rec_left -= (long long)(sizeof h + h.len);
+            if (h.type == MG_PRESENT) fflush(rec_file); /* launchd's bootout kills the job: keep whole frames on disk */
             if (rec_left < 0 || ferror(rec_file)) {
                 fclose(rec_file);
                 rec_file = NULL;
@@ -1870,6 +2108,7 @@ int main(int argc, char **argv) {
     if (load_manifest(argv[1], argv[2])) return 1;
 
 #if TARGET_ALTRA
+    map_sizes();
     if (map_fb()) return 1;
 #else
     int ffd = open(MG_FB_PATH, O_RDWR | O_CREAT, 0666);

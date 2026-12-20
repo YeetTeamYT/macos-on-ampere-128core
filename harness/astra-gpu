@@ -6,5 +6,6 @@ source "$(dirname "$0")/lib.sh"
 rsync -a --delete --exclude build "$REPO_DIR/malum/" "$ASTRA:malum/"
 ssh "$ASTRA" malum/altra-gpu/build.sh malum-gpu
 mkdir -p "$REPO_DIR/build"
-rsync -a "$ASTRA:malum-gpu/malum_gpud" "$REPO_DIR/build/"
+# --checksum: build.sh gives malum_gpud a fixed time, and a rebuild can keep its size
+rsync -a --checksum "$ASTRA:malum-gpu/malum_gpud" "$REPO_DIR/build/"
 sha256sum "$REPO_DIR/build/malum_gpud"

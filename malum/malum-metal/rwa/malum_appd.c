@@ -403,6 +403,7 @@ static int dispatch(const struct ma_dispatch *m) {
         if (m->tgmem[i]) rwa_threadgroup_memory_at(p->cs, i, m->tgmem[i]);
     rwa_imageblock_size(p->cs, m->imageblock & 0xffff, m->imageblock >> 16);
     rwa_grid_threads(p->cs, m->threads[0] ? m->threads : NULL);
+    pending = 1; /* with draw waits off, the dispatch no longer waits either: settle() before reading its buffers */
     return rwa_dispatch_buffers(p->cs, &r, b.tab, MA_BUFS, groups, m->size, why, sizeof why);
 }
 static int begin_pass(const struct ma_pass *m) {

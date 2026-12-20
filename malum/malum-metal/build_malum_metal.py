@@ -62,6 +62,7 @@ exports:
       - _free
       - _memcpy
       - _memset
+      - _memcmp
       - _strcmp
       - _strncmp
       - _strlen
