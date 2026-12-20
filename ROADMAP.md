@@ -146,7 +146,7 @@ The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into t
 - [ ] macOS: `start` (watch the memory clock: on the Pi the RX 580 dropped off the bus with memory held high), radeonsi checks, the desktop on radeonsi, GPU direct HDMI.
 - [ ] Expected gains over the RX 460, each measured: 36 CUs against 14 (about 2.5× compute), 256-bit memory against 128 (about 2× bandwidth: 256 GB/s against 112), 8 GB VRAM against 4. If a number doesn't move, find what holds it back (copies, pacing, clocks) before calling it the card's limit.
 - [ ] Add the RX 580 to the tested table in docs/GPUS.md, with its run names.
-- [ ] Finish the Metal driver for upstream: make `PectinPolaris.bundle` and its accelerator as general as they can be, for [pectin](https://github.com/Cosmo/pectin) and ideally standalone. Take in the pectin fork's later PectinPolaris work (Dec 19–20). Keep the Astra and the Pi 5 behind one small interface (BARs, VRAM mapping, ring submission), so the same driver could run as a kext under Project Malum, pectin, or another macOS on arm64. List what each host must provide.
+- [ ] Finish the Metal driver for upstream: make `PectinPolaris.bundle` and its accelerator as general as they can be, for [pectin](https://github.com/Cosmo/pectin) and ideally standalone. Take in the pectin fork's later PectinPolaris work (Dec 19–20). Keep the Astra and the Pi 5 behind one small interface (BARs, VRAM mapping, ring submission), so the same driver could run as a kext under Project Malum, pectin, or another macOS on arm64. List what each host must provide. Follow the plan doc from the "macOS on Pi 5" (pectin) project for **Windfall**, a new driver that combines the Polaris fixes from both sides (named for apples that fall from the tree and get picked back up). Ask the owner for the plan doc when this item starts.
 
 **Done when:** the RX 580 runs everything the RX 460 does on the Astra, METRICS.md shows its gains side by side, and the Metal driver builds for both hosts from one tree.
 
@@ -165,6 +165,10 @@ llama.cpp already runs on the RX 460 through Metal (`PectinPolaris`), slower tha
 
 - [ ] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1.
 - [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
+- [ ] Before the Geekbench runs, make uploads work. Project Malum fixed this upstream in `b576465` ("kext: en0 is the primary interface; report shipping silicon in /chosen"); take the same two changes into `malum/` and record them in malum/README.md:
+  - The network interface macOS uses (en0 here, the AX88179 through `usb_ethernet`) sets `IOPrimaryInterface`. Apps find the machine's MAC address that way, and Geekbench hashes it into `system_uuid`, which was being uploaded empty.
+  - `/chosen` gets `effective-production-status-ap = 1`. The vmapple device tree says the chip is a dev-fused prototype, and Geekbench Browser silently drops results from those (`{"id":0}`). `certificate-production-status` and the SEP values stay as they are. Upstream keeps the old value behind `malum_devfused=1`.
+  - Upstream's results on a Pi 5 after the fix: 728 / 1777 at stock 2.4 GHz (https://browser.geekbench.com/v7/cpu/1140693), 936 / 2097 at 3.4 GHz (https://browser.geekbench.com/v7/cpu/1140590).
 - [ ] Geekbench 6 (or 7, if it's out): the CPU test, and the GPU compute test on Metal through the RX 460/580 driver. Report each result's browser link and its claim URL, if Geekbench gives one, so the owner can adopt the result.
 - [ ] Cinebench, the current build with Apple Silicon support, as a fallback or as well: its CPU test, and the GPU test if it runs. If scripting can't download or start it, use the JetKVM's screen, keyboard and mouse.
 
@@ -192,6 +196,7 @@ Not scheduled.
 - [ ] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures.
 - [ ] Buffers backed by an IOSurface, if MPSGraph still asks for them once heaps work.
 - [ ] Geekbench 7's Metal test passes on the RX 580 (more room for kernel code than the RX 460's 4 GB). Record the score in docs/BENCHMARKS.md.
+- [ ] Cinebench's window draws on HDMI, for video: it takes the RX 460's Metal device for its UI, and the window stays blank because `newTextureWithDescriptor:iosurface:plane:` is missing (`bench-cb-cpux64-*`). Either implement IOSurface-backed textures and enough of the render path for its UI, or give Cinebench Malum's device as WindowServer's apps get it. The render itself is CPU-only and unaffected.
 
 ### Two GPUs at once
 

@@ -15,6 +15,7 @@
 #include "nvme_bcm2712.hpp"
 #include "vma2_kpi.hpp"
 void altra_start_graphics() noexcept; /* graphics_altra.cpp */
+void altra_publish_sysinfo() noexcept; /* sysinfo_altra.cpp */
 #else
 #include "apple_usb.hpp"
 #include "display_bcm2712.hpp"
@@ -104,6 +105,7 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
         s_initialized = true;
 #ifdef TARGET_ALTRA
         if (!ravyn::nvme::register_nvme()) ravyn::klog("[ALTRA-NVME] no NVMe disk\n");
+        altra_publish_sysinfo();
         int desktop = 0;
         if (kpi_PE_parse_boot_argn("altra_desktop", &desktop, sizeof(desktop)) && desktop == 1) altra_start_graphics();
 #else
