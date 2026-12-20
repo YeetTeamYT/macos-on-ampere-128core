@@ -430,7 +430,7 @@ SPDX-License-Identifier: MIT
 +   nir_builder b = nir_builder_at(nir_before_impl(impl));
 +   nir_variable *keep = nir_local_variable_create(impl, glsl_vec4_type(), "rwa_out");
 +   nir_store_var(&b, keep, nir_imm_vec4(&b, 1, 0, 1, 1), 0xf);
-+   nir_instr *at = probe->parent_instr;
++   nir_instr *at = nir_def_instr(probe);
 +   b.cursor = at->type == nir_instr_type_phi ? nir_after_phis(at->block) : nir_after_instr(at);
 +   nir_def *v = probe->bit_size == 1 ? nir_b2f32(&b, probe) : probe->bit_size == 32 ? probe : nir_f2f32(&b, probe);
 +   nir_def *c[4];
