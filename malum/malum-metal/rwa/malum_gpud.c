@@ -632,8 +632,9 @@ static char sentences[32][220];
 static unsigned sentence_n[32], nsent;
 
 #if TARGET_ALTRA
-/* MALUM_GPU_TRACE=ID (hex, as dump file names): logs each pass, draw, dispatch and copy that writes or reads that
- * texture, to find the one two renderers disagree on. A debugging switch. */
+/* MALUM_GPU_TRACE=ID (hex, as dump file names): logs each pass, upload, draw, dispatch and copy that writes or reads
+ * that texture, and what each draw into it left there, to find the one two renderers disagree on. Draws are tagged with
+ * the presents so far: a dump at present N shows the draws tagged N-1. A debugging switch. */
 static int traced(uint64_t id) {
     static int init;
     static uint64_t want;
@@ -756,6 +757,9 @@ static void on_pass(const struct mg_pass *m, const uint8_t *init) {
 
 static void on_tex(const struct mg_tex *m, const uint8_t *bytes) {
     char why[600] = "";
+    if (traced(m->id))
+        printf("trace #%llu texture: %llx %ux%u fmt %u sw %#x\n", (unsigned long long)frame_no, (unsigned long long)m->id,
+               m->w, m->h, m->fmt, m->sw);
     unsigned fmt = m->fmt, pitch = m->pitch;
     unsigned char *baked = NULL;
     const uint8_t *src = bytes;
@@ -1270,6 +1274,20 @@ static void on_draw(const struct mg_draw *m, const uint8_t *data) {
     pipe_enter();
     draw_ready(m, data, rt, rc);
     pipe_leave();
+#if TARGET_ALTRA
+    if (tr && traced(m->rt_id) && rt->bpp == 8) { /* what the draw left in the traced target, read back at once */
+        static uint16_t px[1024 * 4];
+        unsigned w = rt->w < 1024 ? rt->w : 1024, nz = 0, o3[3] = {0, 0, 0}, s3[3] = {w, 1, 1};
+        char why[300] = "";
+        finish();
+        for (unsigned y = 0; y < rt->h && y < 64; y++) {
+            o3[1] = y;
+            if (rwa_texture_read(rt->t, 0, 0, o3, s3, px, w * 8, why, sizeof why)) break;
+            for (unsigned x = 0; x < w * 4; x++) nz += (px[x] & 0x7fff) != 0;
+        }
+        printf("trace   after it: %u non-zero channels in the first 64 rows%s%s\n", nz, *why ? ": " : "", why);
+    }
+#endif
 }
 
 #if TARGET_ALTRA

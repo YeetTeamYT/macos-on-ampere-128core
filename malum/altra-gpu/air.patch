@@ -952,15 +952,17 @@ SPDX-License-Identifier: MIT
           break;
        }
     }
-@@ -8433,6 +8948,13 @@
+@@ -8433,6 +8948,15 @@
   * reverses it, and tools/air/rastcheck.sh, which draws one triangle each way round with each
   * face culled, came back with every case the wrong way round.
   */
-+/* Metal's points are squares [[point_size]] pixels wide, 1 when the vertex stage writes none. Every raster state needs
-+ * these: with the point size left at 0, radeonsi drew none of Core Animation's points (the notification's close X, 44
-+ * one-pixel points), where llvmpipe drew them anyway. */
++/* Metal's points are squares [[point_size]] pixels wide, 1 when the vertex stage writes none, and its lines are one
++ * pixel wide. Every raster state needs these: with the point size left at 0, radeonsi drew none of Core Animation's
++ * points (the notification's close X, 44 one-pixel points), and with the line width at 0 none of its lines (Safari's
++ * address field text), where llvmpipe drew both anyway. */
 +#define RWA_POINT_STATE(render)                                                                                     \
 +   .point_size_per_vertex = (render)->vs_point_size, .point_size = 1.0f, .point_quad_rasterization = 1,             \
++   .line_width = 1.0f,                                                                                              \
 +   .sprite_coord_mode = PIPE_SPRITE_COORD_UPPER_LEFT
 +
  static void *
