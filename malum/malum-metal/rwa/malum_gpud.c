@@ -687,6 +687,10 @@ static unsigned char *bake_swizzle(const unsigned char *src, unsigned fmt, unsig
 /* ---- messages ----------------------------------------------------------------------------------------------------- */
 static void on_pass(const struct mg_pass *m, const uint8_t *init) {
     char why[600] = "";
+#if TARGET_ALTRA
+    if (dirty_since_finish && !getenv("MALUM_GPU_SYNC")) rwa_flush(dev); /* serve() holds the pipe lock; the last pass
+                                                                           starts on the GPU now, not at present */
+#endif
     struct tex *e = tex_find(m->id);
     int fresh = 0;
 #if TARGET_ALTRA
