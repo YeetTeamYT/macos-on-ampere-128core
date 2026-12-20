@@ -1304,6 +1304,9 @@ static int scanout_only; /* MALUM_GPU_SCANOUT_ONLY=1: no copy for WindowServer, 
 /* Per present, in ms: since the last one, the draws' wait, the scanout blit, the copy to the CPU. Averages are
  * printed with the "present #" line, for docs/METRICS.md. */
 static double tm_last, tm_sum[5], tm_busy; /* tm_busy: in other requests since the last present */
+static double tm_gap_max; /* longest gap between presents while frames come, per log line */
+static unsigned tm_gaps[3];
+static int tm_moving;
 static unsigned tm_n;
 static unsigned scanout_copy(struct tex *e, unsigned fb, unsigned x, unsigned y, unsigned w, unsigned h) {
     static int tried;
@@ -1367,6 +1370,13 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
     double t0 = now_ms();
     const int timed = !m->dw && tm_last && t0 - tm_last < 100; /* while things move, not after a pause */
     if (timed) tm_sum[0] += t0 - tm_last, tm_sum[4] += tm_busy, tm_n++;
+    /* hitches: gaps a mean hides, counted while frames come (a gap up to 0.5 s after one under 100 ms) */
+    if (!m->dw && tm_last && tm_moving && t0 - tm_last < 500) {
+        const double g = t0 - tm_last;
+        tm_gap_max = g > tm_gap_max ? g : tm_gap_max;
+        tm_gaps[0] += g > 25, tm_gaps[1] += g > 50, tm_gaps[2] += g > 100;
+    }
+    if (!m->dw) tm_moving = timed || !tm_last || t0 - tm_last < 100;
     if (!m->dw) tm_busy = 0;
     if (!m->dw) tm_last = t0;
 #endif
@@ -1484,9 +1494,12 @@ static void on_present(const struct mg_present *m, struct mg_reply *rep) {
 #if TARGET_ALTRA
     if (tm_n >= 300) {
         printf("present times, mean of %u: every %.1f ms; other requests %.2f, draws' wait %.2f, scanout %.2f, copy to "
-               "CPU %.2f ms\n",
-               tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n);
+               "CPU %.2f ms; gaps over 25/50/100 ms %u/%u/%u, longest %.1f ms\n",
+               tm_n, tm_sum[0] / tm_n, tm_sum[4] / tm_n, tm_sum[1] / tm_n, tm_sum[2] / tm_n, tm_sum[3] / tm_n,
+               tm_gaps[0], tm_gaps[1], tm_gaps[2], tm_gap_max);
         memset(tm_sum, 0, sizeof tm_sum);
+        memset(tm_gaps, 0, sizeof tm_gaps);
+        tm_gap_max = 0;
         tm_n = 0;
     }
 #endif
