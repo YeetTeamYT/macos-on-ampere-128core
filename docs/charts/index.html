@@ -7,6 +7,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>macOS on Ampere: benchmark charts</title>
+<meta name="claude:search" content="Bar charts comparing CPU, memory and disk benchmarks of an Ampere Altra Max workstation under macOS and Linux with Apple Macs and a Raspberry Pi 5. Each chart has a button that saves a 4K PNG with a dark gradient background, like a video graphic. Benchmarks include Geekbench 7, Cinebench 2026, HPL Linpack, STREAM-style memory bandwidth and NVMe throughput.">
 <style>
   :root { --bg: #fff; --fg: #1a1a1a; --muted: #666; --grid: #ddd; --bar: #00a6ff; --hl: #ff9f0a; }
   @media (prefers-color-scheme: dark) { :root { --bg: #161616; --fg: #eee; --muted: #999; --grid: #333; } }
@@ -44,7 +45,7 @@
 <p class="lede">macOS 27.2.1 on a System76 Thelio Astra (Altra Max M128-30, 3.0 GHz), against the same machine on Linux and
 a few reference computers. Orange bars are macOS. A computer without a result is left out of that chart; the notes say
 why and give each number's source.</p>
-<div class="toolbar"><button type="button" id="all">Download all PNGs (3840×2160)</button></div>
+<div class="toolbar"><button type="button" id="all">Download all PNGs (3840×2160)</button> <span id="status" class="note"></span></div>
 <div id="charts"></div>
 </main>
 <script>
@@ -218,21 +219,33 @@ why and give each number's source.</p>
     return canvas;
   }
 
+  // In a claude.ai artifact, downloads go through its downloads capability; opened as a file, through a link.
+  var host;  // the downloads namespace (a promise), looked up at the first click
+  var status = document.getElementById('status');
   function save(c) {
-    var name = c.m.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    draw(c).toBlob(function (blob) {
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = name + '.png';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-    }, 'image/png');
+    var name = c.m.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.png';
+    if (host === undefined) host = window.claude && window.claude.use ? Promise.resolve(window.claude.use('downloads')).catch(function () { return null; }) : null;
+    return new Promise(function (done) { draw(c).toBlob(done, 'image/png'); }).then(function (blob) {
+      if (!host) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+        return;
+      }
+      return host.then(function (dl) {
+        if (!dl) { status.textContent = 'Downloads are not available in this view.'; return; }
+        return dl.save({ filename: name, data: blob }).then(function () { status.textContent = 'Saved ' + name; },
+          function (e) { status.textContent = name + ': ' + (e && e.code === 'declined' ? 'not saved' : (e && e.message) || 'not saved'); });
+      });
+    });
   }
 
   var charts = DATA.map(build).filter(Boolean);
   var root = document.getElementById('charts');
   charts.forEach(function (c) { root.appendChild(render(c)); });
   document.getElementById('all').addEventListener('click', function () {
-    charts.forEach(function (c, i) { setTimeout(function () { save(c); }, i * 400); });
+    charts.reduce(function (p, c) { return p.then(function () { return save(c); }); }, Promise.resolve());
   });
 })();
 </script>
