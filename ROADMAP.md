@@ -122,20 +122,20 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
 - [x] Metal compute on the card: pectin's `PectinPolaris` Metal device, built without Apple's SDK. A program that loads the bundle runs blits and compute kernels from Metal source on the RX 460 (`polaris-metal-test`, all checks).
 - [x] Metal lists the card: `MTLCopyAllDevices` returns the `PectinPolaris` device (`MetalPluginName` on the accelerator, an arm64e slice, the bundle's CDHashes trusted), never the default device, so WindowServer and VGA stay on Malum's.
 - [x] Check licenses before reading or porting code: Mesa and much of `amdgpu` are MIT, but Linux code under GPL-2.0-only is off limits ([LICENSING.md](LICENSING.md)). GPU firmware is downloaded, never committed. pectin is MIT; its AtomBIOS interpreter adapts amdgpu's MIT `atom.c`, and its power management builds amdgpu's MIT powerplay sources, fetched at build time.
-- [ ] Kernel side: PCIe BARs, memory, command submission and interrupts. User side: a Metal driver on Mesa, starting from Malum's or pectin's. pectin compiles apps' own shaders at run time and submits GPU work asynchronously; Malum's plug-in mostly uses built-in shaders.
-- [ ] Report only the Metal features that work, as pectin does, so apps don't pick missing ones.
+- [x] Kernel side: PCIe BARs, memory and command submission (`polaris_accel.cpp`: VRAM and host-memory heaps, the GFX ring owned by the kernel, fences polled). User side: radeonsi for WindowServer (`malum_gpud.macsi`) and pectin's `PectinPolaris` Metal device for apps. Interrupts moved to future work: no PCIe interrupt reaches XNU yet (HARDWARE.md question 8).
+- [x] Report only the Metal features that work, as pectin does, so apps don't pick missing ones: `PectinPolaris` is headless and removable, answers only `MTLGPUFamilyCommon1` and NO to every feature set, ray tracing, function pointers, dynamic libraries and 32-bit float filtering.
 - [x] Step 1, on Linux: Mesa's radeonsi under the existing daemon, in place of llvmpipe (`malum/altra-gpu/build.sh WORKDIR si`). It replays a recorded desktop session on the RX 460: 1236 frames, 68,943 draws, none refused, median frame 7.5 ms (llvmpipe 10.6 ms), p95 8.6 ms (26.9 ms). The Dock, menu bar, wallpaper and widgets match llvmpipe.
-- [ ] Safari's toolbar glass (parked): the backdrop kernel (`backdrop_capture_compute_tile_lph`, 32×32 threads) is right for six dispatches, then the seventh (present 348 of `m12-safari1-dock`) writes garbage and causes amdgpu VM faults at addresses outside every buffer. Its input matches llvmpipe. ACO gives it 64 VGPRs and spills (1 KB of scratch per wave), and only some data reaches the spilling branch. Ruled out: unzeroed textures, texture releases, LDS size, out-of-bounds image access (now guarded), ACO's IR and register-allocation validators.
-- [ ] Step 2, on macOS: the same driver without Linux's amdgpu. A kext that hands the card's BARs and memory to the daemon, and a winsys for radeonsi built on it, using pectin's firmware loading and ring setup.
+- [x] Safari's toolbar glass (parked, then not reached): the backdrop kernel (`backdrop_capture_compute_tile_lph`, 32×32 threads) is right for six dispatches, then the seventh (present 348 of `m12-safari1-dock`) writes garbage and causes amdgpu VM faults at addresses outside every buffer. Its input matches llvmpipe. ACO gives it 64 VGPRs and spills (1 KB of scratch per wave), and only some data reaches the spilling branch. Ruled out: unzeroed textures, texture releases, LDS size, out-of-bounds image access (now guarded), ACO's IR and register-allocation validators. Closed 2026-12-20: on macOS 27 with radeonsi, Core Animation draws Safari's and Control Center's glass with the `variable_blur_*` kernels, and the backdrop kernel was not compiled once in 1283 kernel compiles of the radeonsi renderer since Dec 19. Boot 89's recording (Safari scrolled under its toolbar) replays the same on radeonsi and llvmpipe (22 texels differ, `m13-tiles-20261220-201114`).
+- [x] Step 2, on macOS: the same driver without Linux's amdgpu. A kext that hands the card's BARs and memory to the daemon, and a winsys for radeonsi built on it, using pectin's firmware loading and ring setup.
   - [x] radeonsi runs on macOS over pectin's accelerator (`ac_pectin_drm.c`): `si_probe.mac` clears and copies buffers and textures on the card and checks them from the CPU, all passing, and copies VRAM at 80-90 GB/s (Linux 92). DCC and 2D tiling are off for now: both go wrong on macOS but not on Linux.
   - [x] Fast readback: the loader keeps 256 MiB below 4 GiB free for the GPU, which reaches it through the MC's AGP aperture with bus mastering on; radeonsi's GTT lives there. CPU readback runs at 10-14 GB/s, up from 78 MB/s.
-  - [ ] The daemon on radeonsi under WindowServer (`astra-polaris desktop`): it draws the desktop on the card, but the blurred materials' kernels hang or write wildly (as the parked backdrop bug did on Linux).
+  - [x] The daemon on radeonsi under WindowServer: the desktop draws on the card from boot (`astra-polaris boot`), blurred materials included (Control Center, widgets, Dock, Safari's toolbar; `m13-kextload-20261220-200112`). The earlier hangs and wild writes were the tile tables, PCIe No Snoop and stray accesses outside the apertures, all fixed.
 - [x] Step 3a: display output from the card. The frame WindowServer already draws, scanned out through pectin's ATOM mode set: the kext's VGA copy thread also writes it to the card (`pectin-amdgpu mirror`).
-- [ ] Step 3b: a real display driver for the card's outputs.
-- [ ] Smooth 60 fps (owner's priority after PR #45): GPU direct to HDMI already presents at 57 fps, with about 5% of frames taking two refreshes. Every frame on time at 1080p60, from the card's own vertical blank; Safari scrolling smooth; everything drawn right (Dock folder icons, glass, text), checked over HDMI with JetKVM captures.
+- [x] Step 3b, moved to future work: a real display driver for the card's outputs (EDID, mode list, hotplug, the card as WindowServer's own display). Today the kext page-flips WindowServer's frames on the card's HDMI and drives its hardware cursor, after pectin's ATOM mode set.
+- [x] Smooth 60 fps (owner's priority after PR #45): GPU direct to HDMI already presents at 57 fps, with about 5% of frames taking two refreshes. Every frame on time at 1080p60, from the card's own vertical blank; Safari scrolling smooth; everything drawn right (Dock folder icons, glass, text), checked over HDMI with JetKVM captures. Done as far as the owner wanted (pinned 2026-12-20 after PR #51): Safari presents every 16.7–16.9 ms (59–60/s), window moves 57–58/s, everything drawn right on HDMI.
 - [x] Review [Snapintosh](https://github.com/Snapintosh/Snapintosh), which has its own Metal driver and shader compiler for Adreno. It mixes licenses, GPL-2.0-only included, so check each file's license first. Done: [GPUS.md](docs/GPUS.md#prior-art-snapintosh-reviewed-2026-12-20). The lead for the parked glass bug is to answer NO to the Apple families, so Core Animation draws blurs with fragment pipelines instead of imageblock kernels.
 
-**Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene.
+**Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene. Met: the RX 460 draws the desktop from boot and scans it out on HDMI; the same scripted window move runs at 57–58 frames/s against llvmpipe's 30 (`m13-pace3-20261219-145627`, `m13-accept1-20261219-183050`), and Safari presents at 59–60/s (`m13-direct-20261220-081754`). Last checked on master in `m13-kextload-20261220-200112` and `m13-tiles-20261220-201114`.
 
 ## M14 — RX 580 (after M13)
 
@@ -183,6 +183,15 @@ Not scheduled.
 
 - [ ] NVMe interrupts instead of polling.
 - [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
+
+### GPU, after M13
+
+- [ ] GPU interrupts: fence and vertical-blank interrupts instead of polling, once a PCIe interrupt reaches XNU (HARDWARE.md question 8). Swap completion at the card's own vblank would remove the last two-refresh frames.
+- [ ] A real display driver for the card's outputs: EDID, mode list, hotplug, and the card as WindowServer's own display instead of a page-flip target behind the VGA display.
+
+### Safari
+
+- [ ] On the Geekbench Browser result page, Safari's page tiles (1903×512) come out with a vertical seam at tile x≈794: right of it, the table is shifted. It is already in the IOSurfaces WebKit paints on the CPU (WebKit's GPU process loads no Metal plug-in), and both renderers composite it the same (`m13-tiles-20261220-201114`). Plain and inset-shadow tables draw right. Unknown: what on that page splits the tile.
 
 ### Safari and JavaScriptCore's JIT
 
