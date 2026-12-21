@@ -5,6 +5,7 @@
  * Both follow Malum's display_bcm2712.cpp and malum_v3d_service.cpp. iomfb_pi5.cpp does the display's protocol. */
 
 #include "iomfb_pi5.hpp"
+#include "kext_lock_altra.hpp"
 #include "polaris_accel.hpp"
 #include "vma2_kpi.hpp"
 
@@ -15,7 +16,6 @@ namespace {
 constexpr uint32_t kObjectSize = 0x400u; /* larger than IOGPU (0x338), IOUserClient and IOService */
 constexpr uint32_t kCommandLineOffset = 0x6Cu; /* in boot_args, as in pack_altra.py */
 constexpr uint32_t kVideoOffset = 40u;
-constexpr uintptr_t kOSKextLockVa = 0xfffffe000ac7cb08ULL; /* see nvme_bcm2712.cpp */
 
 struct Video { /* boot_args.Video, filled in by our loader */
     uint64_t base, display, row_bytes, width, height, depth;
@@ -31,17 +31,7 @@ OSObject *no_alloc(const OSMetaClass *) noexcept {
 }
 void keep(void *) noexcept {}
 
-/* Loading kexts takes OSKext's lock before OSMetaClass's; registering a class does the opposite. Take OSKext's first. */
-class KextLock {
-public:
-    KextLock() noexcept : lock_(*reinterpret_cast<IORecursiveLock *const *>(kOSKextLockVa)) {
-        kpi_IORecursiveLockLock(lock_);
-    }
-    ~KextLock() { kpi_IORecursiveLockUnlock(lock_); }
-
-private:
-    IORecursiveLock *lock_;
-};
+using altra::KextLock;
 
 bool add_class(CustomMetaClass &meta, const char *name, const OSMetaClass *super) noexcept {
     KextLock lock;

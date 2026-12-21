@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "polaris_accel.hpp"
+#include "kext_lock_altra.hpp"
 
 using namespace ravyn;
 
@@ -351,6 +352,9 @@ void model_name(char *out, uint16_t device, uint8_t revision) {
 }
 
 bool prepare(Accel *a, bool gpu) {
+    // IOAccelerator's metaclass is built when IOGraphicsFamily loads; registering before that panicked in addInstance.
+    if (kpi_OSKextLoadKextWithIdentifier("com.apple.iokit.IOGraphicsFamily") != 0) return false;
+    altra::KextLock lock;
     auto *mod = kpi_OSMetaClass_preModLoad("com.apple.driver.FairPlayIOKit");
     if (!mod) return false;
     const bool ok = a->svc.init("PectinPolarisAccelerator", gpu ? &kpi_gMetaClass_IOGPU : &kpi_gMetaClass_IOAccelerator,
