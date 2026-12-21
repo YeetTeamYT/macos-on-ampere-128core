@@ -208,6 +208,8 @@ Not scheduled.
 
 ### Safari and JavaScriptCore's JIT
 
+- [ ] Rosetta 2. With Apple's runtime installed, every x86_64 exec hangs on the Altra, even with the cryptex (`sync2-1`..`3`), and twice the xHCI died right after. A suspect is Malum's binding of translated threads to CPU 3. The EL2 gate stays off until then (`MALUM_EL2_ROSETTA_AIDR=1` turns it on). The test image still has the cryptex in `Preboot/Cryptexes/Rosetta` and the runtime in `/var/root/rosetta-off`.
+- [ ] `usb_ethernet` can stop sending (`sync2-4`: "received 200, sent 7"); restarting it fixes it. Find why, or restart it when the send count stalls.
 - [x] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 - [x] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 
