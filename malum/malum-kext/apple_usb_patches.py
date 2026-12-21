@@ -83,6 +83,10 @@ BRANCH_PATCHES = (
                 "ravyn_apple_usb_dmabuf_segment_hook"),
 )
 
+ALTRA_HOOKS = frozenset(f"ravyn_apple_usb_{name}" for name in (
+    "cfg_read32", "cfg_write32", "cfg_read16", "cfg_write16", "cfg_read8", "cfg_write8", "resolve_irq",
+    "xhcipci_start_hook"))
+
 GOT_PATCHES = (
     GotPatch(XHCI, OUTPUT_HOST64, "ravyn_apple_usb_output_host64"),
     GotPatch(XHCI, GET_PHYSICAL_ADDRESS, "ravyn_apple_usb_get_physical_address"),
@@ -209,14 +213,15 @@ def check_perfop_noop(kc: bytes, perform_operation: int) -> None:
 
 
 def apply(kc: bytearray, ref: bytes, syms: dict[str, int], set_spec: int, kext_syms: dict[str, int],
-          rx_lo: int, rx_hi: int) -> list[str]:
+          rx_lo: int, rx_hi: int, altra: bool = False) -> list[str]:
     """Patch kc in place. ref is the unmodified reference kernelcache, used for the layout check."""
     check_iodmacommand_layout(ref, set_spec, syms["__ZN12IODMACommand7prepareEyybb"])
     check_pcidevice_layout(ref, syms[RESOLVE_LEGACY], syms[SET_DEVICE_INTERRUPTS])
     check_perfop_noop(ref, syms[PERFORM_OPERATION])
     log: list[str] = []
 
-    for p in BRANCH_PATCHES:
+    # Altra's PCIe is cache-coherent and its DMA addresses are physical, so only the bridge needs patching.
+    for p in (b for b in BRANCH_PATCHES if not altra or b.hook in ALTRA_HOOKS):
         site = set_spec if p.target == SET_SPECIFICATION else syms[p.target]
         hook = kext_syms[p.hook]
         cur = u32(kc, site)
@@ -226,7 +231,7 @@ def apply(kc: bytearray, ref: bytes, syms: dict[str, int], set_spec: int, kext_s
         struct.pack_into("<I", kc, site - VIRT_BASE, enc_b(site, hook))
         log.append(f"b  {site:#x} -> {p.hook}")
 
-    for p in GOT_PATCHES:
+    for p in () if altra else GOT_PATCHES:
         want, wrapper = syms[p.imported], kext_syms[p.wrapper]
         hits = [s for s in got_slots(kc, p.bundle)
                 if struct.unpack_from("<Q", kc, s - VIRT_BASE)[0] in (want, wrapper)]

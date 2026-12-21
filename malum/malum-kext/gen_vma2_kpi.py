@@ -461,6 +461,11 @@ REQUIRED_KPIS: list[tuple[str, str]] = [
     ("kpi_gMetaClass_AppleSDXC", "__ZN9AppleSDXC10gMetaClassE"),
     ("kpi_gMetaClass_AppleSDXCSlot", "__ZN13AppleSDXCSlot10gMetaClassE"),
     ("kpi_gMetaClass_IOPCIDevice", "__ZN11IOPCIDevice10gMetaClassE"),
+    # Altra additions, last so the synthetic KPI addresses of the entries above stay as upstream's
+    ("kpi_SecureDTLookupEntry", "_SecureDTLookupEntry"),
+    ("kpi_SecureDTGetProperty", "_SecureDTGetProperty"),
+    ("kpi_IORegistryEntry_getProperty", "__ZNK15IORegistryEntry11getPropertyEPKc"),
+    ("kpi_IOSurface_getUnlockSeed", "__ZNK9IOSurface13getUnlockSeedEv"),
 ]
 
 

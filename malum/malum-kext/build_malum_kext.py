@@ -331,10 +331,14 @@ def main() -> None:
     ap.add_argument("--apple-usb", action="store_true",
                     help="Hand the RP1 xHCI controllers to Apple's USB stack (docs/APPLE-USB-STACK.md); "
                          "the boot image also needs apple_usb_dt.py")
+    ap.add_argument("--altra", action="store_true", help="Ampere Altra: the NVMe driver, Apple's USB stack and the display")
     ap.add_argument("--brk-test-ro", action="store_true",
                     help="Keep .rodata in RX and fill the FairPlayIOKit RO slot with BRK #0x4d4c "
                          "to prove the RO slot is dead on hardware")
     args = ap.parse_args()
+    sources = ["nvme_bcm2712.cpp", "usb_altra.cpp", "gpu_pci_altra.cpp", "polaris_accel.cpp", "iomfb_pi5.cpp", "graphics_altra.cpp",
+               "sysinfo_altra.cpp", "malum_pi5_entry.cpp", "nvme_smart_uc.cpp", "boot_device.cpp", "osmetaclass_lock.cpp",
+               "trap_census.cpp", "status_bcm2712.cpp"] if args.altra else SOURCES
 
     if args.synthetic_kpi and not args.compile_only:
         raise SystemExit(
@@ -397,8 +401,10 @@ def main() -> None:
         "-Werror",
         f"-I{here}",
         f"-I{build}",
+        # XNU owns x18: it can change at any interrupt or page fault.
+        *(["-DTARGET_ALTRA", "-ffixed-x18"] if args.altra else []),
     ]
-    for src_name in SOURCES:
+    for src_name in sources:
         obj = build / (Path(src_name).stem + ".o")
         opt = opt_flag_for_source(src_name)
         subprocess.run([*cflags, opt, "-c", str(here / src_name), "-o", str(obj)], check=True)
@@ -412,7 +418,7 @@ def main() -> None:
     elf_path = build / elf_name
     subprocess.run(
         ["ld.lld", "-T", str(ld_path), "--gc-sections", "-z", "max-page-size=16384",
-         "-u", "ravyn_hv_vmm_present_hook",
+         *([] if args.altra else ["-u", "ravyn_hv_vmm_present_hook"]),  # Pi 5 Bluetooth's hook
          *[str(o) for o in objs], "-o", str(elf_path)],
         check=True,
     )
@@ -469,7 +475,7 @@ def main() -> None:
             f"ERROR: ravyn_trap_census_abi at {syms['ravyn_trap_census_abi']:#x}, "
             f"the EL1 shim expects it at {KEXT_RW_VA:#x}"
         )
-    vmm_hook_va = syms["ravyn_hv_vmm_present_hook"]
+    vmm_hook_va = syms.get("ravyn_hv_vmm_present_hook")
 
     validate_region_sizes(len(ro_bytes), ro_span, len(rx_bytes), rx_span, rw_span)
 
@@ -512,25 +518,26 @@ def main() -> None:
 
     # Patch sysctl_hv_vmm_present -> ravyn_hv_vmm_present_hook (no-op unless malum_bt=1)
     vmm_target_va = gen_vma2_kpi.find_sysctl_hv_vmm_present(ref, kc_syms)
-    vmm_off = vmm_target_va - VIRT_BASE
-    cur_vmm = struct.unpack_from("<I", kc, vmm_off)[0]
-    new_vmm = enc_b(vmm_target_va, vmm_hook_va)
-    cur_is_kext_b = False
-    if (cur_vmm & 0xfc000000) == 0x14000000:
-        imm26 = cur_vmm & 0x3ffffff
-        if imm26 & (1 << 25):
-            imm26 -= (1 << 26)
-        cur_target = vmm_target_va + (imm26 << 2)
-        cur_is_kext_b = KEXT_RX_VA <= cur_target < KEXT_RX_VA + KEXT_RX_MAX
-    if cur_vmm not in (0xD503237F, 0xD503245F, new_vmm) and not cur_is_kext_b:
-        raise RuntimeError(f"Unexpected instruction at sysctl_hv_vmm_present {vmm_target_va:#x}: {cur_vmm:#010x}")
-    struct.pack_into("<I", kc, vmm_off, new_vmm)
+    if not args.altra:
+        vmm_off = vmm_target_va - VIRT_BASE
+        cur_vmm = struct.unpack_from("<I", kc, vmm_off)[0]
+        new_vmm = enc_b(vmm_target_va, vmm_hook_va)
+        cur_is_kext_b = False
+        if (cur_vmm & 0xfc000000) == 0x14000000:
+            imm26 = cur_vmm & 0x3ffffff
+            if imm26 & (1 << 25):
+                imm26 -= (1 << 26)
+            cur_target = vmm_target_va + (imm26 << 2)
+            cur_is_kext_b = KEXT_RX_VA <= cur_target < KEXT_RX_VA + KEXT_RX_MAX
+        if cur_vmm not in (0xD503237F, 0xD503245F, new_vmm) and not cur_is_kext_b:
+            raise RuntimeError(f"Unexpected instruction at sysctl_hv_vmm_present {vmm_target_va:#x}: {cur_vmm:#010x}")
+        struct.pack_into("<I", kc, vmm_off, new_vmm)
 
-    if args.apple_usb:
+    if args.apple_usb or args.altra:
         import apple_usb_patches
         set_spec = gen_vma2_kpi.find_iodmacommand_set_specification(ref, kc_syms)
         for line in apple_usb_patches.apply(kc, ref, kc_syms, set_spec, syms,
-                                            KEXT_RX_VA, KEXT_RX_VA + KEXT_RX_MAX):
+                                            KEXT_RX_VA, KEXT_RX_VA + KEXT_RX_MAX, args.altra):
             print(f"[PI5-KEXT] apple-usb {line}")
         layout = {"msi_frame_va": hex(syms["ravyn_apple_usb_msi_frame"])}
         (build / "apple_usb.json").write_text(json.dumps(layout, indent=2) + "\n")
@@ -539,7 +546,7 @@ def main() -> None:
     args.kc_out.write_bytes(kc)
     print(
         f"[PI5-KEXT] Injected into {args.kc_out} | hook {HOOK_BL_VA:#x} -> {entry_va:#x} | "
-        f"vmm_hook {vmm_target_va:#x} -> {vmm_hook_va:#x}"
+        + (f"vmm_hook {vmm_target_va:#x} -> {vmm_hook_va:#x}" if vmm_hook_va else "")
     )
 
 

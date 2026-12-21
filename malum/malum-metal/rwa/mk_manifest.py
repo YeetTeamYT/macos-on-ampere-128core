@@ -1,5 +1,7 @@
 import os, re, sys, struct
 cap, lldir, out = sys.argv[1:4]
+# spec files are written whole; the index's "c" lines of two threads can interleave
+files_first = "--files-first" in sys.argv[4:]
 idx = os.path.join(cap, "index.txt")
 maps = {}
 def name_map(base):
@@ -78,6 +80,7 @@ for fn in os.listdir(cap):
         ix = int(key) if kind == "index" else nm.get(key)
         if ix is None: continue
         args.append("%d=%s" % (ix, encode(t, v.split(","))))
+    if files_first and args: specs[name] = (base, args)
     specs.setdefault(name, (base, args))
 # A PSO can reference a function created without function constants; the capture
 # logs those as fn records and has no named spec file for them.

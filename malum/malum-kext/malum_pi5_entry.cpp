@@ -10,6 +10,14 @@
  *   - Proceeds straight into _IOFindBSDRoot() so APFS mounts the root volume cleanly!
  */
 
+#ifdef TARGET_ALTRA
+/* Altra build: the NVMe driver, always on, and the desktop's display with boot-arg altra_desktop=1. */
+#include "nvme_bcm2712.hpp"
+#include "trap_census.hpp"
+#include "vma2_kpi.hpp"
+void altra_start_graphics() noexcept; /* graphics_altra.cpp */
+void altra_publish_sysinfo() noexcept; /* sysinfo_altra.cpp */
+#else
 #include "apple_usb.hpp"
 #include "bluetooth_cyw43455.hpp"
 #include "boot_device.hpp"
@@ -36,6 +44,7 @@
 #include "vc_mailbox.hpp"
 #include "led_bcm2712.hpp"
 #include "vma2_kpi.hpp"
+#endif
 
 /* -mstrict-align (build_malum_kext.py) makes clang call these for struct copies and initializers it
  * cannot prove aligned. Volatile byte access keeps clang from turning the loops back into calls. */
@@ -81,6 +90,7 @@ __asm__(".text\n"
         "  ldp x29, x30, [sp], #16\n"
         "  ret\n");
 
+#ifndef TARGET_ALTRA
 /* The platform device already exists at bsd_init. Replace only the public
  * OSString. The device tree and the platform UUID keep their original values. */
 static void publish_board_serial() noexcept {
@@ -96,6 +106,7 @@ static void publish_board_serial() noexcept {
     if (dev) kpi_OSObject_release(reinterpret_cast<ravyn::OSObject *>(dev));
     ravyn::klog("[RAVYN-ID] Pi serial=%s IOPlatformSerialNumber=%s\n", serial, ok ? "published" : "failed");
 }
+#endif
 
 extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootNameSize, uint32_t *rootDev,
                                               uint32_t *flags) {
@@ -103,6 +114,15 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
     static bool s_pi5_active = false;
     if (!s_initialized) {
         s_initialized = true;
+#ifdef TARGET_ALTRA
+        if (!ravyn::nvme::register_nvme()) ravyn::klog("[ALTRA-NVME] no NVMe disk\n");
+        altra_publish_sysinfo();
+        int desktop = 0;
+        if (kpi_PE_parse_boot_argn("altra_desktop", &desktop, sizeof(desktop)) && desktop == 1) altra_start_graphics();
+        /* Before the root mounts: the EL1 shim's corecrypto flag, and the opt-in census (malum_trapstat=1). */
+        (void)ravyn::trap_census::configure_shim();
+        (void)ravyn::trap_census::start();
+#else
         int is_pi5 = 0;
         if (kpi_PE_parse_boot_argn("ravyn_pi5", &is_pi5, sizeof(is_pi5)) && is_pi5 == 1) {
             s_pi5_active = true;
@@ -224,15 +244,18 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
                         ms_usb, ms_wifi, ms_pwr);
             ravyn::klog("[RAVYN-PI5] BCM2712 hardware bring-up complete -> entering IOFindBSDRoot\n");
         }
+#endif
     }
     const int status = kpi_IOFindBSDRoot(rootName, rootNameSize, rootDev, flags);
     if (s_pi5_active) {
+#ifndef TARGET_ALTRA
         if (rootName && rootNameSize) {
             const uint64_t root_id = ravyn::bootdev::root_resolved(rootName);
             if (status == 0) ravyn::bootdev::publish_boot_uuid(root_id);
         }
         ravyn::usb_stor::root_device_resolved();
         ravyn::sdhci::root_device_resolved();
+#endif
         ravyn::nvme::root_device_resolved();
     }
     return status;

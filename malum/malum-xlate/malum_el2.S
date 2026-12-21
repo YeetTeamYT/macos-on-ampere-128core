@@ -2,6 +2,14 @@
 .section .text.boot, "ax"
 .global _start
 _start:
+#ifdef TARGET_ALTRA
+    /* x0 = struct malum_handoff. Position-independent: the stack lives in .bss. */
+    mov x19, x0
+    mov x10, xzr
+    adrp x1, el2_stack_top
+    add  x1, x1, :lo12:el2_stack_top
+    mov  sp, x1
+#else
     mrs x10, mpidr_el1
     and x10, x10, #0xff
 
@@ -10,6 +18,7 @@ _start:
     ldr x0, =0x4007f000
     lsl x1, x10, #14
     sub sp, x0, x1
+#endif
 
     /* Install EL2 vector table on EVERY CPU */
     adr x0, el2_vectors
@@ -34,6 +43,9 @@ _start:
     stp  xzr, xzr, [x0], #16
     b    3b
 4:
+#ifdef TARGET_ALTRA
+    mov x0, x19
+#endif
     bl el2_main
 2:  wfe
     b 2b
@@ -147,6 +159,20 @@ el2_unhandled:
 
 .global el2_secondary_trampoline
 el2_secondary_trampoline:
+#ifdef TARGET_ALTRA
+    /* Entered at EL2 from the firmware's PSCI_CPU_ON (x0 = redistributor index) */
+    adrp x1, el2_cpu_stacks
+    add  x1, x1, :lo12:el2_cpu_stacks
+    add  x2, x0, #1
+    add  x1, x1, x2, lsl #12
+    mov  sp, x1
+    adr  x1, el2_vectors
+    msr  vbar_el2, x1
+    isb
+    bl   el2_secondary_main
+8:  wfe
+    b 8b
+#else
     /* Entered directly at EL2 from PSCI_CPU_ON (x0 = cpu_id) */
     mov x10, x0
     ldr x1, =0x4007f000
@@ -159,6 +185,7 @@ el2_secondary_trampoline:
     bl el2_secondary_main
 9:  wfe
     b 9b
+#endif
 
 .global enter_el1_kernel
 enter_el1_kernel:
@@ -172,3 +199,12 @@ enter_el1_kernel:
     mov x3, xzr
     isb
     eret
+
+#ifdef TARGET_ALTRA
+.section .bss
+.balign 16
+    .space 16384
+el2_stack_top:
+el2_cpu_stacks: /* 4 KiB for each of MAX_CPUS */
+    .space 128 * 4096
+#endif

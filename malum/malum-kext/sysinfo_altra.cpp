@@ -20,7 +20,8 @@ void publish_production_status() {
         klog("[ALTRA-SYSINFO] malum_devfused=1: effective-production-status-ap left as booted\n");
         return;
     }
-    OSObject *chosen = kpi_IORegistryEntry_fromPath("IODeviceTree:/chosen", nullptr, nullptr, nullptr, nullptr);
+    OSObject *chosen =
+        reinterpret_cast<OSObject *>(kpi_IORegistryEntry_fromPath("IODeviceTree:/chosen", nullptr, nullptr, nullptr, nullptr));
     const uint32_t production = 1u;
     OSData *value = kpi_OSData_withBytes(&production, sizeof(production));
     const bool ok = chosen && value && kpi_IORegistryEntry_setPropObj(chosen, "effective-production-status-ap", obj(value));
