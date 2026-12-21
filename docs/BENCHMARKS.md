@@ -44,19 +44,23 @@ Runs: `bench-mem-macos64-20261220-2154-v2`, `bench-mem-linux128-20261220-2125-v2
 
 `bench/io/disk.c` through `bench/io/disk-suite.sh` on the same 64 GiB partition of the Toshiba KXG60ZNV1T02 (partition 7, "bench"): Linux `/dev/nvme0n1p7` with `O_DIRECT`, macOS `/dev/rdisk0s7` with `F_NOCACHE`. Each thread keeps one request in flight; the suite first writes the whole 32 GiB span it tests. The drive is PCIe Gen3 x4, but its adapter links at x1 (`LnkSta: Speed 8GT/s, Width x1 (downgraded)`), about 985 MB/s at most.
 
-| Test (30 s each) | Linux | macOS |
-|---|---|---|
-| Sequential read, 1 MiB, 4 threads | 905.5 MB/s | 701.9 MB/s |
-| Sequential write, 1 MiB, 4 threads | 876.2 MB/s | 761.7 MB/s |
-| Random read, 4 KiB, 1 thread | 7638 IOPS (131 µs) | 8496 IOPS (118 µs) |
-| Random read, 4 KiB, 32 threads | 203483 IOPS | 8300 IOPS |
-| Random write, 4 KiB, 1 thread | 34878 IOPS (29 µs) | 28476 IOPS (35 µs) |
-| Random write, 4 KiB, 32 threads | 204258 IOPS | 24227 IOPS |
+| Test (30 s each) | Linux | macOS, one command at a time | macOS, 63 in flight |
+|---|---|---|---|
+| Sequential read, 1 MiB, 4 threads | 905.5 MB/s | 701.9 MB/s | **893.6 MB/s** |
+| Sequential write, 1 MiB, 4 threads | 876.2 MB/s | 761.7 MB/s | **877.1 MB/s** |
+| Random read, 4 KiB, 1 thread | 7638 IOPS (131 µs) | 8496 IOPS (118 µs) | **10618 IOPS (94 µs)** |
+| Random read, 4 KiB, 32 threads | 203483 IOPS | 8300 IOPS | **167796 IOPS** |
+| Random write, 4 KiB, 1 thread | 34878 IOPS (29 µs) | 28476 IOPS (35 µs) | **55312 IOPS (18 µs)** |
+| Random write, 4 KiB, 32 threads | 204258 IOPS | 24227 IOPS | **203360 IOPS** |
 
-Runs: `bench-disk-linux-20261220-2120`, `bench-disk-macos64-20261220-2150` (boot `bench-disk-20261220-214419`).
+Runs: `bench-disk-linux-20261220-2120`; `bench-disk-macos64-20261220-2150` (boot `bench-disk-20261220-214419`); `bench-disk-macos64-20261220-2245-snoop` (boot `nvme-snoop1-20261220-223549`).
 
-- **macOS handles one request at a time.** The NVMe driver (from Malum) has one I/O queue and polls each command to completion, so 32 threads get what one gets, and 1 MiB transfers lose 15–20% to the gaps between commands. One request at a time, macOS is as fast as Linux, or faster for reads, since polling skips the interrupt. Interrupts and several commands in flight are on ROADMAP ("NVMe interrupts instead of polling").
-- **An x4 adapter:** Linux saturates the x1 link (906 MB/s of about 985), so x4 would raise sequential throughput up to the drive's own limit (about 3 GB/s for the XG6 series, by Toshiba's data sheet; not measured here), and many-thread random I/O with it. macOS, which today reaches 700–760 MB/s, would only gain once its driver keeps several commands in flight. Worth it for Linux now; for macOS after the driver work.
+- **The driver used to handle one request at a time.** Malum's driver held one lock across each command and its polled wait, so 32 threads got what one got. Now (Altra build only) each command takes one of 63 slots, with its own command ID and PRP list; the lock covers only slot state, submission and reaping, and every waiting thread reaps completions for all, so no interrupt is needed. A request keeps up to 16 of its commands in flight. That alone gave 893 MB/s and 99237 random-read IOPS at 32 threads (`bench-disk-macos64-20261220-2225-q`).
+- **No cache maintenance.** The Altra's PCIe snoops the CPU caches for requests without the No Snoop attribute (boot 23), and the drive's DevCtl Enable No Snoop is off (0x2020; the driver clears it anyway, and keeps cache maintenance if it won't clear). Dropping the per-request kernel mapping and cache clean took 32-thread random reads from 99237 to 167796 IOPS and one-thread writes from 40826 to 55312.
+- **One request at a time, macOS is now faster than Linux:** polling answers sooner than an interrupt.
+- **Checked:** `disk DEVICE verify` writes a block, dirties the buffer in the CPU cache, reads it back and compares, on each thread's own blocks: 0 wrong of about 1.2 million blocks per run at 4 KiB × 32 threads, 1 MiB × 8 and 132 KiB × 16, with and without cache maintenance (`bench-verify-macos-20261220-2230-q1`, `-2244-snoop`). A 4 GiB random file written, reread and copied through APFS kept its SHA-256 (`bench-apfs-verify-20261220-2247-snoop`).
+- **Still behind Linux:** random reads at 32 threads (82%). Every waiting thread spins and takes one lock to reap; a single reaper, or interrupts, would cut that contention.
+- **An x4 adapter:** both systems now fill the x1 link sequentially (about 985 MB/s at most), so x4 would raise sequential throughput toward the drive's own limit (about 3 GB/s for the XG6 series, by Toshiba's data sheet; not measured here), and random I/O with it. Worth it for both.
 
 ### Charts
 

@@ -163,7 +163,7 @@ llama.cpp already runs on the RX 460 through Metal (`PectinPolaris`), slower tha
 
 ## Later — Benchmarks (owner's request, once things are stable)
 
-- [x] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1. Linux fills the x1 link; macOS handles one request at a time. x4 helps Linux now, macOS after NVMe interrupts and more commands in flight ([BENCHMARKS.md](docs/BENCHMARKS.md#nvme)).
+- [x] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1. Both fill the x1 link now that macOS keeps up to 63 commands in flight, so x4 helps both ([BENCHMARKS.md](docs/BENCHMARKS.md#nvme)).
 - [x] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores. Both peak at 32 threads: 172.5 GB/s macOS, 168.6 GB/s Linux ([BENCHMARKS.md](docs/BENCHMARKS.md#memory-bandwidth)).
 - [x] Before the Geekbench runs, make uploads work. Project Malum fixed this upstream in `b576465` ("kext: en0 is the primary interface; report shipping silicon in /chosen"); take the same two changes into `malum/` and record them in malum/README.md:
   - The network interface macOS uses (en0 here, the AX88179 through `usb_ethernet`) sets `IOPrimaryInterface`. Apps find the machine's MAC address that way, and Geekbench hashes it into `system_uuid`, which was being uploaded empty.
@@ -181,7 +181,8 @@ Not scheduled.
 
 ### From M7
 
-- [ ] NVMe interrupts instead of polling.
+- [x] NVMe: several commands in flight (63), polled by the waiting threads; no cache maintenance with No Snoop off. One request at a time macOS beats Linux; 32-thread random reads reach 82% of Linux's.
+- [ ] NVMe interrupts instead of polling, or one reaper instead of every waiter, for the rest of the 32-thread random reads.
 - [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
 
 ### GPU, after M13

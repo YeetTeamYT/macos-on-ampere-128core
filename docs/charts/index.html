@@ -92,13 +92,13 @@ why and give each number's source.</p>
       notes: 'bench/io/mem.c, the same source built for Linux and macOS, best of 10 at the best thread count ' +
              '(32 on the Altra, 1 on the Pi 5). Eight channels of DDR4-3200: 204.8 GB/s peak.' },
     { title: 'NVMe Sequential Read (1 MiB)', unit: 'MB/s', only: ['m128linux', 'm128macos'],
-      values: { m128linux: 905.5, m128macos: 701.9 },
+      values: { m128linux: 905.5, m128macos: 893.6 },
       notes: 'bench/io/disk.c, the same Toshiba KXG60ZNV1T02 partition from both systems, 4 threads. The drive ' +
              'links at PCIe Gen3 x1 through its adapter: about 985 MB/s at most.' },
     { title: 'NVMe Random Read (4 KiB, 32 threads)', unit: 'IOPS', only: ['m128linux', 'm128macos'],
-      values: { m128linux: 203483, m128macos: 8300 },
-      notes: 'bench/io/disk.c, same drive and partition, 32 threads with one request each. macOS\'s driver (from Malum) ' +
-             'has one I/O queue and polls each command to completion, so it handles one request at a time.' }
+      values: { m128linux: 203483, m128macos: 167796 },
+      notes: 'bench/io/disk.c, same drive and partition, 32 threads with one request each. macOS\'s driver ' +
+             'keeps up to 63 commands in flight and polls for them (before this change, one: 8,300 IOPS).' }
   ];
 
   var SOURCE = 'Data: github.com/geerlingguy/macos-on-ampere (docs/BENCHMARKS.md), sbc-reviews, top500-benchmark';
