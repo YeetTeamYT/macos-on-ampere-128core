@@ -28,16 +28,7 @@ static volatile uint32_t *ctx_fpsr(arm_saved_state64_t *ss) { return (volatile u
 /* shim_translate's dispatch for these words (malum_el1_shim.c); -1 when it is none of them */
 static int fp_emulate(arm_saved_state64_t *ss, uint32_t w) {
     *(uint32_t *)((uint8_t *)ss + CTX_NEON_FLAVOR_OFF) = ARM_NEON_SAVED_STATE64;
-    if ((w & 0xfffffc00u) == 0x1e7e0000u) {
-        uint64_t qv[2];
-        uint32_t zflag = 0u, fl = 0u;
-        read_qreg(ss, (w >> 5) & 31u, qv);
-        const uint32_t res = fjcvtzs_core(qv[0], &zflag, &fl);
-        set_reg(ss, w & 31u, (uint64_t)res);
-        ss->cpsr = (ss->cpsr & ~0xf0000000u) | (zflag ? 0x40000000u : 0u);
-        *ctx_fpsr(ss) |= fl;
-        return SHIM_HANDLED;
-    }
+    if ((w & 0xfffffc00u) == 0x1e7e0000u) return fjcvtzs_emulate(ss, w);
     if ((w & 0xff000000u) == 0xce000000u && sha3_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
     if (frint_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
     return -1;
@@ -115,9 +106,11 @@ def ref_frint(bits, dbl, n, rmode, fz):
     return (sign * sbit if i == 0 else encode(i, dbl)), flags
 
 
-def ref_fjcvtzs(bits):
+def ref_fjcvtzs(bits, fz=False):
     """FJCVTZS: (Wd, Z, fpsr flags)."""
     kind, sign, value = unpack(bits, True)
+    if kind == "denorm" and fz:
+        return 0, int(sign == 0), IDC
     if kind in ("nan", "inf"):
         return 0, 0, IOC
     if kind == "zero":
@@ -200,8 +193,6 @@ class El1SimdTest(unittest.TestCase):
                         want.append(ref_frint(bits, dbl, 64 if n64 else 32, rmode if x else 3, fz))
         for (rc, fpsr, _, _, q), (bits, flags), (word, fpcr, regs) in zip(self.run_words(cases), want, cases):
             with self.subTest(word=hex(word), fpcr=hex(fpcr), input=hex(regs[2][0])):
-                if fpcr >> 24 & 1 and unpack(regs[2][0] & (M64 if word >> 22 & 1 else 0xFFFFFFFF), word >> 22 & 1)[0] == "denorm":
-                    continue  # Malum ignores FPCR.FZ here (macOS runs with it clear); FZ flushes to zero with IDC
                 self.assertEqual(rc, 0)
                 self.assertEqual(q[2], (bits, 0))  # the rest of the register is cleared
                 self.assertEqual(fpsr, flags)
@@ -241,13 +232,11 @@ class El1SimdTest(unittest.TestCase):
 
     def test_fjcvtzs(self):
         rng = random.Random(3)
-        bits = interesting(1, rng)
-        cases = [(0x1E7E0000 | 4 << 5 | 9, 0, {4: (b, rng.getrandbits(64))}) for b in bits]
-        for (rc, fpsr, cpsr, x, _), b in zip(self.run_words(cases), bits):
-            wd, z, flags = ref_fjcvtzs(b)
-            with self.subTest(input=hex(b)):
-                if -(2 ** 31) - 1 < (unpack(b, True)[2] or 0) < -(2 ** 31):
-                    continue  # Malum gives IOC; truncated to -2^31 it fits, so FPToFixedJS gives IXC
+        bits = [(b, fz) for b in interesting(1, rng) for fz in (0, 1)]
+        cases = [(0x1E7E0000 | 4 << 5 | 9, fz << 24, {4: (b, rng.getrandbits(64))}) for b, fz in bits]
+        for (rc, fpsr, cpsr, x, _), (b, fz) in zip(self.run_words(cases), bits):
+            wd, z, flags = ref_fjcvtzs(b, fz)
+            with self.subTest(input=hex(b), fz=fz):
                 self.assertEqual(rc, 0)
                 self.assertEqual(x[9], wd)
                 self.assertEqual(cpsr >> 28, 4 if z else 0)

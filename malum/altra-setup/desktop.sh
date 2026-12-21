@@ -34,31 +34,8 @@ for agent in com.apple.imagent com.apple.accessibility.axassetsd com.apple.intel
   launchctl disable "user/$uid/$agent"
   launchctl bootout "gui/$uid/$agent" 2>/dev/null || true
 done
-# JavaScriptCore's JIT dies with SIGILL here, so WebKit's content processes (Safari) run it interpreted. launchd hands
-# __XPC_ variables to XPC services without the prefix, for apps started after this agent runs at login.
-cat > /Library/LaunchAgents/local.malum-nojit.plist <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>local.malum-nojit</string>
-<key>ProgramArguments</key><array><string>/bin/launchctl</string><string>setenv</string>
-<string>__XPC_JSC_useJIT</string><string>false</string></array>
-<key>RunAtLoad</key><true/>
-<key>LimitLoadToSessionType</key><string>Aqua</string>
-</dict></plist>
-EOF
-chown root:wheel /Library/LaunchAgents/local.malum-nojit.plist
-chmod 644 /Library/LaunchAgents/local.malum-nojit.plist
-# Apps reopened at login start alongside that agent and keep the JIT. loginwindow reopens what this list names, so keep
-# it empty and locked (LoginwindowLaunchesRelaunchApps doesn't stop it). Undo with chflags nouchg; see ROADMAP.md, Future work.
-apps="/Users/$user/Library/Group Containers/group.com.apple.loginwindow.persistent-apps"
-mkdir -p "$apps"
-chown "$user:staff" "$apps"
-chmod 700 "$apps"
-chflags nouchg "$apps/persistantApps" 2>/dev/null || true
-plutil -create xml1 "$apps/persistantApps"
-plutil -insert PersistentApps -array "$apps/persistantApps"
-chown "$user:staff" "$apps/persistantApps"
-chflags uchg "$apps/persistantApps"
-launchctl asuser "$uid" launchctl setenv __XPC_JSC_useJIT false 2>/dev/null || true
+# Undo the JIT workaround earlier versions installed: Malum's d8c6711 shim runs JavaScriptCore's JIT.
+rm -f /Library/LaunchAgents/local.malum-nojit.plist
+chflags nouchg "/Users/$user/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps" 2>/dev/null || true
+launchctl asuser "$uid" launchctl unsetenv __XPC_JSC_useJIT 2>/dev/null || true
 sync

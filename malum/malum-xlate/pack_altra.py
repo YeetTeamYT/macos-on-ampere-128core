@@ -187,6 +187,8 @@ def build_stub(work: Path, watch: bool = False, cpus: int = 1) -> bytes:
     defs = ["-DMALUM_EL2_WATCH"] if watch else []
     if watch and cpus > 1:  # sample from a spare CPU, because interrupts or timers on XNU's CPUs can hide a hang
         defs += ["-DMALUM_EL2_WATCHDOG"]
+    if os.environ.get("MALUM_EL2_ROSETTA_AIDR", "1") != "0":  # Rosetta 2's exec gate, as Malum's malum_pack.py
+        defs += ["-DMALUM_ROSETTA_AIDR"]
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
          "-Werror", "-mcpu=cortex-a76", "-DTARGET_ALTRA", *defs, "-Wl,--build-id=none",
