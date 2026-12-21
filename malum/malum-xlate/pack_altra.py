@@ -401,7 +401,9 @@ def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: 
     root = "-s" if root_uuid and single_user else ""
     # Bit 0 sends the console to the UART instead of the screen; bit 1 reads typing from the UART.
     serial = 2 if screen else 3
-    cmdline = f"debug=0x14e serial={serial} -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw cpus={cpus} {root} {extra_args}"
+    # -engineering_sample_hide_status: hw.engineering_sample reads 1 otherwise, and Geekbench Browser drops the results.
+    cmdline = (f"debug=0x14e serial={serial} -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw -engineering_sample_hide_status "
+               f"cpus={cpus} {root} {extra_args}")
     cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
     if len(encoded) > 1023:

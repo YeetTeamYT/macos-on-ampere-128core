@@ -79,7 +79,7 @@ def main() -> None:
     ap.add_argument("--altra", action="store_true", help="Ampere Altra: the NVMe driver, Apple's USB stack and the display")
     args = ap.parse_args()
     sources = ["nvme_bcm2712.cpp", "usb_altra.cpp", "gpu_pci_altra.cpp", "polaris_accel.cpp", "iomfb_pi5.cpp", "graphics_altra.cpp",
-               "malum_pi5_entry.cpp"] if args.altra else SOURCES
+               "sysinfo_altra.cpp", "malum_pi5_entry.cpp"] if args.altra else SOURCES
 
     if args.synthetic_kpi and not args.compile_only:
         raise SystemExit(
