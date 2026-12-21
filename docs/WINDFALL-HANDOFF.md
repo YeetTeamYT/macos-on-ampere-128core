@@ -22,7 +22,7 @@ The owner is merging the GPU driver work done here, for macOS on the Ampere Altr
 ```text
 boot:  loader keeps 256 MiB below 4 GiB free → kext lists the card (gpu_pci_altra) and publishes PectinPolarisAccelerator
        → local.malum-polaris: pectin-amdgpu post, SMU firmware, GFX ring, clocks --mclk-level max, HDMI mode
-desk:  WindowServer → Malum Metal plug-in (MalumV3DMetal.m) → shared ring → malum_gpud.macsi → radeonsi
+desk:  WindowServer → Malum Metal plug-in (MalumAltraMetal.m, Malum's MalumV3DMetal.m at e7290ca) → shared ring → malum_gpud.macsi → radeonsi
        → ac_pectin_drm.c → PectinPolarisAccelerator (one GFX ring, VMID 0) → RX 460 → HDMI (GPU direct)
 apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-aco kernels → the same ring
 ```
@@ -60,7 +60,7 @@ apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-ac
 | `si_probe` and `DEVICE-REV.rec` | radeonsi's start-up queries replay amdgpu's answers, recorded on the Astra's Linux (`astra-polaris record`) into `build/polaris/DEVICE-REV.rec`. That's `67ef-cf.rec` for the RX 460; recordings follow the PCI ID (PR #46). Each new card needs its own recording. |
 | `mac_stubs.c` | Fails the libelf, legacy radeon and dma-buf calls that radeonsi links against but never makes. |
 | `mesa.patch`, `air.patch` | Mesa `a2ca0acb`. HakiOS's AIR front end, from DarwinTV `14c2b489`. The radeonsi binding: Metal buffer n goes to constant slot n + 1; there is one variable per texture or sampler index; empty slots get placeholders. A render pipeline may have no fragment function. |
-| `malum_gpud.c`, `malum_gpu_proto.h`, `MalumV3DMetal.m` | Features are negotiated at `MG_HELLO`, so different builds still talk. `MG_CAP_RING` is a 32 MB shared ring (XNU's 8 KB FIFO cost about 13 ms a frame). `/private/tmp/malum-gpu.sizes` and `MG_CAP_SAME` cut Safari's data from about 9 MB to 0.8 MB a frame. Without `MALUM_GPU_SYNC`, the renderer waits only at present. |
+| `malum_gpud.c`, `malum_gpu_proto.h`, `MalumAltraMetal.m` | Features are negotiated at `MG_HELLO`, so different builds still talk. `MG_CAP_RING` is a 32 MB shared ring (XNU's 8 KB FIFO cost about 13 ms a frame). `/private/tmp/malum-gpu.sizes` and `MG_CAP_SAME` cut Safari's data from about 9 MB to 0.8 MB a frame. Without `MALUM_GPU_SYNC`, the renderer waits only at present. |
 | GPU-direct scanout | `MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, with three scanout buffers, so a frame is never written into the buffer on screen or the one waiting for vblank. |
 | `pectin/amdgpu/` (from `58abd00`) | A macOS backend (`malum_iokit.h`, `IOKit.tbd`) and a Linux sysfs backend. Commands `post`, `mirror`, `mirror-off` and `regs`. Refuses chips other than Polaris 10 and 11, by amdgpu's PCI ID lists in `pm/pectin_pm.h`. Check that the RX 580 (`1002:67df`) passes that list before M14. |
 | `pectin/polaris/device.m` (from `58abd00`) | Gives Apple's own processes no device (`PECTIN_POLARIS_SYSTEM`; boot 58). Answers `targetDeviceArchitecture`. Builds on the Astra's Linux with zig and lld; the arm64e slice comes from Malum's converter. |
