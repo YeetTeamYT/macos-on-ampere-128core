@@ -189,9 +189,9 @@ struct NvmeDriver {
     uint16_t cid_seq;
     /* When the last I/O completion was reaped, or the queue last went from idle to busy. */
     uint64_t io_progress_us;
-    /* One waiter polls the CQ; the others sleep on their slot's entry here until a reap finds their command
-     * done. Threads waiting for a free slot sleep on io_free_waiters. All under the lock. */
-    bool io_poller;
+    /* Up to kIoPollers waiters poll the CQ; the others sleep on their slot's entry here until a reap finds their
+     * command done. Threads waiting for a free slot sleep on io_free_waiters. All under the lock. */
+    uint32_t io_pollers;
     uint8_t io_sleeping[kIoSlots];
     uint32_t io_free_waiters;
 #endif
@@ -572,7 +572,7 @@ void wake_done_locked(NvmeDriver &d) noexcept {
     for (uint32_t j = 0; j < kIoSlots; ++j) {
         if (d.io_sleeping[j] && slot_done(d, j)) {
             d.io_sleeping[j] = 0u;
-            kpi_IOLockWakeup(d.lock, &d.io_sleeping[j], true);
+            (void)kpi_thread_wakeup_prim(&d.io_sleeping[j], true, kThreadAwakened);
         }
     }
 }
@@ -650,12 +650,16 @@ int try_acquire_slot(NvmeDriver &d) noexcept {
     return -1;
 }
 
-/* Sleeps on chan, with the lock held, for at most 1 ms: a missed wakeup costs no more than that. */
-void sleep_io_locked(NvmeDriver &d, void *chan) noexcept {
+/* Called with the lock held; drops it and sleeps on chan for at most 1 ms, so a missed wakeup costs no more.
+ * The wait is queued before the lock is dropped, so a wakeup sent under the lock is never lost, and the
+ * woken thread doesn't take the lock again, as IOLockSleep would. */
+void unlock_and_sleep(NvmeDriver &d, void *chan) noexcept {
     uint64_t now_abs = 0ULL, delta_abs = 0ULL;
     kpi_clock_get_uptime(&now_abs);
     kpi_nanoseconds_to_absolutetime(1000000ULL, &delta_abs);
-    (void)kpi_IOLockSleepDeadline(d.lock, chan, now_abs + delta_abs, kThreadUnint);
+    const int w = kpi_assert_wait_deadline(chan, kThreadUnint, now_abs + delta_abs);
+    kpi_IOLockUnlock(d.lock);
+    if (w == kThreadWaiting) (void)kpi_thread_block(nullptr);
 }
 
 /* Only for a caller that holds no other slot, so the slots it waits for are released by others. */
@@ -663,17 +667,24 @@ int acquire_slot(NvmeDriver &d) noexcept {
     for (;;) {
         const int i = try_acquire_slot(d);
         if (i != -1) return i < 0 ? -1 : i;
-        platform::ScopedIoLock guard(d.lock);
-        ++d.io_free_waiters;
-        sleep_io_locked(d, &d.io_free_waiters);
-        --d.io_free_waiters;
+        kpi_IOLockLock(d.lock);
+        bool any_free = false;
+        for (uint32_t j = 0; j < kIoSlots && !any_free; ++j) any_free = d.slots[j].state == kSlotFree;
+        if (any_free) {
+            kpi_IOLockUnlock(d.lock);
+            continue;
+        }
+        __atomic_add_fetch(&d.io_free_waiters, 1u, __ATOMIC_RELAXED);
+        unlock_and_sleep(d, &d.io_free_waiters);
+        __atomic_sub_fetch(&d.io_free_waiters, 1u, __ATOMIC_RELAXED);
     }
 }
 
 void release_slot(NvmeDriver &d, int i) noexcept {
     platform::ScopedIoLock guard(d.lock);
     d.slots[i].state = kSlotFree;
-    if (d.io_free_waiters) kpi_IOLockWakeup(d.lock, &d.io_free_waiters, true);
+    if (__atomic_load_n(&d.io_free_waiters, __ATOMIC_RELAXED))
+        (void)kpi_thread_wakeup_prim(&d.io_free_waiters, true, kThreadAwakened);
 }
 
 bool issue(NvmeDriver &d, int i, NvmeSqe cmd) noexcept {
@@ -696,6 +707,11 @@ bool issue(NvmeDriver &d, int i, NvmeSqe cmd) noexcept {
     ring_sq_doorbell(d, q);
     return true;
 }
+
+/* Waiters that poll at once; the rest sleep. On the Altra all of them poll: XNU puts its 64 CPUs in one
+ * cluster, and a thread wakeup there takes ~180 us with 32 threads waking, so sleeping waiters cut 32-thread
+ * random I/O by 60% (bench-wake-macos-20261221, nvme-sleep1..3). One poller suits a 4-core Pi. */
+inline constexpr uint32_t kIoPollers = kIoSlots;
 
 /* Waits for slot i's command; true if it succeeded. It times out only after timeout_us with no I/O completion
  * at all, so time queued behind other commands doesn't count, or after kIoMaxWaitUs in total. A timeout resets
@@ -721,15 +737,20 @@ bool await_slot(NvmeDriver &d, int i, uint64_t timeout_us) noexcept {
             poll_io(d);
             if (slot_done(d, u)) break;
         } else {
-            platform::ScopedIoLock guard(d.lock);
+            kpi_IOLockLock(d.lock);
             reap_locked(d);
-            if (slot_done(d, u)) break;
-            if (!d.io_poller) {
-                d.io_poller = polling = true;
+            if (slot_done(d, u)) {
+                kpi_IOLockUnlock(d.lock);
+                break;
+            }
+            if (d.io_pollers < kIoPollers) {
+                ++d.io_pollers;
+                polling = true;
+                kpi_IOLockUnlock(d.lock);
             } else {
                 d.io_sleeping[i] = 1u;
-                sleep_io_locked(d, &d.io_sleeping[i]);
-                d.io_sleeping[i] = 0u;
+                unlock_and_sleep(d, &d.io_sleeping[i]);
+                __atomic_store_n(&d.io_sleeping[i], 0u, __ATOMIC_RELAXED);
                 if (slot_done(d, u)) break;
             }
         }
@@ -747,10 +768,10 @@ bool await_slot(NvmeDriver &d, int i, uint64_t timeout_us) noexcept {
     }
     if (polling) { /* hand the CQ to a waiter whose command is still in flight */
         platform::ScopedIoLock guard(d.lock);
-        d.io_poller = false;
+        --d.io_pollers;
         for (uint32_t j = 0; j < kIoSlots; ++j) {
             if (d.io_sleeping[j] && !slot_done(d, j)) {
-                kpi_IOLockWakeup(d.lock, &d.io_sleeping[j], true);
+                (void)kpi_thread_wakeup_prim(&d.io_sleeping[j], true, kThreadAwakened);
                 break;
             }
         }
