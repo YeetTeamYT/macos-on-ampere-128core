@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-polaris build|record|install|start|desktop [KEY=VALUE...]|desktop-off|boot [KEY=VALUE...]|boot-off
-#   build    On the Astra's Linux: pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
+#   build    On the Astra's Linux, from Windfall (malum/windfall): pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
 #            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, radeonsi for
 #            macOS (malum_gpud.macsi, si_probe.mac, host_dma.mac, vram_peek.mac, rec_replay.mac), and the GPU firmware from Linux's linux-firmware, all into
 #            build/polaris. The firmware is AMD's: it stays out of git.
@@ -28,12 +28,13 @@ dir=/usr/local/malum-gpu/polaris
 
 case "${1:-}" in
   build)
-    rsync -a --delete --exclude build "$REPO_DIR/malum/" "$ASTRA:malum/"
+    rsync -a --delete --exclude build --exclude .git "$REPO_DIR/malum/" "$ASTRA:malum/"
+    # Windfall (malum/windfall) builds pectin-amdgpu, pectin-aco and the Metal bundle; radeonsi is altra-gpu/build.sh's.
     ssh "$ASTRA" "set -eo pipefail
-      ZIG=\$HOME/malum-gpu/zig/ziglang/zig PECTIN_LINUX_PM=\$HOME/polaris-build/linux-pm \
-        malum/altra-gpu/pectin/amdgpu/build.sh macos polaris-build/pectin-amdgpu
-      PECTIN_ACO_BUILD=\$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 malum/altra-gpu/pectin/amdgpu/aco/build.sh
-      malum/altra-gpu/pectin/polaris/build.sh \$HOME/malum-gpu polaris-build/aco polaris-build/metal
+      ZIG=\$HOME/malum-gpu/zig/ziglang/zig WINDFALL_LINUX_PM=\$HOME/polaris-build/linux-pm \
+        malum/windfall/amdgpu/build.sh malum polaris-build/pectin-amdgpu
+      WINDFALL_ACO_BUILD=\$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 malum/windfall/aco/build.sh
+      MALUM_METAL=\$HOME/malum/malum-metal malum/windfall/metal/build-zig.sh \$HOME/malum-gpu polaris-build/aco polaris-build/metal
       malum/altra-gpu/build.sh \$HOME/malum-gpu macsi | tail -2
       cp \$HOME/malum-gpu/{malum_gpud.macsi,si_probe.mac,host_dma.mac,vram_peek.mac,rec_replay.mac} polaris-build/
       cd polaris-build
@@ -52,7 +53,7 @@ case "${1:-}" in
     ;;
   record)
     gpu="$(machine_value GPU)"
-    rsync -a --delete --exclude build "$REPO_DIR/malum/" "$ASTRA:malum/"
+    rsync -a --delete --exclude build --exclude .git "$REPO_DIR/malum/" "$ASTRA:malum/"
     # shellcheck disable=SC2029  # gpu expands locally on purpose.
     rec="$(ssh "$ASTRA" "set -e
       malum/altra-gpu/build.sh \$HOME/malum-gpu-si si >&2

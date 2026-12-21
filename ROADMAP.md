@@ -137,6 +137,18 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
 
 **Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene. Met: the RX 460 draws the desktop from boot and scans it out on HDMI; the same scripted window move runs at 57–58 frames/s against llvmpipe's 30 (`m13-pace3-20261219-145627`, `m13-accept1-20261219-183050`), and Safari presents at 59–60/s (`m13-direct-20261220-081754`). Last checked on master in `m13-kextload-20261220-200112` and `m13-tiles-20261220-201114`.
 
+## M16 — Windfall on the RX 460 (next; before the RX 580)
+
+[Windfall](https://github.com/geerlingguy/windfall) is the owner's one Polaris driver for Pectin (Pi 5) and Malum (the Altra), merged from both sides' GPU work. The plan is its [MALUM-HANDOFF.md](https://github.com/geerlingguy/windfall/blob/master/docs/MALUM-HANDOFF.md). Do the RX 460 on Windfall first, so a later RX 580 failure is the card's, not the merge's. Report anything that breaks to the Windfall repo instead of patching a copy here.
+
+- [ ] Windfall as a submodule at `malum/windfall`.
+- [ ] Kernel: the kext builds `windfall/kernel/windfall_accel.cpp` with `hosts/malum/windfall_host_impl.hpp` in place of `polaris_accel.*`. `gpu_pci_altra.cpp` calls `windfall::publish()`, and the renderer's cursor and flips call `windfall::`. Check the draft glue (log prefix, nothing machine-specific compiled in). The Pi 5 kext stays byte-identical.
+- [ ] User space from Windfall: `amdgpu/build.sh malum` (pectin-amdgpu), `aco/build.sh`, `metal/build-zig.sh` and `radeonsi/`, through `astra-polaris build`.
+- [ ] Acceptance on the Astra, as for M13: `astra-pack --macos --desktop`, `astra-cycle`, `astra-polaris install` and `start` (gfx-init prints the memory clock pin), `si_probe.mac`, the `MALUM_GPU_SCANOUT=16` desktop on HDMI, move.js at 57–58 fps, `client-run fill.paco`, `polaris-metal-test`, and llama.cpp no slower than on M13.
+- [ ] Remove the copies Windfall replaces (`polaris_accel.*`, `altra-gpu/pectin/{amdgpu,compiler,polaris}`, the radeonsi files), and update README setup and docs/WINDFALL-HANDOFF.md.
+
+**Done when:** the Astra runs everything M13 did from Windfall's tree, with METRICS.md rows no worse than M13's, and the old copies are gone.
+
 ## M14 — RX 580 (after M13)
 
 The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into the Astra in place of the RX 460. [docs/GPUS.md](docs/GPUS.md) lists the cards this should cover.

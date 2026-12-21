@@ -8,13 +8,13 @@
  * (IOPCIFamily would wait for a D0 that no write can bring), MSI and MSI-X, the extended capabilities, and the other
  * functions (the HDMI audio).
  *
- * Once the nub exists, pectin's accelerator (polaris_accel.cpp) gets the card: this file then writes its config space
+ * Once the nub exists, Windfall's accelerator (windfall/kernel/windfall_accel.cpp) gets the card: this file then writes its config space
  * twice, to turn on memory decode and to read the option ROM. Bus mastering stays off, so the card reaches only its
  * own VRAM. The boot argument altra_gpu=0 leaves the card alone. */
 
 #include "gpu_pci_altra.hpp"
 #include "altra_machine.hpp"
-#include "polaris_accel.hpp"
+#include "windfall_accel.hpp"
 #include "vma2_kpi.hpp"
 
 using namespace ravyn;
@@ -134,9 +134,9 @@ void start_driver(IOService *nub) {
     klog("[ALTRA-GPU] command %#x, VRAM BAR%d %#llx+%#llx, registers BAR%d, ROM signature %#x\n", cmd, vramBar,
          static_cast<unsigned long long>(vram), static_cast<unsigned long long>(vramSize), regsBar, copy[0] & 0xFFFFu);
     if ((copy[0] & 0xFFFFu) != 0xAA55u) return;
-    pectin::pci::polaris::publish(nub, vram, vramSize, regs, static_cast<uint32_t>(regsSize), 0u, static_cast<uint16_t>(g_real[0] >> 16),
-                     static_cast<uint8_t>(g_real[2]), g_real[11], reinterpret_cast<IOMemoryDescriptor *>(buf),
-                     static_cast<uint32_t>(romSize), dma, dmaSize);
+    windfall::publish({nub, vram, vramSize, regs, static_cast<uint32_t>(regsSize), 0u, static_cast<uint16_t>(g_real[0] >> 16),
+                       static_cast<uint8_t>(g_real[2]), g_real[11], reinterpret_cast<IOMemoryDescriptor *>(buf),
+                       static_cast<uint32_t>(romSize), dma, dmaSize});
 }
 
 /* System Information lists only PCI devices with a slot name. IOPCIFamily did not take one from a DeviceTree node
