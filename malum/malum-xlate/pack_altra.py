@@ -187,7 +187,8 @@ def build_stub(work: Path, watch: bool = False, cpus: int = 1) -> bytes:
     defs = ["-DMALUM_EL2_WATCH"] if watch else []
     if watch and cpus > 1:  # sample from a spare CPU, because interrupts or timers on XNU's CPUs can hide a hang
         defs += ["-DMALUM_EL2_WATCHDOG"]
-    if os.environ.get("MALUM_EL2_ROSETTA_AIDR", "1") != "0":  # Rosetta 2's exec gate, as Malum's malum_pack.py
+    # Rosetta 2's exec gate (Malum's malum_pack.py has it on). Off here: x86_64 execs hang on the Altra (sync2-1..3).
+    if os.environ.get("MALUM_EL2_ROSETTA_AIDR", "0") != "0":
         defs += ["-DMALUM_ROSETTA_AIDR"]
     subprocess.run(
         ["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os", "-Wall", "-Wextra",
@@ -404,8 +405,10 @@ def build_boot_args(dt_size: int, extra_args: str, rd_size: int = 0, root_uuid: 
     # Bit 0 sends the console to the UART instead of the screen; bit 1 reads typing from the UART.
     serial = 2 if screen else 3
     # -engineering_sample_hide_status: hw.engineering_sample reads 1 otherwise, and Geekbench Browser drops the results.
+    # Every NVMe waiter polls by default (nvme_bcm2712.cpp says why); extra_args may set another count.
+    pollers = "" if "malum_nvme_pollers=" in extra_args else "malum_nvme_pollers=63"
     cmdline = (f"debug=0x14e serial={serial} -v -noprogressonce keepsyms=1 -vm_compressor_wk_sw -engineering_sample_hide_status "
-               f"cpus={cpus} {root} {extra_args}")
+               f"{pollers} cpus={cpus} {root} {extra_args}")
     cmdline = " ".join(cmdline.split())
     encoded = cmdline.encode("ascii")
     if len(encoded) > 1023:

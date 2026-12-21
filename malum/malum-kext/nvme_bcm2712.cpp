@@ -189,9 +189,13 @@ struct NvmeDriver {
     uint16_t cid_seq;
     /* When the last I/O completion was reaped, or the queue last went from idle to busy. */
     uint64_t io_progress_us;
-    /* Up to kIoPollers waiters poll the CQ; the others sleep on their slot's entry here until a reap finds their
-     * command done. Threads waiting for a free slot sleep on io_free_waiters. All under the lock. */
+    /* Up to io_poller_max waiters poll the CQ; the others sleep on their slot's entry here until a reap finds
+     * their command done. Threads waiting for a free slot sleep on io_free_waiters. All under the lock. */
     uint32_t io_pollers;
+    /* Boot-arg malum_nvme_pollers=N (1..kIoSlots), 1 by default as in Malum. pack_altra.py passes 63: XNU puts the
+     * Altra's 64 CPUs in one cluster, where a wakeup takes ~180 us with 32 threads waking, so sleeping waiters
+     * cut 32-thread random I/O by 60% (bench-wake-macos-20261221, nvme-sleep1..3). */
+    uint32_t io_poller_max;
     uint8_t io_sleeping[kIoSlots];
     uint32_t io_free_waiters;
 #endif
@@ -708,11 +712,6 @@ bool issue(NvmeDriver &d, int i, NvmeSqe cmd) noexcept {
     return true;
 }
 
-/* Waiters that poll at once; the rest sleep. On the Altra all of them poll: XNU puts its 64 CPUs in one
- * cluster, and a thread wakeup there takes ~180 us with 32 threads waking, so sleeping waiters cut 32-thread
- * random I/O by 60% (bench-wake-macos-20261221, nvme-sleep1..3). One poller suits a 4-core Pi. */
-inline constexpr uint32_t kIoPollers = kIoSlots;
-
 /* Waits for slot i's command; true if it succeeded. It times out only after timeout_us with no I/O completion
  * at all, so time queued behind other commands doesn't count, or after kIoMaxWaitUs in total. A timeout resets
  * the controller, which ends every command in flight with kStatusAborted. One waiter polls the CQ; the others
@@ -743,7 +742,7 @@ bool await_slot(NvmeDriver &d, int i, uint64_t timeout_us) noexcept {
                 kpi_IOLockUnlock(d.lock);
                 break;
             }
-            if (d.io_pollers < kIoPollers) {
+            if (d.io_pollers < d.io_poller_max) {
                 ++d.io_pollers;
                 polling = true;
                 kpi_IOLockUnlock(d.lock);
@@ -1598,6 +1597,12 @@ bool register_nvme() noexcept {
     drv->db_stride_bytes = 4u << ((cap >> 32) & 0xFu);
     const uint32_t to_500ms = static_cast<uint32_t>((cap >> 24) & 0xFFu);
     drv->timeout_ms = (to_500ms ? to_500ms : 10u) * 500u;
+#ifdef TARGET_ALTRA
+    uint32_t pollers = 1u;
+    (void)kpi_PE_parse_boot_argn("malum_nvme_pollers", &pollers, sizeof(pollers));
+    drv->io_poller_max = pollers < 1u ? 1u : pollers > kIoSlots ? kIoSlots : pollers;
+    if (drv->io_poller_max != 1u) klog("[PI5-NVME] %u I/O waiters poll the CQ\n", drv->io_poller_max);
+#endif
 
     if (!enable_controller_and_create_ioq(*drv) || !nvme_identify_and_smart(*drv)) {
         klog("[PI5-NVME] NVMe controller init/Identify failed\n");

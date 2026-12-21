@@ -189,6 +189,10 @@ class TestLayout(unittest.TestCase):
         self.assertIn(b" serial=3 ", args)
         self.assertIn(b" serial=2 ", pa.build_boot_args(1, "", screen=True))
         self.assertNotIn(b" -s", pa.build_boot_args(1, ""))
+        self.assertIn(b" malum_nvme_pollers=63 ", pa.build_boot_args(1, ""))
+        once = pa.build_boot_args(1, "malum_nvme_pollers=1")
+        self.assertEqual(once.count(b"malum_nvme_pollers="), 1)
+        self.assertIn(b"malum_nvme_pollers=1", once)
         self.assertIn(b"<string>X</string></dict></dict>\0", pa.root_match("X"))
 
     def test_cpu_ids(self) -> None:
@@ -306,7 +310,7 @@ class TestStub(unittest.TestCase):
             moved.write_text(ld.replace("0x40080000;", "0x52340000;"))
             elf, binf = Path(td) / "moved.elf", Path(td) / "moved.bin"
             subprocess.run(["aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie", "-Os",
-                            "-mcpu=cortex-a76", "-DTARGET_ALTRA", "-DMALUM_ROSETTA_AIDR", "-Wl,--build-id=none", f"-Wl,-T,{moved}",
+                            "-mcpu=cortex-a76", "-DTARGET_ALTRA", "-Wl,--build-id=none", f"-Wl,-T,{moved}",
                             str(XLATE / "malum_el2.S"), str(XLATE / "malum_el2.c"), "-o", str(elf)], check=True)
             subprocess.run(["aarch64-linux-gnu-objcopy", "-O", "binary", str(elf), str(binf)], check=True)
             blobs.append(binf.read_bytes())
