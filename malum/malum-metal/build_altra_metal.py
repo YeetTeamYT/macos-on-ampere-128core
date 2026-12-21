@@ -8,7 +8,7 @@ import struct
 import subprocess
 from pathlib import Path
 
-SRC_M = Path(__file__).resolve().parent / "MalumV3DMetal.m"
+SRC_M = Path(__file__).resolve().parent / "MalumAltraMetal.m"
 SCRATCH = Path(os.environ.get("MALUM_OUT_DIR", "build/malum-metal"))
 WORK = Path("/tmp/m27_metal_v3")
 INC = WORK / "inc"

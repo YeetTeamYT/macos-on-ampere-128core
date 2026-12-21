@@ -7,23 +7,10 @@
  * SMART/Health telemetry, TRIM/DSM, HMB capability reporting, and CSTS.CFS reset recovery.
  */
 
+#include "nvme_smart.hpp"
 #include <stdint.h>
 
 namespace ravyn::nvme {
-
-struct SmartHealth {
-    bool valid;
-    uint8_t critical_warning;
-    uint16_t temperature_k;
-    uint8_t avail_spare;
-    uint8_t avail_spare_thresh;
-    uint8_t pct_used;
-    uint64_t data_units_read;
-    uint64_t data_units_written;
-    uint64_t power_cycles;
-    uint64_t power_on_hours;
-    uint64_t media_errors;
-};
 
 struct ControllerInfo {
     bool online;
@@ -37,6 +24,9 @@ struct ControllerInfo {
     uint32_t max_transfer_bytes;
     uint32_t hmpre_pages;
     uint32_t hmmin_pages;
+    uint32_t hmminds_pages;
+    uint16_t hmmaxd;
+    uint64_t hmb_bytes; /* host memory buffer actually enabled */
     bool supports_trim;
     bool supports_vwc;
     char model[41];
@@ -46,8 +36,14 @@ struct ControllerInfo {
 };
 
 bool register_nvme() noexcept;
+void root_device_resolved() noexcept;
 bool is_online() noexcept;
 void query_info(ControllerInfo &out) noexcept;
 bool trim_range(uint64_t start_lba, uint32_t block_count) noexcept;
+void poll_smart(uint32_t now_ms) noexcept;
+bool read_temperature_millic(uint32_t *out_millic) noexcept;
+/* Halt/restart path only: CC.SHN normal shutdown, bounded wait for CSTS.SHST complete. The
+ * driver stays offline afterwards. Returns true when the controller reported completion. */
+bool shutdown_notify() noexcept;
 
 } // namespace ravyn::nvme

@@ -4,7 +4,7 @@
  *   - HCR_EL2.VM = 0 ALWAYS (zero Stage-2 overhead; native EL1 16 KiB hardware MMU).
  *   - On BCM2712 (TARGET_PI5), GIC-400 occasionally stops asserting physical nIRQ after early
  *     boot even while PPI 27 (ARM Virtual Timer) or an SGI is pending in GICC_HPPIR.
- *     We trap EL1 WFI/WFE (HCR_EL2.TWI|TWE) per-CPU and, when EL1 IRQs are unmasked and
+ *     We trap EL1 WFI (HCR_EL2.TWI; WFE is not trapped) per-CPU and, when EL1 IRQs are unmasked and
  *     ISR_EL1.I == 0 with a real pending PPI 27 or SGI in GIC-400, pulse HCR_EL2.IMO|VI
  *     so EL1 enters its native sleh_irq handler. EL1 clears IMO|VI via HVC 0x77770007 on
  *     sleh_irq entry (or EL2 clears it immediately if a physical IRQ arrives first).
@@ -101,6 +101,13 @@ static void uart_puts(const char *s) {
     }
 }
 
+static void uart_flush(void) {
+    volatile uint32_t *fr = (volatile uint32_t *)(UART_BASE + 0x18);
+    for (uint32_t i = 0; i < 1000000u && (*fr & (1u << 3)); ++i) {
+        __asm__ volatile("yield");
+    }
+}
+
 static void uart_hex(uint64_t v) {
     static const char h[] = "0123456789abcdef";
     uart_puts("0x");
@@ -157,8 +164,13 @@ static inline uint64_t read_isr_el1(void) {
     return v;
 }
 
-/* Returns 1 when GIC-400 has a genuine pending PPI 27 (vtimer) or SGI (0..15)
- * on this core while physical nIRQ (ISR_EL1.I) is not being asserted. */
+#define RAVYN_HVC_SPI_RELAY_SET 0x77770008ULL
+#define SPI_RELAY_WORDS 16u
+static volatile uint32_t g_spi_relay_mask[SPI_RELAY_WORDS];
+
+/* Returns 1 when GIC-400 has a genuine pending PPI 27 (vtimer), SGI (0..15),
+ * or registered SPI (e.g. RP1 MIP0 MSI-X) on this core while physical nIRQ
+ * (ISR_EL1.I) is not being asserted. */
 static inline int el2_gic_needs_relay(void) {
     if ((read_isr_el1() & 0x80ULL) != 0ULL) {
         return 0;
@@ -170,6 +182,11 @@ static inline int el2_gic_needs_relay(void) {
     }
     if (hppir < 16u) {
         return 1;
+    }
+    if (hppir >= 32u && hppir < (SPI_RELAY_WORDS * 32u)) {
+        if ((g_spi_relay_mask[hppir >> 5] & (1u << (hppir & 31u))) != 0u) {
+            return 1;
+        }
     }
     return 0;
 }
@@ -185,12 +202,15 @@ static void el2_handle_wfx(TrapFrame *tf, uint32_t iss) {
     }
 
     const int is_wfe = ((iss & 1u) != 0u);
-    const int is_idle_wfe = ((tf->spsr & 0xFu) != 0u) && ((tf->spsr & 0x80u) != 0u);
+    if (is_wfe) {
+        /* Never stall WFE (EL0 locks or EL1 spinlocks with DAIF.I=1) in EL2, and never
+         * inject IMO|VI on an IRQ-masked WFE spinlock. */
+        return;
+    }
     uint64_t freq = read_cntfrq();
-    if (freq == 0ULL) freq = 54000000ULL;
     uint64_t start = read_cntpct();
-    /* 0 us for EL0/IRQ-enabled WFE locks, 5 us for EL1 IRQ-masked WFE, 2 ms for WFI */
-    uint64_t limit = !is_wfe ? (freq / 500ULL) : (is_idle_wfe ? (freq / 200000ULL) : 0ULL);
+    /* Cap WFI (machine_idle) poll window to 2 ms; return immediately on real or relayed IRQ. */
+    uint64_t limit = freq / 500ULL;
 
     do {
         if ((read_isr_el1() & 0x80ULL) != 0ULL) {
@@ -203,7 +223,6 @@ static void el2_handle_wfx(TrapFrame *tf, uint32_t iss) {
                              :: "r"(g_relay_hcr[cpu] | HCR_IMO | HCR_VI) : "memory");
             return;
         }
-        if (limit == 0ULL) return;
         __asm__ volatile("yield");
     } while ((read_cntpct() - start) < limit);
 }
@@ -214,9 +233,22 @@ static void el2_setup_cpu(uint64_t cpu_id) {
     __asm__ volatile("mrs %0, midr_el1" : "=r"(midr));
     uint64_t hcr = HCR_RW | HCR_TIDCP | HCR_TSC;
 #ifdef TARGET_PI5
-    /* Trap WFI & WFE so machine_idle() WFE relays GIC-400 IRQs, while el2_handle_wfx()
-     * fast-paths EL0/IRQ-enabled WFE (0 us) and caps EL1 IRQ-masked WFE to 5 us! */
-    hcr |= HCR_TWI | HCR_TWE; /* HCR_EL2.VM remains 0 ALWAYS */
+    /* Each PSCI CPU_ON must inherit the same counter rate as the packed Apple DeviceTree. */
+    uint64_t hz = read_cntfrq();
+    if (hz != 24000000ULL) {
+        uart_puts("[EL2] Expected 24 MHz from malum-24mhz.bin, CPU=");
+        uart_hex(cpu_id);
+        uart_puts(" CNTFRQ=");
+        uart_hex(hz);
+        uart_puts("\n");
+        for (;;)
+            __asm__ volatile("wfe");
+    }
+    /* Trap WFI (machine_idle) only; do NOT trap WFE (HCR_TWE).
+     * XNU machine_idle() executes WFI, while WFE is used by EL1 spinlocks (with DAIF.I=1)
+     * and EL0 os_unfair_lock/pthread_mutex. Trapping WFE caused a 5 us stall on every
+     * contended kernel spinlock and trapped every userland WFE into EL2. */
+    hcr |= HCR_TWI; /* HCR_EL2.VM remains 0 ALWAYS */
 #endif
     if (cpu_id < MAX_CPUS) {
         g_relay_hcr[cpu_id] = hcr;
@@ -229,8 +261,7 @@ static void el2_setup_cpu(uint64_t cpu_id) {
     __asm__ volatile("msr vpidr_el2, %0" :: "r"(midr));
     __asm__ volatile("msr vmpidr_el2, %0" :: "r"(0x80000000ULL | cpu_id));
 #ifdef TARGET_PI5
-    /* Enable this core's banked GIC-400 Distributor PPI 27 (vtimer) + SGIs 0..15 & CPU interface
-     * so ALL 4 Cortex-A76 cores receive live 54 MHz timer IRQs and IPIs immediately! */
+    /* Enable this core's banked GIC-400 PPI 27 (virtual timer), SGIs 0..15 and CPU interface. */
     volatile uint32_t *gicd = (volatile uint32_t *)GICD_BASE;
     volatile uint32_t *gicc = (volatile uint32_t *)GICC_BASE;
     gicd[0x080 / 4] = 0xffffffffu;   /* GICD_IGROUPR0 = Group 1 (NS) */
@@ -440,13 +471,47 @@ void el2_handle_sync(TrapFrame *tf) {
                 uart_puts(" pa="); uart_hex(tf->x[3]); uart_puts("\n");
             }
             tf->x[0] = 0ULL;
+        } else if (fid == 0x77770008ULL) {
+#ifdef TARGET_PI5
+            const uint32_t intid = (uint32_t)tf->x[1];
+            const uint32_t en = (uint32_t)tf->x[2];
+            if (intid >= 32u && intid < (SPI_RELAY_WORDS * 32u)) {
+                const uint32_t w = intid >> 5;
+                const uint32_t bit = 1u << (intid & 31u);
+                if (en) {
+                    g_spi_relay_mask[w] |= bit;
+                    /* Route this SPI to all 4 Cortex-A76 cores (GIC-400 1-N model)
+                     * so any idle core in WFI/EL2 delivers it immediately. */
+                    volatile uint32_t *gicd = (volatile uint32_t *)GICD_BASE;
+                    const uint32_t reg = (0x800u / 4u) + (intid >> 2);
+                    const uint32_t shift = (intid & 3u) * 8u;
+                    uint32_t cur = gicd[reg];
+                    cur = (cur & ~(0xffu << shift)) | (0x0fu << shift);
+                    gicd[reg] = cur;
+                    __asm__ volatile("dsb sy\nisb" ::: "memory");
+                } else {
+                    g_spi_relay_mask[w] &= ~bit;
+                }
+                tf->x[0] = 0ULL;
+            } else {
+                tf->x[0] = (uint64_t)-2LL;
+            }
+#else
+            tf->x[0] = 0ULL;
+#endif
         } else if ((fid & 0xffff0000ULL) == 0xc1000000ULL) {
             tf->x[0] = 0ULL;
         } else if (fid == 0x84000008ULL || fid == 0x84000009ULL) {
             /* PSCI SYSTEM_OFF / SYSTEM_RESET: advertised by PSCI_FEATURES below, so they
              * must actually reach firmware. On success neither call returns. */
             uart_puts(fid == 0x84000008ULL ? "[EL2] PSCI SYSTEM_OFF\n" : "[EL2] PSCI SYSTEM_RESET\n");
-            tf->x[0] = psci_smc4(fid, 0ULL, 0ULL, 0ULL);
+            uart_flush();
+            uint64_t rc = psci_smc4(fid, 0ULL, 0ULL, 0ULL);
+            uart_puts("[EL2] PSCI rc=");
+            uart_hex(rc);
+            uart_puts("\n");
+            uart_flush();
+            tf->x[0] = rc;
         } else if (fid == 0x84000000ULL) {
             tf->x[0] = 0x00010001ULL; /* PSCI 1.1 */
         } else if (fid == 0x8400000aULL) {

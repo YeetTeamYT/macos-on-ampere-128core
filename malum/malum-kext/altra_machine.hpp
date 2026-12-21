@@ -22,7 +22,8 @@ inline unsigned int property(const char *name, uint8_t *out, unsigned int room) 
     ravyn::OSObject *reg = nullptr;
     if (g_failure) {
         /* IODeviceTreeAlloc makes every DT property an OSData */
-        reg = kpi_IORegistryEntry_fromPath("IODeviceTree:/chosen", nullptr, nullptr, nullptr, nullptr);
+        reg = reinterpret_cast<ravyn::OSObject *>(
+            kpi_IORegistryEntry_fromPath("IODeviceTree:/chosen", nullptr, nullptr, nullptr, nullptr));
         const ravyn::OSObject *data = reg ? kpi_IORegistryEntry_getProperty(reg, name) : nullptr;
         value = data ? kpi_OSData_getBytesNoCopy(data) : nullptr;
         size = data ? kpi_OSData_getLength(data) : 0u;

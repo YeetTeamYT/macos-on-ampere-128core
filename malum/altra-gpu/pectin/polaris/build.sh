@@ -111,7 +111,7 @@ python3 - "$PECTIN/../../malum-metal" "$OBJ" "$BUNDLE/Contents/MacOS/PectinPolar
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import build_malum_metal as m
+import build_altra_metal as m
 obj, out = Path(sys.argv[2]), Path(sys.argv[3])
 m.convert_arm64_to_arm64e_chained(obj / "PectinPolaris.arm64", obj / "PectinPolaris.arm64e")
 m.make_universal(obj / "PectinPolaris.arm64", obj / "PectinPolaris.arm64e", out)

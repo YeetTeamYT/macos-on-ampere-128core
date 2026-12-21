@@ -21,7 +21,7 @@ ssh "$ASTRA" "mkdir -p malum/build && cat > malum/build/machine.conf" < "$MACHIN
 args=""
 (($# == 0)) || args="$(printf ' %q' "$@")"
 # shellcheck disable=SC2029  # trust and args expand locally on purpose.
-ssh "$ASTRA" "cd malum && python3 malum-xlate/malum_xlate.py && python3 malum-xlate/inject_el1_shim.py --altra &&
+ssh "$ASTRA" "cd malum && python3 malum-xlate/malum_xlate.py && python3 malum-xlate/inject_el1_shim.py &&
 	python3 malum-kext/build_malum_kext.py --altra &&
 	altra-setup/build-tools.sh build/work &&
 	python3 malum-xlate/pack_altra.py$trust$args"
