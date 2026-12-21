@@ -1,0 +1,4 @@
+[pectin:atom] stuck in loop at 0xc236 for more than 20 s; aborting
+Mapped the register BAR (256 KiB), VRAM aperture (8192 MiB) and ROM (131072 bytes)
+CONFIG_MEMSIZE before 0xffffffff
+ASIC_Init failed (-1): 22 tables, 1 problems; CONFIG_MEMSIZE 0xffffffff
