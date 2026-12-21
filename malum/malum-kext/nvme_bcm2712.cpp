@@ -65,6 +65,7 @@ inline constexpr uint32_t kProvInstanceSize = 0x200u;
 /* From machines/NAME.conf (altra_machine.hpp): the only drive this driver may touch, by serial; its segment's ECAM
  * and SMMUv3 (MCFG, IORT); its root port's and its own config space offsets there; the root port's IDs. */
 char g_allowed_serial[21];
+bool g_snooped; /* No Snoop is off, so the controller's DMA is coherent with the CPU's caches */
 uint64_t g_ecam, g_smmu, g_root_port_cfg, g_endpoint_cfg, g_root_port_id;
 /* Arm SMMUv3 architecture specification (IHI 0070). */
 inline constexpr uint32_t kSmmuCr0 = 0x20u; /* bit 0: SMMUEN */
@@ -839,7 +840,7 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
         NvmeDriver &d = *g_nvme;
         const uint64_t sb = d.info.sector_bytes;
         const uint64_t total = nblks * sb;
-        IOMemoryMap *mp = kpi_IOMemoryDescriptor_map(buffer, 0u);
+        IOMemoryMap *mp = g_snooped ? nullptr : kpi_IOMemoryDescriptor_map(buffer, 0u);
         const uintptr_t va = mp ? kpi_IOMemoryMap_getVirtualAddress(mp) : 0u;
         const uint64_t md_len = kpi_IOMemoryDescriptor_getLength(buffer);
         const size_t sync_len = static_cast<size_t>(total < md_len ? total : md_len);
@@ -1024,6 +1025,16 @@ bool register_nvme() noexcept {
 #ifdef TARGET_ALTRA
     uint64_t bar0_pa = 0ULL;
     if (!find_endpoint(rc, bar0_pa)) return false;
+    /* The Altra's PCIe snoops the CPU's caches (boot 23), but not for No-Snoop requests (boots 35-37, the RX 460):
+     * with No Snoop off, DMA needs no cache maintenance. */
+    for (uint32_t cap = rc.rd16(0x34u) & 0xFCu, n = 0; cap >= 0x40u && n < 48u; cap = (rc.rd16(cap) >> 8) & 0xFCu, ++n) {
+        if ((rc.rd16(cap) & 0xFFu) != 0x10u) continue;
+        const uint16_t devctl = rc.rd16(cap + 8u);
+        rc.wr16(cap + 8u, static_cast<uint16_t>(devctl & ~(1u << 11)));
+        g_snooped = (rc.rd16(cap + 8u) & (1u << 11)) == 0u;
+        klog("[ALTRA-NVME] PCIe DevCtl %#x -> %#x\n", devctl, rc.rd16(cap + 8u));
+        break;
+    }
     const uint32_t id = rc.rd32(0x00u);
     const uint32_t lnksta = rc.rd32(0x50u) >> 16; /* PCIe capability at 0x40 on this drive */
     const uint8_t link_gen = static_cast<uint8_t>(lnksta & 0xFu);
