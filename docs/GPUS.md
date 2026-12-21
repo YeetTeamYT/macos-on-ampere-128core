@@ -29,7 +29,7 @@ Every PCI ID that Linux's amdgpu lists as Polaris 10 or 11 (`pciidlist` and `asi
 What could still differ from the RX 460, by card:
 
 - **VRAM window.** The kext needs the VRAM BAR that macOS sees to equal Linux's. The Astra's firmware gives the RX 460 a 4 GiB BAR; the RX 580 got its full 8 GiB ([HARDWARE.md](HARDWARE.md) question 10).
-- **Memory clock.** `astra-polaris start` holds memory at its top level, which HDMI needs while the GPU copies. The RX 580 runs with it held at 2100 MHz on the Astra (M14).
+- **Memory clock.** Left to power management since Windfall 840e0e5, which sets the display's urgency watermarks and tells the SMC a display is attached. The RX 580's HDMI stays clean at 300 MHz even without them (`m14-580-17`, `-18`), so it doesn't prove the fix; the RX 460, which broke at 300 MHz on the Astra (`m13-check2`), passed with it on the Pi 5 only. If HDMI breaks up on another card, try `pectin-amdgpu clocks --mclk-level max`.
 - **Outputs.** pectin drives HDMI and DVI (single-link TMDS), read from the card's own VBIOS. DisplayPort needs link training and does not work yet, so a card needs an HDMI or DVI port.
 - **Power management needs the trained PCIe width.** pectin asks the SMC for the width the link trained at (x16 for the RX 580 here, x8 for the RX 460, x1 on the Pi). Before M14 it always asked for x8, and the RX 580 fell off the bus (Surprise Down) at its first clock change.
 - **2 GB cards.** radeonsi takes 1 GiB of VRAM per process (`AC_PECTIN_HEAP_MB`), so two renderers fill one.

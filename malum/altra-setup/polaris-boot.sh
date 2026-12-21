@@ -54,11 +54,12 @@ cd $dir || fallback "no $dir"
 for _ in $(seq 30); do ioreg -rc PectinPolarisAccelerator -d1 | grep -q PectinPolaris && break; sleep 1; done
 log "starting the card"
 ./pectin-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
-./pectin-amdgpu gfx-init --fw fw 2>&1 | grep -q "kernel owns its ring" || fallback "gfx-init failed"
-# Memory at its top level: at the lowest, VRAM-to-VRAM copies starve the display and HDMI breaks up
-./pectin-amdgpu clocks --mclk-level max | grep 'Power management' | tail -1
+# DPM picks the memory clock; modeset's urgency watermarks keep HDMI fed at the lowest one
+./pectin-amdgpu gfx-init --fw fw --no-mclk-high > /var/log/malum_polaris_gfxinit.log 2>&1
+grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
-./pectin-amdgpu modeset --hdmi | grep -i 'test pattern' || log "no HDMI mode set"
+./pectin-amdgpu modeset --hdmi > /var/log/malum_polaris_modeset.log 2>&1
+grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
 ./pectin-amdgpu mirror-off | tail -1
 # KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
 env=()

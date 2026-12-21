@@ -23,7 +23,7 @@ The owner is merging the GPU driver work done here, for macOS on the Ampere Altr
 
 ```text
 boot:  loader keeps 256 MiB below 4 GiB free → kext lists the card (gpu_pci_altra) and publishes PectinPolarisAccelerator
-       → local.malum-polaris: pectin-amdgpu post, SMU firmware, GFX ring, clocks --mclk-level max, HDMI mode
+       → local.malum-polaris: pectin-amdgpu post, SMU firmware, GFX ring, HDMI mode
 desk:  WindowServer → Malum Metal plug-in (MalumAltraMetal.m, Malum's MalumV3DMetal.m at e7290ca) → shared ring → malum_gpud.macsi → radeonsi
        → ac_pectin_drm.c → PectinPolarisAccelerator (one GFX ring, VMID 0) → RX 460 → HDMI (GPU direct)
 apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-aco kernels → the same ring
@@ -51,7 +51,7 @@ apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-ac
   - Stores are posted, so the shim reads the aperture back before each submission.
 - **Tile modes.** The shim rewrites the whole 48-entry tile-mode table at start, as root. Until that happens, the CB writes 1D-tiled render targets linearly (boot 38, `m13-replay1`).
 - **DCC and 2D tiling are off.** They pass on Linux but fail on macOS (boots 17–21).
-- **Memory clock.** `astra-polaris start` runs `pectin-amdgpu clocks --mclk-level max`. At DPM's 300 MHz, the VRAM-to-VRAM blit into the scanout starved the display FIFO, and HDMI repeated one line to the bottom of the frame (boots 49–56). **The opposite holds on the Pi with the RX 580:** pectin `58abd00` made the pin opt-in (`PECTIN_PM_MCLK_HIGH=1`) because the card dropped off the bus with it. Keep it a per-board setting, and check it again when the RX 580 moves to the Astra (ROADMAP M14).
+- **Memory clock.** Not held any more since Windfall 840e0e5 (`m14-580-18`); the history: `astra-polaris start` ran `pectin-amdgpu clocks --mclk-level max`. At DPM's 300 MHz, the VRAM-to-VRAM blit into the scanout starved the display FIFO, and HDMI repeated one line to the bottom of the frame (boots 49–56). **The opposite holds on the Pi with the RX 580:** pectin `58abd00` made the pin opt-in (`PECTIN_PM_MCLK_HIGH=1`) because the card dropped off the bus with it. Keep it a per-board setting, and check it again when the RX 580 moves to the Astra (ROADMAP M14).
 - **No interrupts.** No PCIe interrupt has reached XNU yet on the Altra (HARDWARE.md question 8), so fences and vblank are polled. About 5% of frames take two refreshes because of that (ROADMAP "GPU, after M13").
 
 ## User side (`malum/altra-gpu/`, `malum/malum-metal/`: MIT)
