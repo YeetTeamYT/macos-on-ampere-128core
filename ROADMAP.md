@@ -163,8 +163,8 @@ llama.cpp already runs on the RX 460 through Metal (`PectinPolaris`), slower tha
 
 ## Later — Benchmarks (owner's request, once things are stable)
 
-- [ ] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1.
-- [ ] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores.
+- [x] NVMe sequential and random throughput, under Linux and macOS on the same drive. Then decide whether a x4 adapter is worth it; today's is x1. Linux fills the x1 link; macOS handles one request at a time. x4 helps Linux now, macOS after NVMe interrupts and more commands in flight ([BENCHMARKS.md](docs/BENCHMARKS.md#nvme)).
+- [x] Memory bandwidth, the same test built for Linux and macOS, with 1 to 32 cores. Both peak at 32 threads: 172.5 GB/s macOS, 168.6 GB/s Linux ([BENCHMARKS.md](docs/BENCHMARKS.md#memory-bandwidth)).
 - [x] Before the Geekbench runs, make uploads work. Project Malum fixed this upstream in `b576465` ("kext: en0 is the primary interface; report shipping silicon in /chosen"); take the same two changes into `malum/` and record them in malum/README.md:
   - The network interface macOS uses (en0 here, the AX88179 through `usb_ethernet`) sets `IOPrimaryInterface`. Apps find the machine's MAC address that way, and Geekbench hashes it into `system_uuid`, which was being uploaded empty.
   - `/chosen` gets `effective-production-status-ap = 1`. The vmapple device tree says the chip is a dev-fused prototype, and Geekbench Browser silently drops results from those (`{"id":0}`). `certificate-production-status` and the SEP values stay as they are. Upstream keeps the old value behind `malum_devfused=1`.
