@@ -189,6 +189,10 @@ class TestLayout(unittest.TestCase):
         self.assertIn(b" serial=3 ", args)
         self.assertIn(b" serial=2 ", pa.build_boot_args(1, "", screen=True))
         self.assertNotIn(b" -s", pa.build_boot_args(1, ""))
+        self.assertIn(b" malum_nvme_pollers=63 ", pa.build_boot_args(1, ""))
+        once = pa.build_boot_args(1, "malum_nvme_pollers=1")
+        self.assertEqual(once.count(b"malum_nvme_pollers="), 1)
+        self.assertIn(b"malum_nvme_pollers=1", once)
         self.assertIn(b"<string>X</string></dict></dict>\0", pa.root_match("X"))
 
     def test_cpu_ids(self) -> None:

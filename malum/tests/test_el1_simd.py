@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Malum's EL1 shim emulation of FJCVTZS, SHA-3 and FRINT32/64 (el0_translate.h) against exact models of the Arm
-pseudocode. Neoverse N1, like the Pi 5's Cortex-A76, lacks all three."""
+pseudocode. The Pi 5's Cortex-A76 and the Altra's Neoverse N1 lack all three.
+macOS check: run el0_simd_probe 0 to 14 there into FILE, then test_el1_simd.py --check-probe FILE."""
 import math
 import platform
 import random
@@ -28,16 +29,7 @@ static volatile uint32_t *ctx_fpsr(arm_saved_state64_t *ss) { return (volatile u
 /* shim_translate's dispatch for these words (malum_el1_shim.c); -1 when it is none of them */
 static int fp_emulate(arm_saved_state64_t *ss, uint32_t w) {
     *(uint32_t *)((uint8_t *)ss + CTX_NEON_FLAVOR_OFF) = ARM_NEON_SAVED_STATE64;
-    if ((w & 0xfffffc00u) == 0x1e7e0000u) {
-        uint64_t qv[2];
-        uint32_t zflag = 0u, fl = 0u;
-        read_qreg(ss, (w >> 5) & 31u, qv);
-        const uint32_t res = fjcvtzs_core(qv[0], &zflag, &fl);
-        set_reg(ss, w & 31u, (uint64_t)res);
-        ss->cpsr = (ss->cpsr & ~0xf0000000u) | (zflag ? 0x40000000u : 0u);
-        *ctx_fpsr(ss) |= fl;
-        return SHIM_HANDLED;
-    }
+    if ((w & 0xfffffc00u) == 0x1e7e0000u) return fjcvtzs_emulate(ss, w);
     if ((w & 0xff000000u) == 0xce000000u && sha3_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
     if (frint_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
     return -1;
@@ -115,9 +107,11 @@ def ref_frint(bits, dbl, n, rmode, fz):
     return (sign * sbit if i == 0 else encode(i, dbl)), flags
 
 
-def ref_fjcvtzs(bits):
+def ref_fjcvtzs(bits, fz=False):
     """FJCVTZS: (Wd, Z, fpsr flags)."""
     kind, sign, value = unpack(bits, True)
+    if kind == "denorm" and fz:
+        return 0, int(sign == 0), IDC
     if kind in ("nan", "inf"):
         return 0, 0, IOC
     if kind == "zero":
@@ -151,15 +145,22 @@ def interesting(dbl, rng):
     return out
 
 
-@unittest.skipUnless(platform.machine() in ("aarch64", "arm64") and shutil.which("gcc"), "needs an arm64 host compiler")
+NATIVE = platform.machine() in ("aarch64", "arm64") and shutil.which("gcc")
+QEMU = shutil.which("qemu-aarch64") or shutil.which("qemu-aarch64-static")
+CROSS = shutil.which("aarch64-linux-gnu-gcc") and QEMU
+
+
+@unittest.skipUnless(NATIVE or CROSS, "needs an arm64 host compiler, or aarch64-linux-gnu-gcc and qemu-aarch64")
 class El1SimdTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.td = TemporaryDirectory()
         src = Path(cls.td.name) / "driver.c"
         src.write_text(DRIVER)
-        cls.exe = Path(cls.td.name) / "driver"
-        subprocess.run(["gcc", "-O1", "-I", str(XLATE), str(src), "-o", str(cls.exe)], check=True)
+        exe = Path(cls.td.name) / "driver"
+        cc = ["gcc"] if NATIVE else ["aarch64-linux-gnu-gcc", "-static"]
+        subprocess.run([*cc, "-O1", "-I", str(XLATE), str(src), "-o", str(exe)], check=True)
+        cls.cmd = [str(exe)] if NATIVE else [QEMU, str(exe)]
 
     @classmethod
     def tearDownClass(cls):
@@ -171,7 +172,7 @@ class El1SimdTest(unittest.TestCase):
         for word, fpcr, regs in cases:
             q = [regs.get(i, (0x1111111111111111 * (i % 15 + 1) & M64, ~i & M64)) for i in range(32)]
             data += struct.pack("<II", word, fpcr) + b"".join(struct.pack("<QQ", *v) for v in q)
-        out = subprocess.run([str(self.exe)], input=data, capture_output=True, check=True).stdout
+        out = subprocess.run(self.cmd, input=data, capture_output=True, check=True).stdout
         rec = 12 + 31 * 8 + 32 * 16
         self.assertEqual(len(out), rec * len(cases))
         res = []
@@ -200,8 +201,6 @@ class El1SimdTest(unittest.TestCase):
                         want.append(ref_frint(bits, dbl, 64 if n64 else 32, rmode if x else 3, fz))
         for (rc, fpsr, _, _, q), (bits, flags), (word, fpcr, regs) in zip(self.run_words(cases), want, cases):
             with self.subTest(word=hex(word), fpcr=hex(fpcr), input=hex(regs[2][0])):
-                if fpcr >> 24 & 1 and unpack(regs[2][0] & (M64 if word >> 22 & 1 else 0xFFFFFFFF), word >> 22 & 1)[0] == "denorm":
-                    continue  # Malum ignores FPCR.FZ here (macOS runs with it clear); FZ flushes to zero with IDC
                 self.assertEqual(rc, 0)
                 self.assertEqual(q[2], (bits, 0))  # the rest of the register is cleared
                 self.assertEqual(fpsr, flags)
@@ -241,13 +240,11 @@ class El1SimdTest(unittest.TestCase):
 
     def test_fjcvtzs(self):
         rng = random.Random(3)
-        bits = interesting(1, rng)
-        cases = [(0x1E7E0000 | 4 << 5 | 9, 0, {4: (b, rng.getrandbits(64))}) for b in bits]
-        for (rc, fpsr, cpsr, x, _), b in zip(self.run_words(cases), bits):
-            wd, z, flags = ref_fjcvtzs(b)
-            with self.subTest(input=hex(b)):
-                if -(2 ** 31) - 1 < (unpack(b, True)[2] or 0) < -(2 ** 31):
-                    continue  # Malum gives IOC; truncated to -2^31 it fits, so FPToFixedJS gives IXC
+        bits = [(b, fz) for b in interesting(1, rng) for fz in (0, 1)]
+        cases = [(0x1E7E0000 | 4 << 5 | 9, fz << 24, {4: (b, rng.getrandbits(64))}) for b, fz in bits]
+        for (rc, fpsr, cpsr, x, _), (b, fz) in zip(self.run_words(cases), bits):
+            wd, z, flags = ref_fjcvtzs(b, fz)
+            with self.subTest(input=hex(b), fz=fz):
                 self.assertEqual(rc, 0)
                 self.assertEqual(x[9], wd)
                 self.assertEqual(cpsr >> 28, 4 if z else 0)
@@ -297,14 +294,14 @@ def probe_cases():
     ]
     for bits, x, n64, rm in ((0x41E0000000100000, 0, 0, 3), (0xC1E0000000100000, 0, 0, 3),
                              (0xBFD3333333333333, 1, 0, 0), (0x4004000000000000, 1, 1, 0)):
-        r, f = ref_frint(bits, 1, 64 if n64 else 32, rm, x, False)
+        r, f = ref_frint(bits, 1, 64 if n64 else 32, rm if x else 3, False)
         vec.append(((r, 0), f))
-    lanes = [ref_frint(b, 0, 32, 1, 1, False) for b in (0xBF000000, 0x40200000, 0xCF000001, 0x5F000000)]
+    lanes = [ref_frint(b, 0, 32, 1, False) for b in (0xBF000000, 0x40200000, 0xCF000001, 0x5F000000)]
     vec.append(((lanes[0][0] | lanes[1][0] << 32, lanes[2][0] | lanes[3][0] << 32),
                 lanes[0][1] | lanes[1][1] | lanes[2][1] | lanes[3][1]))
-    d = [ref_frint(b, 1, 64, 3, 0, False) for b in (0xC3E0000000000000, 0x43E0000000000000)]
+    d = [ref_frint(b, 1, 64, 3, False) for b in (0xC3E0000000000000, 0x43E0000000000000)]
     vec.append(((d[0][0], d[1][0]), d[0][1] | d[1][1]))
-    r, f = ref_frint(0, 0, 64, 3, 0, False)
+    r, f = ref_frint(0, 0, 64, 3, False)
     vec.append(((r, 0), f))
     lines = [f"{k} {q[0]:016x} {q[1]:016x} fpsr={f:x} nzcv=0 w8=5a5a" for k, (q, f) in enumerate(vec)]
     for k, bits in enumerate((0x41E0000000100000, 0xC1E0000000100000, 0x4004000000000000, 0x7FF8000000000000), 11):
