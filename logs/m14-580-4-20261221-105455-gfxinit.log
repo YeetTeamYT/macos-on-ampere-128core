@@ -1,4 +1,0 @@
-CONFIG_MEMSIZE before 0x0
-ASIC_Init finished (0): 147 tables, 0 problems; CONFIG_MEMSIZE 0x2000
-Command tables: SetPixelClock 1.7, SetDCEClock 2.1, DIGxEncoderControl 1.5, UNIPHYTransmitterControl 1.6, SelectCRTC_Source 1.3, SetCRTC_UsingDTDTiming 2.3, EnableCRTC 1.1, BlankCRTC 1.1, EnableDispPowerGating 2.1, UpdateCRTC_DoubleBufferRegisters 1.1, ProcessI2cChannelTransaction 1.1,
-== gfx-init --no-mclk-high
