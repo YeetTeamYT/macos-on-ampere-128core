@@ -8,8 +8,11 @@ original instruction, installs the shim, its hooks and the one-time boot patches
 
 --reinject replaces the shim in a kernelcache that already carries an injected shim (for example
 one extracted from a booted kernel_2712 image). It checks that every hook site still branches into
-the shim region, relocates the shim and its trampolines, and leaves the one-time patches alone.
+the shim region, relocates the shim and its trampolines, ensures the PSCI halt/restart patch and the
+Cortex-A76 cache-maintenance hooks (a76_cache.S, fixed slot at the top of the shim region) are present,
+and leaves the other one-time patches alone.
 Output is written atomically; the input is never modified in place unless --kc-out equals --kc-in.
+Both modes make sure AppleFairplayTextCrypter::start is stubbed (--reinject accepts an existing stub).
 """
 from __future__ import annotations
 
@@ -30,6 +33,8 @@ RET_OK_VA = 0xFFFFFE000A0A4C7C
 FALL_VA = 0xFFFFFE000A0A4534
 TRAMP_STRIDE = 32
 TRAMP_COUNT = 4  # pe_fiq_init, sleh_fiq IAR0, sleh_fiq EOIR0, sleh_irq
+CACHE_SLOT = 0x400  # a76_cache.S, at the top of the shim region so --reinject never moves it
+CACHE_VA = SHIM_VA + SHIM_REGION - CACHE_SLOT
 
 # arm_saved_state64 offsets (flavor/count header + x[29], fp, lr, sp, pc, cpsr, aspsr, far, esr)
 SS_FAR_OFF = 0x118
@@ -42,6 +47,54 @@ EOIR_VA, EOIR_ORIG = 0xFFFFFE000A0A81D0, 0xD518C834  # sleh_fiq: msr icc_eoir0_e
 IRQ_VA, IRQ_ORIG = 0xFFFFFE000A0A7E38, 0xD0005EA8  # sleh_irq
 INIT_DIST_VA = 0xFFFFFE0007FB06CC  # AppleARMGICv2::initSharedInterface + 4
 INIT_CPU_VA = 0xFFFFFE0007FB0730  # AppleARMGICv2::initBankedInterface + 4
+
+# XNU SIP (csr_active_config, bsd/sys/csr.h) addresses in vma2 26B131
+CSR_ACTIVE_CONFIG_VA = 0xFFFFFE000794A3F8
+CSR_BOOTSTRAP_ZERO_VA = 0xFFFFFE000A84A814
+CSR_BOOTSTRAP_ZERO_ORIG = 0xB903FA9F  # str wzr, [x20, #0x3f8]
+NOP_INSN = 0xD503201F
+
+CSR_ALLOW_UNTRUSTED_KEXTS = 1 << 0              # 0x0001
+CSR_ALLOW_UNRESTRICTED_FS = 1 << 1              # 0x0002
+CSR_ALLOW_TASK_FOR_PID = 1 << 2                 # 0x0004
+CSR_ALLOW_KERNEL_DEBUGGER = 1 << 3              # 0x0008 (hangs boot with debug=0x14e)
+CSR_ALLOW_APPLE_INTERNAL = 1 << 4               # 0x0010
+CSR_ALLOW_UNRESTRICTED_DTRACE = 1 << 5          # 0x0020
+CSR_ALLOW_UNRESTRICTED_NVRAM = 1 << 6           # 0x0040
+CSR_ALLOW_DEVICE_CONFIGURATION = 1 << 7         # 0x0080
+CSR_ALLOW_ANY_RECOVERY_OS = 1 << 8              # 0x0100
+CSR_ALLOW_UNAPPROVED_KEXTS = 1 << 9             # 0x0200
+CSR_ALLOW_EXECUTABLE_POLICY_OVERRIDE = 1 << 10  # 0x0400
+CSR_ALLOW_UNAUTHENTICATED_ROOT = 1 << 11        # 0x0800
+CSR_ALLOW_RESEARCH_GUESTS = 1 << 12             # 0x1000
+
+CSR_BITS: dict[str, int] = {
+    "untrusted_kexts": CSR_ALLOW_UNTRUSTED_KEXTS,
+    "unrestricted_fs": CSR_ALLOW_UNRESTRICTED_FS,
+    "task_for_pid": CSR_ALLOW_TASK_FOR_PID,
+    "kernel_debugger": CSR_ALLOW_KERNEL_DEBUGGER,
+    "apple_internal": CSR_ALLOW_APPLE_INTERNAL,
+    "unrestricted_dtrace": CSR_ALLOW_UNRESTRICTED_DTRACE,
+    "unrestricted_nvram": CSR_ALLOW_UNRESTRICTED_NVRAM,
+    "device_configuration": CSR_ALLOW_DEVICE_CONFIGURATION,
+    "any_recovery_os": CSR_ALLOW_ANY_RECOVERY_OS,
+    "unapproved_kexts": CSR_ALLOW_UNAPPROVED_KEXTS,
+    "executable_policy_override": CSR_ALLOW_EXECUTABLE_POLICY_OVERRIDE,
+    "unauthenticated_root": CSR_ALLOW_UNAUTHENTICATED_ROOT,
+    "research_guests": CSR_ALLOW_RESEARCH_GUESTS,
+}
+
+CSR_FORBIDDEN_MASK = CSR_ALLOW_KERNEL_DEBUGGER
+CSR_BASELINE = 0x1FF7  # All 13 bits except CSR_ALLOW_KERNEL_DEBUGGER (0x8)
+CSR_MINIMAL_CANDIDATE = CSR_ALLOW_UNRESTRICTED_FS | CSR_ALLOW_UNAUTHENTICATED_ROOT  # 0x0802
+CSR_STRICT = 0x0000
+CSR_PRESETS: dict[str, int] = {
+    "baseline": CSR_BASELINE,
+    "default": CSR_BASELINE,
+    "minimal": CSR_MINIMAL_CANDIDATE,
+    "strict": CSR_STRICT,
+    "enforced": CSR_STRICT,
+}
 
 
 def off(va: int) -> int:
@@ -90,7 +143,15 @@ def branch_target(pc: int, insn: int) -> int | None:
     return pc + imm * 4
 
 
-def compile_shim(work: Path, altra: bool = False) -> tuple[bytes, dict[str, int]]:
+# x18 is XNU's platform register: the kernel does not preserve it across exceptions, and the shim
+# runs inside the exception handler, so the compiler must never use it as a scratch register.
+SHIM_CFLAGS = (
+    "-ffreestanding", "-nostdlib", "-O2", "-Wall", "-Wextra", "-mcpu=cortex-a76", "-mgeneral-regs-only",
+    "-ffixed-x18", "-fno-pic", "-fno-stack-protector",
+)
+
+
+def compile_shim(work: Path) -> tuple[bytes, dict[str, int]]:
     work.mkdir(parents=True, exist_ok=True)
     ld_script = work / "el1_shim.ld"
     ld_script.write_text(
@@ -106,10 +167,8 @@ SECTIONS {{
     elf = work / "malum_el1_shim.elf"
     subprocess.run(
         [
-            "aarch64-linux-gnu-gcc", "-ffreestanding", "-nostdlib", "-O2", "-Wall", "-Wextra",
-            "-mcpu=cortex-a76", "-mgeneral-regs-only", "-fno-pic", "-fno-stack-protector", "-static", "-no-pie",
+            "aarch64-linux-gnu-gcc", *SHIM_CFLAGS, "-static", "-no-pie",
             "-Wl,--build-id=none", "-Wl,--no-warn-rwx-segments", "-Wl,-T," + str(ld_script),
-            *(["-DTARGET_ALTRA=1"] if altra else []),
             str(SRC / "malum_el1_shim.c"), "-o", str(elf),
         ],
         check=True,
@@ -132,8 +191,8 @@ SECTIONS {{
     subprocess.run(["aarch64-linux-gnu-objcopy", "-O", "binary", str(elf), str(binf)], check=True)
     shim = binf.read_bytes()
     tramp_end = ((SHIM_VA + len(shim) + 63) & ~63) + TRAMP_COUNT * TRAMP_STRIDE
-    if not shim or tramp_end > SHIM_VA + SHIM_REGION:
-        raise RuntimeError(f"shim ({len(shim)} B) plus trampolines does not fit in {SHIM_REGION:#x} B")
+    if not shim or tramp_end > CACHE_VA:
+        raise RuntimeError(f"shim ({len(shim)} B) plus trampolines does not fit below the cache slot at {CACHE_VA:#x}")
     return shim, syms
 
 
@@ -238,6 +297,8 @@ HALT_PSCI = (
     0xD4000002,  # 1: hvc #0
     0x14000000,  # b .
 )
+HALT_PSCI_BYTES = struct.pack(f"<{len(HALT_PSCI)}I", *HALT_PSCI)
+HALT_STRINGS = (b"MACH Reboot\n\0", b"CPU halted\n\0")
 
 
 TEXT_EXEC_OFF, TEXT_EXEC_SIZE = 0x00F94000, 0x028D0000  # malum_xlate.py VMA2_TEXT_EXEC_*
@@ -290,6 +351,68 @@ def find_function_by_strings(kc: bytes, needles: tuple[bytes, ...],
     return common.pop()
 
 
+def ensure_halt_psci(
+    kc: bytearray,
+    *,
+    text_off: int = TEXT_EXEC_OFF,
+    text_size: int = TEXT_EXEC_SIZE,
+    allow_already_patched: bool = False,
+) -> tuple[int, bool]:
+    """Patch halt_all_cpus(reboot) with HALT_PSCI; return (va, was_patched).
+
+    In --reinject mode (allow_already_patched=True), an existing 4-byte-aligned HALT_PSCI
+    sequence in __TEXT_EXEC is treated as already patched so reinjection is idempotent while
+    still upgrading pre-PSCI extracted kernelcaches.
+    """
+    if allow_already_patched:
+        text = bytes(kc[text_off : text_off + text_size])
+        pos = text.find(HALT_PSCI_BYTES)
+        while pos >= 0:
+            if pos % 4 == 0:
+                return VIRT_BASE + text_off + pos, False
+            pos = text.find(HALT_PSCI_BYTES, pos + 1)
+
+    halt_va = find_function_by_strings(bytes(kc), HALT_STRINGS, text_off=text_off, text_size=text_size)
+    got = rd32(kc, halt_va)
+    if got != 0xD503237F:
+        raise RuntimeError(f"unexpected instruction at {halt_va:#x}: {got:#010x} != 0xd503237f")
+    struct.pack_into(f"<{len(HALT_PSCI)}I", kc, off(halt_va), *HALT_PSCI)
+    return halt_va, True
+
+
+# AppleFairplayTextCrypter::start (com.apple.IOTextEncryptionFamily, exported as
+# __ZN24AppleFairplayTextCrypter5startEP9IOService). It matches IOResources and calls
+# waitForService("com_apple_driver_FairPlayIOKit", 30 s). FairPlayIOKit::start is stubbed (malum_xlate.py)
+# and its body holds the shim and the kext, so that wait always times out. start then fails, the match
+# category stays unmatched, and IOKit runs it again, for another 30 s, on every IOResources publish.
+TEXT_CRYPTER_START_VA = 0xFFFFFE000966EEA0
+TEXT_CRYPTER_START_ORIG = (0xD503245F, 0xD503237F, 0xD100C3FF)  # bti c; pacibsp; sub sp, sp, #0x30
+TEXT_CRYPTER_TIMEOUT_OFF = 0x3C
+TEXT_CRYPTER_TIMEOUT_ORIG = 0x528003C8  # mov w8, #30 (the waitForService timeout, in seconds)
+RET_FALSE = (0x52800000, 0xD65F03C0)  # mov w0, #0; ret
+
+
+def ensure_text_crypter_stub(kc: bytearray, *, allow_already_patched: bool = False) -> bool:
+    """Make AppleFairplayTextCrypter::start return false at once; return True if this call patched it.
+
+    bti c at +0 stays, so indirect calls still land. With allow_already_patched (--reinject) an
+    existing stub is accepted and left as it is.
+    """
+    va = TEXT_CRYPTER_START_VA
+    head = struct.unpack_from("<3I", kc, off(va))
+    timeout = rd32(kc, va + TEXT_CRYPTER_TIMEOUT_OFF)
+    if timeout != TEXT_CRYPTER_TIMEOUT_ORIG or head[0] != TEXT_CRYPTER_START_ORIG[0]:
+        raise RuntimeError(f"AppleFairplayTextCrypter::start @ {va:#x} is not the 26B131 function")
+    if head[1:] == RET_FALSE and allow_already_patched:
+        return False
+    if head != TEXT_CRYPTER_START_ORIG:
+        raise RuntimeError(
+            f"unexpected AppleFairplayTextCrypter::start prologue @ {va:#x}: {[hex(w) for w in head]}"
+        )
+    struct.pack_into("<2I", kc, off(va + 4), *RET_FALSE)
+    return True
+
+
 HW_CRYPT_VA = 0xFFFFFE00089A88E0
 HW_CRYPT_SIZE = 0x1E0
 HW_CRYPT_CALLS = {  # nop slot -> corecrypto AES-256 routine
@@ -315,7 +438,212 @@ def assemble_hw_crypt(work: Path) -> bytes:
     return bytes(code) + b"\x1f\x20\x03\xd5" * ((HW_CRYPT_SIZE - len(code)) // 4)
 
 
-def one_time_patches(kc: bytearray, halt_va: int, hw_crypt: bytes) -> None:
+# Cortex-A76 cache maintenance (a76_cache.S). Each hook: (site VA, original words from the site on, the
+# a76_cache.S symbol the site's first word branches to). Ported from Pectin (Cosmo/pectin 967b21c).
+WIMG_TO_PTE_VA = 0xFFFFFE000A082488
+BZERO_POST_A_VA = 0xFFFFFE000A0A3600
+BZERO_POST_B_VA = 0xFFFFFE000A0A3640
+BZERO_NEXT_VA = 0xFFFFFE000A0A3294  # where both cbz w25 go: advance pa (x20) by [sp, #0x28], next chunk
+CACHE_HOOKS: tuple[tuple[int, tuple[int, ...], str], ...] = (
+    # CleanPoC_DcacheRegion_internal: dsb sy; mov x9, #0x7f; ... lsr x1, x1, #7; dc civac, x0; add x0, x0, #0x80
+    (0xFFFFFE0009ECD56C, (0xD5033F9F, 0xD2800FE9, 0x8A090002, 0x8A290000, 0x8B020021, 0xD1000421,
+                          0xD347FC21, 0xD50B7E20, 0x91020000), "a76_clean_poc_dcache_region"),
+    # CleanPoC_DcacheRegion_nobarrier: the same 128-byte loop without the barriers
+    (0xFFFFFE0009ECD5B8, (0xD2800FE9, 0x8A090002, 0x8A290000, 0x8B020021, 0xD1000421,
+                          0xD347FC21, 0xD50B7E20, 0x91020000), "a76_clean_poc_dcache_region_nobarrier"),
+    # _wimg_to_pte: mov x8, x0; mov x0, #0x1c; movk x0, #0x60, lsl #48; and w8, w8, #0xff
+    (WIMG_TO_PTE_VA, (0xAA0003E8, 0xD2800380, 0xF2E00C00, 0x12001D08), "a76_wimg_to_pte_hook"),
+    # _bzero_phys_internal, after each chunk is zeroed: cbz w25, next_chunk. The fall-through of the
+    # first site (+4) is the per-CPU window unmap; the second site's fall-through branches to it.
+    (BZERO_POST_A_VA, (0x34FFE4B9, 0xAA1503E0), "a76_bzero_phys_post"),  # cbz w25, next; mov x0, x21
+    (BZERO_POST_B_VA, (0x34FFE2B9, 0x17FFFFF0), "a76_bzero_phys_post"),  # cbz w25, next; b unmap
+)
+# In-place rewrites: (site VA, original words, new words). VM_MEM_NOT_CACHEABLE | VM_MEM_WRITE_THROUGH = 0xc.
+CACHE_PATCHES: tuple[tuple[int, tuple[int, ...], tuple[int, ...]], ...] = (
+    # _pmap_set_cache_attributes_priv flushes the page to PoC only when the new wimg (w25) is VM_WIMG_RT
+    # (0x16) and the old one (w22) is not: cmp w25, #0x16; b.ne skip; cmp w22, #0x16; b.eq skip. Flush
+    # for every non-write-back wimg instead: tst w25, #0xc; b.eq skip (same target, 0xfffffe000a0923ac).
+    (0xFFFFFE000A0924DC, (0x71005B3F, 0x54FFF661, 0x71005ADF, 0x54FFF620),
+     (0x721E073F, 0x54FFF660, NOP_INSN, NOP_INSN)),
+    # _pmap_batch_set_cache_attributes_internal enables its pass-3 flush (w8) only for new wimg (w23) RT,
+    # old (w25) not RT: cmp w23, #0x16; ccmp w25, #0x16, #4, eq; cset w8, ne. Becomes tst w23, #0xc; cset w8, ne.
+    (0xFFFFFE000A0925A8, (0x71005AFF, 0x7A560B24, 0x1A9F07E8), (0x721E06FF, 0x1A9F07E8, NOP_INSN)),
+)
+# Kernel addresses a76_cache.S refers to. The six globals are the ones pmap's own phystokv() (ptov_table
+# {pa, va, len} x 8, then gPhysBase/gVirtBase/real_phys_size) and pa_valid() (vm_first/last_phys) read
+# in 26B131, at these addresses and with this layout.
+CACHE_DEFSYMS: dict[str, int] = {
+    "a76_vm_first_phys": 0xFFFFFE0007930150,
+    "a76_vm_last_phys": 0xFFFFFE0007930158,
+    "a76_ptov_table": 0xFFFFFE00078A5110,
+    "a76_real_phys_size": 0xFFFFFE00078A51D0,
+    "a76_gphys_base": 0xFFFFFE000796D210,
+    "a76_gvirt_base": 0xFFFFFE0007969508,
+    "a76_wimg_to_pte_resume": WIMG_TO_PTE_VA + 4,
+    "a76_bzero_phys_next": BZERO_NEXT_VA,
+    "a76_bzero_phys_unmap": BZERO_POST_A_VA + 4,
+}
+
+
+def link_cache_support(work: Path) -> tuple[bytes, dict[str, int]]:
+    """Assemble and link a76_cache.S at CACHE_VA; return its code and its global symbols."""
+    work.mkdir(parents=True, exist_ok=True)
+    lds, obj, elf, binf = (work / n for n in ("a76_cache.ld", "a76_cache.o", "a76_cache.elf", "a76_cache.bin"))
+    lds.write_text(
+        f"""
+MEMORY {{ slot (rx) : ORIGIN = {CACHE_VA:#x}, LENGTH = {CACHE_SLOT:#x} }}
+SECTIONS {{
+  .text : {{ *(.text*) }} > slot
+  .extra : {{ *(.data*) *(.bss*) *(.rodata*) *(COMMON) }} > slot
+  /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) }}
+}}
+ASSERT(SIZEOF(.extra) == 0, "a76_cache.S must be pure .text")
+"""
+    )
+    subprocess.run(["aarch64-linux-gnu-as", "-march=armv8.2-a", str(SRC / "a76_cache.S"), "-o", str(obj)], check=True)
+    subprocess.run(
+        ["aarch64-linux-gnu-ld", "--build-id=none", "-T", str(lds),
+         *(f"--defsym={k}={v:#x}" for k, v in CACHE_DEFSYMS.items()), str(obj), "-o", str(elf)],
+        check=True,
+    )
+    subprocess.run(["aarch64-linux-gnu-objcopy", "-O", "binary", "-j", ".text", str(elf), str(binf)], check=True)
+    nm_out = subprocess.run(
+        ["aarch64-linux-gnu-nm", "--defined-only", str(elf)], capture_output=True, text=True, check=True
+    ).stdout
+    syms = {p[2]: int(p[0], 16) for p in (line.split() for line in nm_out.splitlines()) if len(p) == 3 and p[1] == "T"}
+    code = binf.read_bytes()
+    if not code or len(code) > CACHE_SLOT or len(code) % 4:
+        raise RuntimeError(f"a76_cache.S is {len(code)} B; the slot holds {CACHE_SLOT:#x} B")
+    if any(not CACHE_VA <= v < CACHE_VA + len(code) for v in syms.values()):
+        raise RuntimeError("a76_cache.S symbol outside its linked code")
+    return code, syms
+
+
+def ensure_cache_support(
+    kc: bytearray, code: bytes, syms: dict[str, int], *, allow_already_patched: bool = False
+) -> int:
+    """Install a76_cache.S at CACHE_VA, route XNU's cache routines into it and apply CACHE_PATCHES.
+
+    Returns the number of sites this call patched.
+
+    Every site is checked before anything is written. With allow_already_patched (--reinject) a site that
+    already branches into the cache slot is accepted and re-pointed at the current code.
+    """
+    lo, hi = CACHE_VA, CACHE_VA + CACHE_SLOT
+    routes: list[tuple[int, int]] = []
+    fresh = 0
+    for va, orig, sym in CACHE_HOOKS:
+        got = struct.unpack_from(f"<{len(orig)}I", kc, off(va))
+        tgt = branch_target(va, got[0])
+        if got == orig:
+            fresh += 1
+        elif not (allow_already_patched and tgt is not None and lo <= tgt < hi and got[1:] == orig[1:]):
+            raise RuntimeError(f"unexpected cache-maintenance site {va:#x}: {[hex(w) for w in got]}")
+        routes.append((va, syms[sym]))
+    rewrites: list[tuple[int, tuple[int, ...]]] = []
+    for va, orig, new in CACHE_PATCHES:
+        got = struct.unpack_from(f"<{len(orig)}I", kc, off(va))
+        if got == orig:
+            fresh += 1
+            rewrites.append((va, new))
+        elif not (allow_already_patched and got == new):
+            raise RuntimeError(f"unexpected cache-attribute site {va:#x}: {[hex(w) for w in got]}")
+    kc[off(lo):off(hi)] = code + struct.pack("<I", NOP_INSN) * ((CACHE_SLOT - len(code)) // 4)
+    for va, target in routes:
+        wr32(kc, va, enc_b(va, target))
+    for va, new in rewrites:
+        struct.pack_into(f"<{len(new)}I", kc, off(va), *new)
+    return fresh
+
+
+def parse_csr_config(spec: str, *, allow_kernel_debugger: bool = False) -> int:
+    """Parse a CSR value from a preset name, integer literal, or flag list."""
+    raw = spec.strip()
+    if not raw:
+        raise ValueError("empty CSR configuration")
+
+    low = raw.lower()
+    if low in CSR_PRESETS:
+        val = CSR_PRESETS[low]
+    else:
+        try:
+            val = int(raw, 0)
+        except ValueError:
+            val = 0
+            tokens = [tok.strip().lower() for tok in raw.replace("|", ",").replace("+", ",").split(",")]
+            if not tokens or any(not tok for tok in tokens):
+                raise ValueError(f"invalid CSR configuration: {spec!r}")
+            for tok in tokens:
+                norm = tok.replace("-", "_")
+                if norm.startswith("csr_allow_"):
+                    norm = norm[len("csr_allow_"):]
+                if norm in CSR_BITS:
+                    val |= CSR_BITS[norm]
+                elif norm in CSR_PRESETS:
+                    val |= CSR_PRESETS[norm]
+                else:
+                    try:
+                        val |= int(tok, 0)
+                    except ValueError as exc:
+                        known = ", ".join(sorted(CSR_PRESETS)) + " | " + ", ".join(CSR_BITS)
+                        raise ValueError(f"unknown CSR flag {tok!r} (expected hex/int or: {known})") from exc
+
+    if not (0 <= val <= 0xFFFFFFFF):
+        raise ValueError(f"CSR value out of 32-bit range: {val:#x}")
+    if (val & CSR_FORBIDDEN_MASK) and not allow_kernel_debugger:
+        raise ValueError(
+            f"CSR value {val:#x} sets CSR_ALLOW_KERNEL_DEBUGGER ({CSR_ALLOW_KERNEL_DEBUGGER:#x}), "
+            "which causes debug=0x14e to hang boot (pass --allow-kernel-debugger to override)"
+        )
+    return val
+
+
+def format_csr_flags(value: int) -> str:
+    """Format a csr_active_config bitmask as human-readable flag names."""
+    if value == 0:
+        return "none (SIP fully enforced)"
+    names = [name for name, mask in CSR_BITS.items() if value & mask]
+    known_mask = 0
+    for mask in CSR_BITS.values():
+        known_mask |= mask
+    unknown = value & ~known_mask
+    if unknown:
+        names.append(f"unknown:{unknown:#x}")
+    return ",".join(names)
+
+
+def read_csr_config(kc: bytes | bytearray) -> int:
+    """Read the patched csr_active_config global from a vma2 kernelcache."""
+    return struct.unpack_from("<I", kc, off(CSR_ACTIVE_CONFIG_VA))[0]
+
+
+def patch_csr_config(kc: bytearray, csr_config: int, *, reinject: bool = False) -> None:
+    """Set csr_active_config and ensure csr_bootstrap does not zero it."""
+    if not (0 <= csr_config <= 0xFFFFFFFF):
+        raise ValueError(f"CSR value out of 32-bit range: {csr_config:#x}")
+    got = rd32(kc, CSR_BOOTSTRAP_ZERO_VA)
+    if reinject:
+        if got != NOP_INSN:
+            raise RuntimeError(
+                f"unexpected instruction at csr_bootstrap {CSR_BOOTSTRAP_ZERO_VA:#x}: "
+                f"{got:#010x} != {NOP_INSN:#010x} (expected prior NOP patch)"
+            )
+    else:
+        if got != CSR_BOOTSTRAP_ZERO_ORIG:
+            raise RuntimeError(
+                f"unexpected instruction at csr_bootstrap {CSR_BOOTSTRAP_ZERO_VA:#x}: "
+                f"{got:#010x} != {CSR_BOOTSTRAP_ZERO_ORIG:#010x}"
+            )
+        wr32(kc, CSR_BOOTSTRAP_ZERO_VA, NOP_INSN)
+    struct.pack_into("<I", kc, off(CSR_ACTIVE_CONFIG_VA), csr_config)
+
+
+def one_time_patches(
+    kc: bytearray,
+    halt_va: int,
+    hw_crypt: bytes,
+    csr_config: int = CSR_BASELINE,
+) -> None:
     """Boot patches applied once to a fresh kernelcache (not shim relocation)."""
     def patch(va: int, expect: int, new_words: tuple[int, ...]) -> None:
         got = rd32(kc, va)
@@ -330,12 +658,11 @@ def one_time_patches(kc: bytearray, halt_va: int, hw_crypt: bytes) -> None:
     patch(0xFFFFFE0008AACA64, 0x36F80468, (0xD503201F,))
     # IOPCIDevice::extendedFindPCICapability: always walk the real capability list
     patch(0xFFFFFE000952D1B8, 0xB40002C9, (0x14000016,))
-    # SECURITY: SIP off except the kernel debugger bit (csr_active_config = 0x1ff7; with 0x8 the debug=0x14e
-    # boot-arg takes effect and boot hangs), sealed-root hash authentication off, and the
-    # mandatory sealed root snapshot lookup skipped. These remove integrity guarantees of a stock boot.
-    struct.pack_into("<I", kc, off(0xFFFFFE000794A3F8), 0x1FF7)
-    # csr_bootstrap zeroes csr_active_config before reading /chosen/asmb/lp-sip0 (absent here); keep 0x1ff7
-    patch(0xFFFFFE000A84A814, 0xB903FA9F, (0xD503201F,))
+    # SECURITY: SIP configuration (default csr_active_config = 0x1ff7; bit 3 / 0x8 stays off because
+    # debug=0x14e otherwise hangs boot), sealed-root hash authentication off, and the mandatory sealed
+    # root snapshot lookup skipped. csr_bootstrap zeroes csr_active_config before reading
+    # /chosen/asmb/lp-sip0 (absent here), so patch_csr_config NOPs that store as well.
+    patch_csr_config(kc, csr_config, reinject=False)
     patch(0xFFFFFE0009BCC3EC, 0xD503237F, (0x52800000, 0xD65F03C0))
     patch(0xFFFFFE0009BD431C, 0x360016C0, (0xD503201F,))
     # __darwin_trap_ignition_get_blob: return ENOENT instead of waiting forever for an AVP/SEP blob
@@ -369,9 +696,11 @@ def one_time_patches(kc: bytearray, halt_va: int, hw_crypt: bytes) -> None:
     # AES keyed by a fixed UID baked into hw_crypt.S, so keybag protection is not device-unique
     patch(HW_CRYPT_VA, 0xD503245F, struct.unpack(f"<{len(hw_crypt) // 4}I", hw_crypt))
     patch(halt_va, 0xD503237F, HALT_PSCI)  # pacibsp
+    # AppleFairplayTextCrypter::start -> false instead of a 30 s FairPlayIOKit wait per IOResources pass
+    ensure_text_crypter_stub(kc)
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     work_default = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--kc-in", type=Path, default=work_default / "vma2_arm64.img")
@@ -379,27 +708,71 @@ def main() -> None:
     ap.add_argument("--work-dir", type=Path, default=work_default)
     ap.add_argument("--reinject", action="store_true",
                     help="replace the shim in a kernelcache that already has one injected")
-    ap.add_argument("--altra", action="store_true",
-                    help="emulate SIMD instructions on the thread's saved registers, for Neoverse N1")
-    args = ap.parse_args()
+    ap.add_argument(
+        "--csr-config",
+        default=None,
+        help=(
+            "csr_active_config bitmask (hex/int), preset (baseline=0x1ff7, minimal=0x802, strict=0x0), "
+            "or comma-separated CSR_ALLOW_* flag names. Defaults to 0x1ff7 on fresh inject; on --reinject "
+            "updates csr_active_config only when explicitly passed."
+        ),
+    )
+    ap.add_argument(
+        "--allow-kernel-debugger",
+        action="store_true",
+        help="permit CSR_ALLOW_KERNEL_DEBUGGER (0x8), which is rejected by default because debug=0x14e hangs boot",
+    )
+    return ap
 
-    shim, syms = compile_shim(args.work_dir, args.altra)
+
+def main(argv: list[str] | None = None) -> None:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+
+    csr_override: int | None = None
+    if args.csr_config is not None:
+        try:
+            csr_override = parse_csr_config(
+                args.csr_config, allow_kernel_debugger=args.allow_kernel_debugger
+            )
+        except ValueError as exc:
+            ap.error(str(exc))
+
+    shim, syms = compile_shim(args.work_dir)
+    cache_code, cache_syms = link_cache_support(args.work_dir)
     kc = bytearray(args.kc_in.read_bytes())
     if args.reinject:
         old_end = check_injected(kc)
         kc[off(SHIM_VA):off(old_end)] = b"\0" * (old_end - SHIM_VA)
         install(kc, shim, syms)
+        halt_va, halt_patched = ensure_halt_psci(kc, allow_already_patched=True)
+        print(f"[EL1-SHIM] halt_all_cpus @ {halt_va:#x}: {'patched' if halt_patched else 'already patched'} (PSCI)")
+        tc_patched = ensure_text_crypter_stub(kc, allow_already_patched=True)
+        print(f"[EL1-SHIM] AppleFairplayTextCrypter::start @ {TEXT_CRYPTER_START_VA:#x}: "
+              f"{'patched' if tc_patched else 'already patched'} (return false)")
+        if csr_override is not None:
+            patch_csr_config(kc, csr_override, reinject=True)
+        active_csr = read_csr_config(kc)
     else:
+        active_csr = CSR_BASELINE if csr_override is None else csr_override
         check_fresh(kc)
         install(kc, shim, syms)
-        one_time_patches(kc, find_function_by_strings(bytes(kc), (b"MACH Reboot\n\0", b"CPU halted\n\0")),
-                         assemble_hw_crypt(args.work_dir))
+        one_time_patches(
+            kc,
+            find_function_by_strings(bytes(kc), HALT_STRINGS),
+            assemble_hw_crypt(args.work_dir),
+            csr_config=active_csr,
+        )
+    cache_new = ensure_cache_support(kc, cache_code, cache_syms, allow_already_patched=args.reinject)
+    print(f"[EL1-SHIM] A76 cache maintenance: {len(cache_code)} B @ {CACHE_VA:#x}, "
+          f"{cache_new} of {len(CACHE_HOOKS) + len(CACHE_PATCHES)} sites newly patched")
 
     tmp = args.kc_out.with_name(args.kc_out.name + ".tmp")
     tmp.write_bytes(kc)
     os.replace(tmp, args.kc_out)
     tramp = (SHIM_VA + len(shim) + 63) & ~63
     print(f"[EL1-SHIM] {len(shim)} B @ {SHIM_VA:#x}, trampolines @ {tramp:#x}, "
+          f"csr={active_csr:#x} ({format_csr_flags(active_csr)}), "
           f"{'reinjected' if args.reinject else 'injected'} -> {args.kc_out}")
 
 
