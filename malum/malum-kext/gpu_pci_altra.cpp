@@ -98,6 +98,10 @@ void start_driver(IOService *nub) {
     }
     const uint16_t cmd = g_ecam.rd16(4u);
     if (!(cmd & 2u)) g_ecam.wr16(4u, static_cast<uint16_t>(cmd | 2u)); /* memory decode */
+    MmioRegion mmio{};
+    const bool regsMapped = mmio.map(regs, 0x8000u);
+    /* CONFIG_MEMSIZE (dword 0x150a): 0 before the card is posted, all ones if the registers don't answer */
+    const uint32_t memsize = regsMapped ? mmio.rd32(0x150au * 4u) : ~0u;
     /* Host memory for the GPU: the loader checked the window is free RAM, and its bus addresses are its physical
      * ones only while the segment's SMMU lets DMA through untranslated, as the USB driver checks too. */
     uint64_t smmuPa = 0, dma = 0, dmaSize = 0;
@@ -131,6 +135,8 @@ void start_driver(IOService *nub) {
     for (uint32_t i = 0; i < romSize / 4u; ++i)
         copy[i] = r.rd32(4u * i);
     g_ecam.wr32(0x30u, g_real[12]);
+    klog("[ALTRA-GPU] CONFIG_MEMSIZE %#x after decode on, %#x after the ROM copy; command now %#x\n", memsize,
+         regsMapped ? mmio.rd32(0x150au * 4u) : ~0u, g_ecam.rd16(4u));
     klog("[ALTRA-GPU] command %#x, VRAM BAR%d %#llx+%#llx, registers BAR%d, ROM signature %#x\n", cmd, vramBar,
          static_cast<unsigned long long>(vram), static_cast<unsigned long long>(vramSize), regsBar, copy[0] & 0xFFFFu);
     if ((copy[0] & 0xFFFFu) != 0xAA55u) return;
