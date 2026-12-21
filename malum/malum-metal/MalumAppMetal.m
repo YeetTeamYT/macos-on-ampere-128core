@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * The Metal device that apps get (WindowServer has its own, in MalumV3DMetal.m, which includes this file).
+ * The Metal device that apps get (WindowServer has its own, in MalumAltraMetal.m, which includes this file).
  * Libraries and functions are Apple's: _MTLDevice makes them, and each function carries its AIR. Everything else is
  * recorded into a byte stream and run by a renderer process of the app's own (rwa/malum_appd.c, malum_app_proto.h).
  * Learned from pectin's device.m (MIT): leaving libraries to the base class, the compiler object that answers the
