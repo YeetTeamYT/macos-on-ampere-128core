@@ -221,34 +221,24 @@ static void flush_code_page(uint64_t kva_page, uint64_t uva_page) {
 
 /* Rewrite or emulate the instruction at pc. Returns a SHIM_* code and notes what was done for the census. */
 static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note *note) {
-    uint64_t par = el0_read_par(pc);
-    int xo = 0;
+    /* Look the word up as EL1. EL1 can read every page EL0 can execute (AT S1E1R ignores PAN), including
+     * execute-only ones: JavaScriptCore maps its JIT region --x, and its code is full of RETAB/PACIBSP and
+     * FRINT32Z. Whether EL0 can read the page only matters for Tier 1 rewrites and is checked there, so the
+     * steady-state JIT traps cost one lookup instead of a failed EL0 lookup plus this one. */
+    uint64_t par = 1;
+    __asm__ volatile("at s1e1r, %1\nisb\nmrs %0, par_el1\n" : "=r"(par) : "r"(pc) : "memory");
     if (par & 1ULL) {
         /* The fetch that trapped succeeded, so the page was mapped then. Another core can unmap it
          * or clear its access flag (page aging under memory pressure) before this lookup. Re-execute:
          * the fetch faults the page back in and traps here again. PAR_EL1.FST[6:1]: 0b0001xx
-         * translation, 0b0010xx access flag, 0b0011xx permission. Logged as insn=0xdead00<FST>.
-         *
-         * A permission fault means code the thread can execute but not read: an execute-only page.
-         * JavaScriptCore maps its JIT region that way (--x), and its code is full of RETAB/PACIBSP.
-         * EL0 can't read the word but EL1 can, so look it up as EL1 and carry on with xo set. */
+         * translation, 0b0010xx access flag, 0b0011xx permission. Logged as insn=0xdead00<FST>. */
         uint32_t fst = (uint32_t)(par >> 1) & 0x3fu;
-        if ((fst >> 2) == 3u) {
-            uint64_t par1 = 1;
-            __asm__ volatile("at s1e1r, %1\nisb\nmrs %0, par_el1\n" : "=r"(par1) : "r"(pc) : "memory");
-            if ((par1 & 1ULL) == 0ULL) {
-                par = par1;
-                xo = 1;
-            }
+        shim_log_unhandled(pc, 0xdead0000u | fst, par);
+        if ((fst >> 2) == 1u || (fst >> 2) == 2u) {
+            note->disp = CENSUS_REFETCH;
+            return 0;
         }
-        if (!xo) {
-            shim_log_unhandled(pc, 0xdead0000u | fst, par);
-            if ((fst >> 2) == 1u || (fst >> 2) == 2u) {
-                note->disp = CENSUS_REFETCH;
-                return 0;
-            }
-            return 1;
-        }
+        return 1;
     }
     uint64_t pa = (par & 0x0000fffffffff000ULL) | (pc & 0xfffULL);
 
@@ -261,10 +251,36 @@ static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note
     uint32_t w = *(volatile uint32_t *)kva;
     uint32_t repl = 0;
     note->insn = w;
+
+    /* FEAT_FRINTTS / FEAT_JSCVT first (el0_translate.h): emulated on every execution, the largest
+     * steady-state trap source, and disjoint from every encoding below. */
+    note->disp = CENSUS_EMUL_TIER3;
+    if (fp_fast_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
+    if (flagm_emulate(ss, w)) return SHIM_HANDLED; /* CFINV RMIF SETF8/16 AXFLAG XAFLAG (Rosetta 2) */
+    /* Apple's AFPCR_EL0 (S3_6_C15_C2_5), which translated x86_64 code reads and writes to follow MXCSR.
+     * The A76 has no such register and its EL0 accesses arrive here as undefined instructions. Read 0
+     * and ignore writes, as the EL2 handler does for the kernel's accesses (perl died on the read). */
+    if ((w & 0xffffffe0u) == 0xd53ef2a0u || (w & 0xffffffe0u) == 0xd51ef2a0u) {
+        if (w & (1u << 21)) set_reg(ss, w & 31u, 0ULL);
+        ss->pc += 4;
+        return SHIM_HANDLED;
+    }
     note->disp = CENSUS_UNHANDLED;
 
     /* === TIER 1: 1-to-1 in-place rewrite of the entire 16 KiB code page === */
     if (tier1_rewrite_word(w, &repl)) {
+        /* A permission fault on the EL0 lookup means code the thread can execute but not read: an
+         * execute-only page. Any other failure means the page went away after the EL1 lookup:
+         * re-execute, as above. */
+        int xo = 0;
+        uint64_t par0 = el0_read_par(pc);
+        if (par0 & 1ULL) {
+            if (((uint32_t)(par0 >> 3) & 0xfu) != 3u) {
+                note->disp = CENSUS_REFETCH;
+                return 0;
+            }
+            xo = 1;
+        }
         if (xo) {
             /* Execute-only (JIT) page: rewrite only the word that trapped. It was just executed, so it
              * is an instruction; the rest of the page can hold literal pools that merely look like one. */
@@ -332,20 +348,7 @@ static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note
         return SHIM_HANDLED;
     }
 
-    /* 1b. FEAT_JSCVT: FJCVTZS Wd, Dn (0x1e7e0000 mask 0xfffffc00): fjcvtzs_core in el0_translate.h
-     *    gives Wd, NZCV.Z and the FPSR flags. */
-    if ((w & 0xfffffc00u) == 0x1e7e0000u) {
-        if (!neon_state_ok(ss)) return SHIM_UNHANDLED;
-        uint64_t qv[2];
-        uint32_t zflag = 0u, fl = 0u;
-        read_qreg(ss, (w >> 5) & 31u, qv);
-        const uint32_t res = fjcvtzs_core(qv[0], &zflag, &fl);
-        set_reg(ss, w & 31u, (uint64_t)res);
-        ss->cpsr = (ss->cpsr & ~0xf0000000u) | (zflag ? 0x40000000u : 0u);
-        *(volatile uint32_t *)((uint8_t *)ss + CTX_FPSR_OFF) |= fl;
-        ss->pc = pc + 4ULL;
-        return SHIM_HANDLED;
-    }
+    /* (FEAT_JSCVT FJCVTZS and FEAT_FRINTTS are handled before Tier 1, by fp_fast_emulate.) */
 
     /* 2. FEAT_LRCPC2: LDAPUR* / STLUR* (8/16/32/64-bit, unscaled signed imm9)
      *    Encoding: ss_011001_oo_0_iiiiiiiii_00_nnnnn_ttttt, mask 0x3f200c00, match 0x19000000.
@@ -389,10 +392,6 @@ static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note
     /* 3. FEAT_SHA3: EOR3 / BCAX / RAX1 / XAR on the saved NEON context (el0_translate.h). */
     if ((w & 0xff000000u) == 0xce000000u && sha3_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
 
-    /* 4. FEAT_FRINTTS: FRINT32Z/32X/64Z/64X, scalar and vector (el0_translate.h). JavaScriptCore emits
-     *    these in JIT code; the first one seen was frint32z from a DOMTimer callback on a Safari page. */
-    if (frint_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
-
     /* SMP race guard: another core may have just finished Tier-1 page rewriting
      * between this core's instruction fetch (which trapped on PAC/BTI/ECV) and
      * our load of *kva here. If *kva is now a rewritten ARMv8.2 instruction,
@@ -418,6 +417,58 @@ static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note
 }
 
 /*
+ * x86_64 (Rosetta 2) threads all run on one CPU.
+ *
+ * Rosetta's translated code assumes the x86 memory model (TSO), which Apple cores provide in hardware and the
+ * A76 does not: on four cores a translated message-passing litmus test sees forbidden orderings. Threads that
+ * never run at the same time cannot observe each other's reordering, so every translated thread is bound to
+ * the same CPU. Translated code traps here within microseconds of starting (CFINV/RMIF follow nearly every
+ * flag-setting x86 instruction), so the first trap binds the thread; native threads only pay one load.
+ *
+ * thread_bind() binds the current thread; AST_URGENT|AST_PREEMPT makes ast_taken_user block it on the way
+ * back to EL0, and thread_select/thread_setrun then put it on the bound CPU before it runs another x86
+ * instruction. (AST_PREEMPT alone goes through csw_check, which would keep it here.)
+ * Offsets and addresses are vma2 26B131: thread_bind, thread->bound_processor, the translated flag tested by
+ * the EL0 vectors, machine.CpuDatap, cpu_data.cpu_pending_ast and the packed CPU number.
+ */
+#define VMA2_THREAD_BIND_VA 0xfffffe0009f5fa5cULL
+#define VMA2_CPU_TO_PROCESSOR_VA 0xfffffe000a09b8d8ULL
+#define VMA2_THREAD_TRANSLATED_OFF 0x120u
+#define VMA2_THREAD_BOUND_PROCESSOR_OFF 0x270u
+#define VMA2_THREAD_CPU_NUMBER_OFF 0x190u
+#define VMA2_THREAD_CPUDATAP_OFF 0x198u
+#define VMA2_CPU_PENDING_AST_OFF 0x4cu
+#define VMA2_AST_PREEMPT_URGENT 0x5u
+#define TRANSLATED_CPU 3 /* highest CPU present at or below this one; CPU 0 takes most interrupts */
+
+typedef uint64_t (*thread_bind_fn_t)(uint64_t processor);
+typedef uint64_t (*cpu_to_processor_fn_t)(int cpu);
+
+static void bind_translated_thread(void) {
+    uint64_t th;
+    __asm__ volatile("mrs %0, tpidr_el1" : "=r"(th));
+    if ((*(const volatile uint64_t *)(th + VMA2_THREAD_TRANSLATED_OFF) & 1ULL) == 0ULL) return;
+    if (*(const volatile uint64_t *)(th + VMA2_THREAD_BOUND_PROCESSOR_OFF) != 0ULL) return;
+
+    uint64_t proc = 0;
+    int cpu = TRANSLATED_CPU;
+    for (; cpu >= 0; cpu--) {
+        proc = ((cpu_to_processor_fn_t)VMA2_CPU_TO_PROCESSOR_VA)(cpu);
+        if (proc != 0ULL) break;
+    }
+    if (proc == 0ULL) return;
+    (void)((thread_bind_fn_t)VMA2_THREAD_BIND_VA)(proc);
+
+    uint64_t daif;
+    __asm__ volatile("mrs %0, daif\nmsr daifset, #2" : "=r"(daif)::"memory");
+    if ((int)*(const volatile uint16_t *)(th + VMA2_THREAD_CPU_NUMBER_OFF) != cpu) {
+        uint64_t cdp = *(const volatile uint64_t *)(th + VMA2_THREAD_CPUDATAP_OFF);
+        *(volatile uint32_t *)(cdp + VMA2_CPU_PENDING_AST_OFF) |= VMA2_AST_PREEMPT_URGENT;
+    }
+    __asm__ volatile("msr daif, %0" ::"r"(daif) : "memory");
+}
+
+/*
  * Entry point placed at 0xfffffe000a864100 in __TEXT_EXEC trailing space.
  * Returns 0 if handled (sleh_synchronous returns immediately to EL0),
  * returns 1 if not handled (fall through to normal XNU SIGILL).
@@ -430,6 +481,8 @@ __attribute__((section(".text.entry"))) int ravyn_arm64e_el1_shim(arm_saved_stat
 
     uint64_t pc = ss->pc;
     if ((pc & 3ULL) != 0ULL) return 1;
+
+    bind_translated_thread();
 
     struct shim_note note = {0u, CENSUS_NO_READ, 0u};
     int rc = shim_translate(ss, pc, &note);
