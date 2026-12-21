@@ -15,7 +15,7 @@ macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.
 | Card | Chip | PCI ID (revision) | Status | Evidence |
 |---|---|---|---|---|
 | XFX RX 460 4 GB | Polaris 11 | `1002:67ef` (`cf`) | **Tested on the Astra** | M13, boots 1–58; `m13-polany1-20261219-193330`: radeonsi checks, GPU direct HDMI at 57 fps |
-| RX 580 8 GB | Polaris 20 | `1002:67df` | **Tested on the Pi 5** | pectin fork, 2026-12-18 to 20: gfx-init, Metal compute, llama.cpp runs, WindowServer compositing and scanout on the card |
+| RX 580 8 GB | Polaris 20 | `1002:67df` (`e7`) | **Tested on the Astra** | M14, `m14-580-8` (power management, Metal compute), `m14-580-11` to `-13` (radeonsi desktop on HDMI from boot); also on the Pi 5 (pectin fork, 2026-12-18 to 20) |
 
 ## Should work
 
@@ -28,11 +28,12 @@ Every PCI ID that Linux's amdgpu lists as Polaris 10 or 11 (`pciidlist` and `asi
 
 What could still differ from the RX 460, by card:
 
-- **VRAM window.** The kext needs the VRAM BAR that macOS sees to equal Linux's. The Astra's firmware gives the RX 460 a 4 GiB BAR; whether an 8 GB card gets 8 GiB is [HARDWARE.md](HARDWARE.md) question 10.
-- **Memory clock.** `astra-polaris start` holds memory at its top level, which HDMI needs while the GPU copies. On the Pi the RX 580 once dropped off the bus with memory held high (pectin, 2026-12-18); watch for that first.
+- **VRAM window.** The kext needs the VRAM BAR that macOS sees to equal Linux's. The Astra's firmware gives the RX 460 a 4 GiB BAR; the RX 580 got its full 8 GiB ([HARDWARE.md](HARDWARE.md) question 10).
+- **Memory clock.** `astra-polaris start` holds memory at its top level, which HDMI needs while the GPU copies. The RX 580 runs with it held at 2100 MHz on the Astra (M14).
 - **Outputs.** pectin drives HDMI and DVI (single-link TMDS), read from the card's own VBIOS. DisplayPort needs link training and does not work yet, so a card needs an HDMI or DVI port.
+- **Power management needs the trained PCIe width.** pectin asks the SMC for the width the link trained at (x16 for the RX 580 here, x8 for the RX 460, x1 on the Pi). Before M14 it always asked for x8, and the RX 580 fell off the bus (Surprise Down) at its first clock change.
 - **2 GB cards.** radeonsi takes 1 GiB of VRAM per process (`AC_PECTIN_HEAP_MB`), so two renderers fill one.
-- **Firmware.** Some RX 470/480/570/580 and RX 560 revisions run a different SMC image (`k_smc`, `k2_smc`), picked by revision as amdgpu does; only the RX 460's image has run here.
+- **Firmware.** Some RX 470/480/570/580 and RX 560 revisions run a different SMC image (`k_smc`, `k2_smc`), picked by revision as amdgpu does; the RX 460 and the RX 580 (`k_smc`) have run here.
 
 ## Not supported
 
