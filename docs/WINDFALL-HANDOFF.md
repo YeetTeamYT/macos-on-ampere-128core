@@ -54,7 +54,7 @@ apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-ac
 - **Memory clock.** Not held any more since Windfall 840e0e5 (`m14-580-18`); the history: `astra-polaris start` ran `pectin-amdgpu clocks --mclk-level max`. At DPM's 300 MHz, the VRAM-to-VRAM blit into the scanout starved the display FIFO, and HDMI repeated one line to the bottom of the frame (boots 49–56). **The opposite holds on the Pi with the RX 580:** pectin `58abd00` made the pin opt-in (`PECTIN_PM_MCLK_HIGH=1`) because the card dropped off the bus with it. Keep it a per-board setting, and check it again when the RX 580 moves to the Astra (ROADMAP M14).
 - **No interrupts.** No PCIe interrupt has reached XNU yet on the Altra (HARDWARE.md question 8), so fences and vblank are polled. About 5% of frames take two refreshes because of that (ROADMAP "GPU, after M13").
 
-## User side (`malum/altra-gpu/`, `malum/malum-metal/`: MIT)
+## User side (now in Windfall: `radeonsi/`, `renderer/`; MIT)
 
 | Piece | Altra specifics |
 |---|---|

@@ -17,7 +17,7 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 | Malum's `patches/` (ravynOS/XNU, hfsprogs) | APSL-2.0 | Not used here | ⚠️ APSL-2.0 is GPL-incompatible: never copy into GPL files |
 | Malum's `patches/` (QEMU) | GPL-2.0(-or-later) | Not used here | Don't copy GPL-2.0-only code |
 | Malum's EFI loader patch (ravynOS/EDK2) | BSD-2-Clause-Patent | Possible reference for the loader | OK with GPLv3 |
-| Mesa (Gallium, llvmpipe, NIR) | MIT | M8 CPU rendering: fetched at build time, patched by [malum/altra-gpu](malum/altra-gpu/README.md) | OK |
+| Mesa (Gallium, llvmpipe, NIR) | MIT | CPU rendering and radeonsi: fetched at build time by [malum/altra-gpu](malum/altra-gpu/README.md) and Windfall, with Windfall's patches | OK |
 | HakiOS's AIR front end, from [DarwinTV](https://github.com/elkir0/darwintv) | MIT for `tools/gpu/air` | Same | OK. Use only that folder |
 | Zig | MIT | Cross compiler for the same build | OK |
 | LLVM | Apache-2.0 WITH LLVM-exception | Malum toolchains, llvmpipe | OK with GPLv3 |

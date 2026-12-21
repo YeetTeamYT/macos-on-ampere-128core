@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-polaris build|record|install|start|desktop [KEY=VALUE...]|desktop-off|boot [KEY=VALUE...]|boot-off
 #   build    On the Astra's Linux, from Windfall (malum/windfall): pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
-#            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, radeonsi for
-#            macOS (malum_gpud.macsi, si_probe.mac, host_dma.mac, vram_peek.mac, rec_replay.mac), and the GPU firmware from Linux's linux-firmware, all into
-#            build/polaris. The firmware is AMD's: it stays out of git.
+#            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, the desktop renderer
+#            on radeonsi (malum_gpud.macsi) with its tools (si_probe.mac, rec_replay.mac, host_dma.mac, vram_peek.mac),
+#            and the GPU firmware from Linux's linux-firmware, all into build/polaris. The firmware is AMD's: it stays out of git.
 #   record   On the Astra's Linux, with amdgpu bound: tests radeonsi there (si_probe.linux) and records amdgpu's
 #            replies to its queries into build/polaris/DEVICE-REV.rec (PCI device and revision, e.g. 67ef-cf.rec
 #            for the RX 460), which radeonsi on macOS replays. Once per card.
@@ -29,14 +29,16 @@ dir=/usr/local/malum-gpu/polaris
 case "${1:-}" in
   build)
     rsync -a --delete --exclude build --exclude .git "$REPO_DIR/malum/" "$ASTRA:malum/"
-    # Windfall (malum/windfall) builds pectin-amdgpu, pectin-aco and the Metal bundle; radeonsi is altra-gpu/build.sh's.
     ssh "$ASTRA" "set -eo pipefail
       ZIG=\$HOME/malum-gpu/zig/ziglang/zig WINDFALL_LINUX_PM=\$HOME/polaris-build/linux-pm \
         malum/windfall/amdgpu/build.sh malum polaris-build/pectin-amdgpu
       WINDFALL_ACO_BUILD=\$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 malum/windfall/aco/build.sh
-      MALUM_METAL=\$HOME/malum/malum-metal malum/windfall/metal/build-zig.sh \$HOME/malum-gpu polaris-build/aco polaris-build/metal
-      malum/altra-gpu/build.sh \$HOME/malum-gpu macsi | tail -2
-      cp \$HOME/malum-gpu/{malum_gpud.macsi,si_probe.mac,host_dma.mac,vram_peek.mac,rec_replay.mac} polaris-build/
+      MALUM_METAL=\$HOME/malum/windfall/renderer/metal malum/windfall/metal/build-zig.sh \$HOME/malum-gpu polaris-build/aco polaris-build/metal
+      ZIG=\$HOME/malum-gpu/zig/ziglang/zig WINDFALL_RENDERER_BUILD=\$HOME/polaris-build/renderer malum/windfall/renderer/build.sh zig
+      cp polaris-build/renderer/malum_gpud polaris-build/malum_gpud.macsi
+      for t in si_probe rec_replay; do cp polaris-build/renderer/\$t polaris-build/\$t.mac; done
+      for t in host_dma vram_peek; do \$HOME/malum-gpu/bin/mac-cc -O2 -std=gnu11 -Wall malum/windfall/radeonsi/test/\$t.c \
+        malum/windfall/amdgpu/IOKit.tbd -o polaris-build/\$t.mac; done
       cd polaris-build
       rm -rf PectinPolaris.bundle && cp -a metal/PectinPolaris.bundle metal/polaris-metal-test .
       aco/pectin-aco --builtin fill_buffer -o fill.paco

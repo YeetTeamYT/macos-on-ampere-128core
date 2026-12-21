@@ -176,7 +176,7 @@ harness/astra-polaris start
 
 The GPU also reaches 256 MiB of host RAM below 4 GiB, since its addresses have 40 bits and macOS's RAM lies higher. `astra-machine` picks this window from Linux's memory map (`GPU_DMA_PA`), and the loader refuses to boot unless UEFI leaves it free. The kext turns bus mastering on only if the GPU's SMMU passes DMA through untranslated, and maps the window cached: the Altra's PCIe snoops the CPU's caches, once the kext clears the GPU's Enable No Snoop bit. `cd /usr/local/malum-gpu/polaris && ./host_dma.mac` checks it.
 
-Mesa's radeonsi, the GL and Gallium driver Linux uses for this card, also runs on macOS here: `ac_pectin_drm.c` gives it the kernel interface it expects, over the same accelerator. `build` makes `si_probe.mac`, which tests it, and `malum_gpud.macsi`, the renderer built with it. radeonsi asks the kernel about the card at start, and macOS has no amdgpu to answer, so record amdgpu's answers once while Linux runs, before `build`:
+Mesa's radeonsi, the GL and Gallium driver Linux uses for this card, also runs on macOS here: `ac_pectin_drm.c` gives it the kernel interface it expects, over the same accelerator. `build` makes `si_probe.mac`, which tests it, and `malum_gpud.macsi`, the desktop's renderer: Windfall's `renderer/`, on Mesa 26.3.2 without LLVM. radeonsi asks the kernel about the card at start, and macOS has no amdgpu to answer, so record amdgpu's answers once while Linux runs, before `build`:
 
 ```bash
 harness/astra-polaris record   # on the Astra's Linux, with amdgpu bound: writes build/polaris/DEVICE-REV.rec, e.g. 67ef-cf.rec
