@@ -2,13 +2,13 @@
 
 The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo builds, plus the Altra target. Nothing here is sent to Malum.
 
-- **Source:** `d8c6711` on Malum's `main` (2026-12-20), imported byte for byte in its own commit, at the same relative paths. Files Malum has since replaced or deleted, which the Altra still uses, stay at `e7290ca` (2026-12-15), as the table says.
+- **Source:** `4c51467` on Malum's `main` (2026-12-21), imported byte for byte in its own commit, at the same relative paths. Files Malum has since replaced or deleted, which the Altra still uses, stay at `e7290ca` (2026-12-15), as the table says.
 - **License:** MIT, © 2026 cam396 ([LICENSE](LICENSE)). Our additions here are MIT too.
 
 | File | Status |
 |---|---|
 | `malum-xlate/malum_el2.c`, `malum-xlate/malum_el2.S` | Modified: `TARGET_ALTRA` added; Pi 5 and QEMU builds stay byte-identical |
-| `tests/test_el1_simd.py`, `tests/el0_simd_probe.c` | New: Malum's emulation of FJCVTZS, SHA-3 and FRINT32/64 on the saved registers (`el0_translate.h`, which the Altra now uses unmodified) against exact models of the Arm pseudocode, on the host and on macOS. Two differences are skipped as Malum's: it ignores FPCR.FZ, and gives FJCVTZS of a value in (−2³¹−1, −2³¹) IOC, not IXC |
+| `tests/test_el1_simd.py`, `tests/el0_simd_probe.c` | New: Malum's emulation of FJCVTZS, SHA-3 and FRINT32/64 on the saved registers (`el0_translate.h`, which the Altra uses unmodified) against exact models of the Arm pseudocode, on the host (natively, or under `qemu-aarch64`) and on macOS. Since Malum's `de956bf` nothing is skipped |
 | `malum-xlate/malum_handoff.h`, `malum-xlate/pack_altra.py`, `malum-xlate/xnu_cpus.py`, `tests/test_pack_altra.py` | New |
 | `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver, for one drive serial, with up to 63 commands in flight in slots and No Snoop off; TRIM goes through a slot too. The entry also sets the trap census' shim flags, which Malum's EL1 shim reads. Pi 5 objects stay byte-identical |
 | `malum-kext/build_malum_kext.py` | Modified: `--altra` added, which also reserves x18, builds the Altra's sources plus Malum's NVMe SMART, boot device, OSMetaClass lock, trap census and status ones, and skips the Pi 5 Bluetooth's `sysctl_hv_vmm_present` hook |
