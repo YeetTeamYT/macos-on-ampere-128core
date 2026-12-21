@@ -87,10 +87,9 @@ case "${1:-}" in
     ;;
   start)
     # shellcheck disable=SC2029  # dir expands locally on purpose.
-    # Memory at its top level: at the lowest, VRAM-to-VRAM copies starve the display and HDMI breaks up.
     ssh "$mac" "[ -e /var/run/malum-polaris.started ] && { echo 'started at boot (local.malum-polaris)'; exit; }
-      cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3 &&
-      ./pectin-amdgpu clocks --mclk-level max | grep 'Power management' | tail -1"
+      cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw --no-mclk-high | tail -3 &&
+      ./pectin-amdgpu clocks | grep 'Power management' | tail -1"
     ;;
   desktop|desktop-off)
     for kv in "${@:2}"; do
