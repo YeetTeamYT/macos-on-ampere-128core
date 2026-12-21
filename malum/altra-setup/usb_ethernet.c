@@ -31,6 +31,7 @@ int setvbuf(void *stream, char *buf, int mode, size_t size);
 void *dispatch_semaphore_create(long value);
 long semaphore_wait(void *semaphore, uint64_t timeout) __asm__("_dispatch_semaphore_wait");
 long semaphore_signal(void *semaphore) __asm__("_dispatch_semaphore_signal");
+uint64_t dispatch_time(uint64_t when, int64_t delta);
 extern void *__stdoutp;
 
 /* Objective-C runtime, IOKit, Foundation */
@@ -221,7 +222,12 @@ static void transmit(const uint8_t *frame, uint32_t len) {
     static id slots[TX_BUFS];
     static unsigned next;
     if (!link_up || len > FRAME_MAX) return;
-    semaphore_wait(tx_free, ~0ULL); /* sends complete in order, so the next slot is free */
+    /* Sends complete in order, so the next slot is free. A completion that never comes (m14-580-11) would stop
+     * sending for good while receiving goes on: give up after 2 s and let launchd start us again. */
+    if (semaphore_wait(tx_free, dispatch_time(0, 2000000000LL))) {
+        printf("usb_ethernet: transmit: no completion for 2 s (sent %lu), restarting\n", tx_frames);
+        exit(1);
+    }
     id data = slots[next];
     if (!data) /* IOUSBHost does not copy, so each slot keeps its buffer */
         data = slots[next] = need(SEND(id, unsigned long)(SEND(id)(get_class("NSMutableData"), sel("alloc")),
