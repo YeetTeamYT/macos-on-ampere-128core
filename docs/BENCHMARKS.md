@@ -11,6 +11,57 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
 | Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | not run | `bench-gb7-gpu-rx460-20261220-0906` |
 
+### Same machine under Linux
+
+Geekbench 7.1.2 Linux ARM Preview on the Astra's Ubuntu 26.04.1 (kernel 7.0.0), and on the harness's Raspberry Pi 5 (Pi OS, 2.4 GHz):
+
+| Test | Pi 5, Linux | Astra Linux, 64 cores (`taskset -c 0-63`) | Astra Linux, 128 cores | Run |
+|---|---|---|---|---|
+| Geekbench 7.1.2 CPU, single-core | 810 | 1045 | 1044 | `bench-gb7-cpu-pi5linux-20261220-2134` ([1142710](https://browser.geekbench.com/v7/cpu/1142710)), `bench-gb7-cpu-linux64-20261220-2134` ([1142689](https://browser.geekbench.com/v7/cpu/1142689)), `bench-gb7-cpu-linux128-20261220-2126` ([1142653](https://browser.geekbench.com/v7/cpu/1142653)) |
+| Geekbench 7.1.2 CPU, multi-core | 2064 | 20505 | 24619 | same |
+
+On 64 cores, macOS scores 15% more than Linux in multi-core (23633 against 20505) and the same in single-core. Why is an open question: `taskset` pins Geekbench to cores 0–63 while Linux keeps its own work and memory placement across all 128, and macOS spreads its 64 over the mesh as the packer chose. Not investigated further.
+
+### Memory bandwidth
+
+`bench/io/mem.c`, STREAM's four kernels on three 1 GiB arrays (512 MiB on the Pi 5), best of 10, built from the same source for both systems (`bench/io/build.sh`). GB/s, triad:
+
+| Threads | Astra macOS | Astra Linux | Pi 5 Linux |
+|---|---|---|---|
+| 1 | 24.0 | 23.7 | 7.7 |
+| 2 | 46.0 | 45.1 | 7.7 |
+| 4 | 81.9 | 79.9 | 6.7 |
+| 8 | 117.4 | 121.7 | |
+| 16 | 160.5 | 162.7 | |
+| 32 | **172.5** | **168.6** | |
+| 48 | 171.7 | 167.3 | |
+| 64 | 168.2 | 166.1 | |
+| 128 | | 150.6 | |
+
+Runs: `bench-mem-macos64-20261220-2154-v2`, `bench-mem-linux128-20261220-2125-v2`, `bench-mem-pi5linux-20261220-2129`. Copy, scale and add are within a few percent of triad. The Astra's eight channels of DDR4-3200 give 204.8 GB/s at most; both systems reach 84% of it at 32 threads, so macOS's memory setup (normal cacheable memory, 16 KiB pages) costs nothing here. More threads than 32 only add contention. An earlier macOS sweep with the three arrays allocated separately (`bench-mem-macos64-20261220-2115`) was within 4% of this one.
+
+### NVMe
+
+`bench/io/disk.c` through `bench/io/disk-suite.sh` on the same 64 GiB partition of the Toshiba KXG60ZNV1T02 (partition 7, "bench"): Linux `/dev/nvme0n1p7` with `O_DIRECT`, macOS `/dev/rdisk0s7` with `F_NOCACHE`. Each thread keeps one request in flight; the suite first writes the whole 32 GiB span it tests. The drive is PCIe Gen3 x4, but its adapter links at x1 (`LnkSta: Speed 8GT/s, Width x1 (downgraded)`), about 985 MB/s at most.
+
+| Test (30 s each) | Linux | macOS |
+|---|---|---|
+| Sequential read, 1 MiB, 4 threads | 905.5 MB/s | 701.9 MB/s |
+| Sequential write, 1 MiB, 4 threads | 876.2 MB/s | 761.7 MB/s |
+| Random read, 4 KiB, 1 thread | 7638 IOPS (131 µs) | 8496 IOPS (118 µs) |
+| Random read, 4 KiB, 32 threads | 203483 IOPS | 8300 IOPS |
+| Random write, 4 KiB, 1 thread | 34878 IOPS (29 µs) | 28476 IOPS (35 µs) |
+| Random write, 4 KiB, 32 threads | 204258 IOPS | 24227 IOPS |
+
+Runs: `bench-disk-linux-20261220-2120`, `bench-disk-macos64-20261220-2150` (boot `bench-disk-20261220-214419`).
+
+- **macOS handles one request at a time.** The NVMe driver (from Malum) has one I/O queue and polls each command to completion, so 32 threads get what one gets, and 1 MiB transfers lose 15–20% to the gaps between commands. One request at a time, macOS is as fast as Linux, or faster for reads, since polling skips the interrupt. Interrupts and several commands in flight are on ROADMAP ("NVMe interrupts instead of polling").
+- **An x4 adapter:** Linux saturates the x1 link (906 MB/s of about 985), so x4 would raise sequential throughput up to the drive's own limit (about 3 GB/s for the XG6 series, by Toshiba's data sheet; not measured here), and many-thread random I/O with it. macOS, which today reaches 700–760 MB/s, would only gain once its driver keeps several commands in flight. Worth it for Linux now; for macOS after the driver work.
+
+### Charts
+
+[charts/index.html](charts/index.html) draws one bar chart per benchmark from these tables and published results for other machines (M4 Max, MacBook Neo, HPL from [top500-benchmark](https://github.com/geerlingguy/top500-benchmark)), each with its source. Its "Download PNG" buttons save 3840×2160 images in the style of sbc-reviews' charts.
+
 Logs are in `logs/` on the harness machine (not committed). JetKVM screenshots of each run (before, during, after) are not committed.
 
 ## Notes
@@ -34,6 +85,14 @@ launchctl asuser 501 sudo -H -u astra "$HOME/bench/gb7/Geekbench 7.app/Contents/
 launchctl asuser 501 sudo -u astra hdiutil attach -nobrowse -readonly ~astra/bench/Cinebench2026_macOS.dmg
 launchctl asuser 501 sudo -H -u astra /Volumes/Cinebench/Cinebench.app/Contents/MacOS/benchmark g_CinebenchCpuXTest=true  # or g_CinebenchCpu1Test=true
 grep -a "CB " LOG
+```
+
+Memory and disk tools: `bench/io/build.sh OUT` builds `OUT/linux/{disk,mem}` and `OUT/macos/{disk,mem}` (cross-built here like `bench/hpl`; sign them with `codesign -s - -f` on the Mac). Check the device first: `disk-suite.sh` writes over it.
+
+```bash
+for t in 1 2 4 8 16 32 48 64; do ./mem $t 1024 10; done
+diskutil info disk0 | grep "Media Name"   # KXG60ZNV1T02 TOSHIBA; disk0s7 is "bench"
+./disk-suite.sh ./disk /dev/rdisk0s7      # Linux: /dev/nvme0n1p7, the Toshiba by serial
 ```
 
 Run Cinebench from its read-only disk image, and detach and attach the image again before each run. The EL1 shim turns pointer-authentication instructions into NOPs in the page cache ([KERNEL.md](KERNEL.md)), so after one run the cached `crashhandler.module.xlib` no longer matches its signature. Cinebench checks this at start-up and stops with "The following libraries seem to be broken. Please make sure the Digicert root certificate is installed". A copy of the app on the data volume fails the same way.

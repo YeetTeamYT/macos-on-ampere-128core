@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Charts for docs/BENCHMARKS.md. The bar charts and their 4K PNG export are adapted from geerlingguy/sbc-reviews
+     (web/layouts/partials/comparison.html, MIT). Edit the numbers in DATA below; each value names its source. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>macOS on Ampere: benchmark charts</title>
+<meta name="claude:search" content="Bar charts comparing CPU, memory and disk benchmarks of an Ampere Altra Max workstation under macOS and Linux with Apple Macs and a Raspberry Pi 5. Each chart has a button that saves a 4K PNG with a dark gradient background, like a video graphic. Benchmarks include Geekbench 7, Cinebench 2026, HPL Linpack, STREAM-style memory bandwidth and NVMe throughput.">
+<style>
+  :root { --bg: #fff; --fg: #1a1a1a; --muted: #666; --grid: #ddd; --bar: #00a6ff; --hl: #ff9f0a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161616; --fg: #eee; --muted: #999; --grid: #333; } }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg);
+         font: 15px/1.45 "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 26px; font-weight: 600; margin: 0 0 6px; }
+  .lede { color: var(--muted); margin: 0 0 18px; }
+  .toolbar { margin-bottom: 26px; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--grid); border-radius: 6px; background: transparent;
+           color: var(--fg); cursor: pointer; }
+  button:hover { border-color: var(--bar); }
+  figure { margin: 0 0 40px; }
+  figcaption { font-size: 19px; font-weight: 600; margin-bottom: 10px; }
+  figcaption span { font-weight: 400; color: var(--muted); font-size: 14px; margin-left: 8px; }
+  .rows { display: grid; grid-template-columns: minmax(180px, 34%) 1fr; row-gap: 8px; position: relative; }
+  .label { text-align: right; padding-right: 14px; align-self: center; }
+  .cell { position: relative; height: 30px; }
+  .bar { position: absolute; left: 0; top: 3px; bottom: 3px; background: var(--bar); }
+  .bar.hl { background: var(--hl); }
+  .value { position: absolute; top: 50%; transform: translateY(-50%); padding-left: 8px; white-space: nowrap; }
+  .missing { color: var(--muted); left: 0; }
+  .axis { grid-column: 2; position: relative; height: 20px; color: var(--muted); font-size: 13px; }
+  .axis span { position: absolute; transform: translateX(-50%); }
+  .gridlines { grid-column: 2; grid-row: 1 / -2; position: relative; pointer-events: none; }
+  .gridlines span { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--grid); }
+  .note { color: var(--muted); font-size: 13px; margin: 8px 0 6px; }
+  @media (max-width: 640px) { .rows { grid-template-columns: 1fr; } .label { text-align: left; }
+                              .axis, .gridlines { grid-column: 1; } }
+</style>
+</head>
+<body>
+<main>
+<h1>macOS on the Ampere Altra Max M128</h1>
+<p class="lede">macOS 27.2.1 on a System76 Thelio Astra (Altra Max M128-30, 3.0 GHz), against the same machine on Linux and
+a few reference computers. Orange bars are macOS. A computer without a result is left out of that chart; the notes say
+why and give each number's source.</p>
+<div class="toolbar"><button type="button" id="all">Download all PNGs (3840×2160)</button> <span id="status" class="note"></span></div>
+<div id="charts"></div>
+</main>
+<script>
+(function () {
+  // Computers, in chart order. hl: drawn in orange.
+  var MACHINES = {
+    m128linux: { name: 'Altra Max M128 (Linux, 128 cores)' },
+    m128linux64: { name: 'Altra Max M128 (Linux, 64 cores)' },
+    m128macos: { name: 'Altra Max M128 (macOS, 64 cores)', hl: true },
+    m4max: { name: 'Apple M4 Max (Mac Studio)' },
+    neo: { name: 'MacBook Neo (A18 Pro)' },
+    pi5linux: { name: 'Raspberry Pi 5 (Linux)' },
+    pi5macos: { name: 'Raspberry Pi 5 (macOS, pectin)', hl: true }
+  };
+  // m128linux64 only shows where a chart lists it.
+  var ALL = Object.keys(MACHINES).filter(function (k) { return k !== 'm128linux64'; });
+  var GB = ['m128linux', 'm128linux64', 'm128macos', 'm4max', 'neo', 'pi5linux', 'pi5macos'];
+
+  // One chart per benchmark. null: no result.
+  var DATA = [
+    { title: 'Geekbench 7 Single-Core', unit: 'score', only: GB,
+      values: { m128linux: 1044, m128linux64: 1045, m128macos: 1007, m4max: 3552, neo: 3001, pi5linux: 810, pi5macos: 740 },
+      notes: 'Geekbench 7.1.2 CPU. Altra macOS: browser.geekbench.com/v7/cpu/1141333; Linux, 128 cores: v7/cpu/1142653; Linux on cores 0–63 (taskset): v7/cpu/1142689. ' +
+             'M4 Max: v7/cpu/390256 (an M4 Max result; no Mac Studio run found). MacBook Neo: v7/cpu/760377. ' +
+             'Pi 5 Linux (Pi OS, 2.4 GHz): v7/cpu/1142710. Pi 5 macOS: the "macOS on Pi 5" project.' },
+    { title: 'Geekbench 7 Multi-Core', unit: 'score', only: GB,
+      values: { m128linux: 24619, m128linux64: 20505, m128macos: 23633, m4max: 29863, neo: 7176, pi5linux: 2064, pi5macos: 1883 },
+      notes: 'Same runs as single-core. Geekbench 7 multi-core runs one task across all cores, so it scales less ' +
+             'than Cinebench or HPL with core count.' },
+    { title: 'Cinebench 2026 Single-Thread', unit: 'points',
+      values: { m128linux: null, m128macos: 206, m4max: 692, neo: null, pi5linux: null, pi5macos: 165 },
+      notes: 'Cinebench has no Linux build. M4 Max (16-core): CPU-Monkey; reviews report 683–715. ' +
+             'No labeled Cinebench 2026 single-thread result was found for the MacBook Neo.' },
+    { title: 'Cinebench 2026 Multi-Thread', unit: 'points',
+      values: { m128linux: null, m128macos: 11298, m4max: 7830, neo: 1439, pi5linux: null, pi5macos: 589 },
+      notes: 'M4 Max (16-core): CPU-Monkey; reviews report 7,657–7,934. MacBook Neo: Tom\'s Hardware review.' },
+    { title: 'HPL (Linpack)', unit: 'Gflops',
+      values: { m128linux: 1652.4, m128macos: 770.4, m4max: 685.0, neo: 57.012, pi5linux: 37.888, pi5macos: null },
+      notes: 'Linux and other Macs: geerlingguy/top500-benchmark (OpenMPI and OpenBLAS; the M4 Max in Docker; Pi 5 ' +
+             '16 GB). Altra macOS: HPL 2.3 as one rank on Apple Accelerate, N = 80000 (docs/HPL.md), not directly ' +
+             'comparable.' },
+    { title: 'Memory Bandwidth (STREAM-style triad)', unit: 'GB/s',
+      values: { m128linux: 168.6, m128macos: 172.5, m4max: null, neo: null, pi5linux: 7.7, pi5macos: null },
+      notes: 'bench/io/mem.c, the same source built for Linux and macOS, best of 10 at the best thread count ' +
+             '(32 on the Altra, 1 on the Pi 5). Eight channels of DDR4-3200: 204.8 GB/s peak.' },
+    { title: 'NVMe Sequential Read (1 MiB)', unit: 'MB/s', only: ['m128linux', 'm128macos'],
+      values: { m128linux: 905.5, m128macos: 701.9 },
+      notes: 'bench/io/disk.c, the same Toshiba KXG60ZNV1T02 partition from both systems, 4 threads. The drive ' +
+             'links at PCIe Gen3 x1 through its adapter: about 985 MB/s at most.' },
+    { title: 'NVMe Random Read (4 KiB, 32 threads)', unit: 'IOPS', only: ['m128linux', 'm128macos'],
+      values: { m128linux: 203483, m128macos: 8300 },
+      notes: 'bench/io/disk.c, same drive and partition, 32 threads with one request each. macOS\'s driver (from Malum) ' +
+             'has one I/O queue and polls each command to completion, so it handles one request at a time.' }
+  ];
+
+  var SOURCE = 'Data: github.com/geerlingguy/macos-on-ampere (docs/BENCHMARKS.md), sbc-reviews, top500-benchmark';
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  // A "nice" axis maximum and step (1, 2, 2.5 or 5 x 10^n) for about 4 intervals.
+  function niceScale(max) {
+    var rough = max / 4;
+    var mag = Math.pow(10, Math.floor(Math.log10(rough)));
+    var step = [1, 2, 2.5, 5, 10].map(function (f) { return f * mag; }).filter(function (s) { return s >= rough; })[0];
+    var top = Math.ceil(max / step) * step, ticks = [];
+    for (var t = 0; t <= top + step / 1e6; t += step) ticks.push(t);
+    return { max: top, ticks: ticks };
+  }
+  function fmt(v) { return v.toLocaleString('en-US', { maximumFractionDigits: v < 100 ? 1 : 0 }); }
+  function tick(v) {
+    return v.toLocaleString('en-US', v >= 10000 ? { notation: 'compact', maximumFractionDigits: 1 } : {});
+  }
+
+  function build(m) {
+    var ids = m.only || ALL;
+    var rows = ids.map(function (id) {
+      var v = m.values[id];
+      v = typeof v === 'number' && isFinite(v) ? v : null;
+      return { name: MACHINES[id].name, hl: !!MACHINES[id].hl, value: v, text: v === null ? 'No data' : fmt(v) };
+    }).filter(function (r) { return r.value !== null; });  // the notes say what's missing
+    var max = Math.max.apply(null, rows.map(function (r) { return r.value || 0; }));
+    if (!(max > 0)) return null;
+    var s = niceScale(max);
+    return { m: m, rows: rows, max: s.max, ticks: s.ticks,
+             sub: '(' + m.unit + ', ' + (m.lower ? 'lower' : 'higher') + ' is better)' };
+  }
+
+  function render(c) {
+    var fig = el('figure');
+    var cap = el('figcaption', null, c.m.title);
+    cap.appendChild(el('span', null, c.sub));
+    fig.appendChild(cap);
+    var grid = el('div', 'rows');
+    var lines = el('div', 'gridlines');
+    c.ticks.forEach(function (t) { var l = el('span'); l.style.left = (t / c.max * 100) + '%'; lines.appendChild(l); });
+    grid.appendChild(lines);
+    c.rows.forEach(function (r, i) {
+      var lab = el('div', 'label', r.name); lab.style.gridRow = i + 1; grid.appendChild(lab);
+      var cell = el('div', 'cell'); cell.style.gridRow = i + 1; cell.style.gridColumn = 2;
+      if (r.value === null) cell.appendChild(el('span', 'value missing', r.text));
+      else {
+        var p = r.value / c.max * 100;
+        var bar = el('span', 'bar' + (r.hl ? ' hl' : '')); bar.style.width = p + '%'; cell.appendChild(bar);
+        var val = el('span', 'value', r.text); val.style.left = p + '%'; cell.appendChild(val);
+      }
+      grid.appendChild(cell);
+    });
+    var axis = el('div', 'axis'); axis.style.gridRow = c.rows.length + 1;
+    c.ticks.forEach(function (t) { var s = el('span', null, tick(t)); s.style.left = (t / c.max * 100) + '%'; axis.appendChild(s); });
+    grid.appendChild(axis);
+    fig.appendChild(grid);
+    fig.appendChild(el('p', 'note', c.m.notes));
+    var b = el('button', null, 'Download PNG'); b.type = 'button';
+    b.addEventListener('click', function () { save(c); });
+    fig.appendChild(b);
+    return fig;
+  }
+
+  // A 3840x2160 canvas styled like the video graphics; laid out in 1920x1080 units at 2x.
+  function draw(c) {
+    var W = 1920, H = 1080, S = 2;
+    var canvas = document.createElement('canvas');
+    canvas.width = W * S; canvas.height = H * S;
+    var ctx = canvas.getContext('2d');
+    ctx.scale(S, S);
+    var font = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+    var bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0a0a0a'); bg.addColorStop(1, '#3a3a3a');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '500 56px ' + font; ctx.fillText(c.m.title, W / 2, 150, W - 160);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '22px ' + font; ctx.fillText(c.sub, W / 2, 205);
+    var n = c.rows.length, top = 270, bottom = H - 170;
+    var rowH = (bottom - top) / n, barH = Math.min(rowH * 0.72, 100);
+    var labelSize = Math.max(18, Math.min(34, rowH * 0.42));
+    ctx.font = labelSize + 'px ' + font;
+    var labelW = Math.min(W * 0.36, Math.max.apply(null, c.rows.map(function (r) { return ctx.measureText(r.name).width; })));
+    var x0 = 120 + labelW + 30;
+    ctx.font = (labelSize + 4) + 'px ' + font;
+    var valueW = Math.max.apply(null, c.rows.map(function (r) { return ctx.measureText(r.text).width; }));
+    var x1 = W - 120 - Math.max(0, valueW - 60);
+    var X = function (v) { return x0 + (x1 - x0) * v / c.max; };
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2; ctx.fillStyle = '#fff';
+    ctx.font = '34px ' + font; ctx.textAlign = 'center';
+    c.ticks.forEach(function (t) {
+      var x = Math.round(X(t) * S) / S + 0.25;
+      ctx.beginPath(); ctx.moveTo(x, top - 20); ctx.lineTo(x, bottom + 10); ctx.stroke();
+      ctx.fillText(tick(t), x, bottom + 60);
+    });
+    c.rows.forEach(function (r, i) {
+      var cy = top + rowH * (i + 0.5);
+      ctx.textAlign = 'right'; ctx.fillStyle = '#fff'; ctx.font = labelSize + 'px ' + font;
+      ctx.fillText(r.name, x0 - 30, cy, labelW);
+      ctx.textAlign = 'left'; ctx.font = (labelSize + 4) + 'px ' + font;
+      if (r.value === null) { ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillText(r.text, x0 + 14, cy); return; }
+      var w = X(r.value) - x0;
+      ctx.fillStyle = r.hl ? '#ff9f0a' : '#00a6ff';
+      ctx.fillRect(x0, cy - barH / 2, Math.max(w, 2), barH);
+      // A dark outline keeps gridlines from showing through the number.
+      ctx.lineJoin = 'round'; ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(20,20,20,0.9)';
+      ctx.strokeText(r.text, x0 + w + 14, cy);
+      ctx.fillStyle = '#fff'; ctx.fillText(r.text, x0 + w + 14, cy);
+    });
+    ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '22px ' + font;
+    ctx.fillText(SOURCE, W / 2, H - 36);
+    return canvas;
+  }
+
+  // In a claude.ai artifact, downloads go through its downloads capability; opened as a file, through a link.
+  var host;  // the downloads namespace (a promise), looked up at the first click
+  var status = document.getElementById('status');
+  function save(c) {
+    var name = c.m.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.png';
+    if (host === undefined) host = window.claude && window.claude.use ? Promise.resolve(window.claude.use('downloads')).catch(function () { return null; }) : null;
+    return new Promise(function (done) { draw(c).toBlob(done, 'image/png'); }).then(function (blob) {
+      if (!host) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+        return;
+      }
+      return host.then(function (dl) {
+        if (!dl) { status.textContent = 'Downloads are not available in this view.'; return; }
+        return dl.save({ filename: name, data: blob }).then(function () { status.textContent = 'Saved ' + name; },
+          function (e) { status.textContent = name + ': ' + (e && e.code === 'declined' ? 'not saved' : (e && e.message) || 'not saved'); });
+      });
+    });
+  }
+
+  var charts = DATA.map(build).filter(Boolean);
+  var root = document.getElementById('charts');
+  charts.forEach(function (c) { root.appendChild(render(c)); });
+  document.getElementById('all').addEventListener('click', function () {
+    charts.reduce(function (p, c) { return p.then(function () { return save(c); }); }, Promise.resolve());
+  });
+})();
+</script>
+</body>
+</html>
