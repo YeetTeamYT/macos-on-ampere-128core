@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Software GPU
 
+The radeonsi winsys, patches and tests this page names (`ac_pectin_drm.c`, `vram_fixup.c`, `mac_stubs.c`, `mesa.patch`, `air.patch`, `test/`) live in Windfall, under [`malum/windfall/radeonsi/`](../windfall/radeonsi/); `build.sh` and `test/app.py` and `test/linux_source.py` stay here.
+
 Runs the Metal shaders of macOS's WindowServer on the CPU, for machines without a supported GPU.
 
 ```text
-WindowServer → Metal plug-in (malum-metal/MalumV3DMetal.m) → FIFO → malum_gpud → AIR to NIR → Mesa llvmpipe → LLVM
+WindowServer → Metal plug-in (malum-metal/MalumAltraMetal.m) → FIFO → malum_gpud → AIR to NIR → Mesa llvmpipe → LLVM
 ```
 
 Malum's daemon does the same on the Pi 5's GPU. With `TARGET_ALTRA=1` it uses llvmpipe instead, and three things are new: it learns pipelines from the plug-in while running, runs compute kernels, and has mip levels.
@@ -28,7 +30,7 @@ Malum's daemon does the same on the Pi 5's GPU. With `TARGET_ALTRA=1` it uses ll
 malum/altra-gpu/build.sh WORKDIR host
 mkdir -p /tmp/gpu
 RWA_SOFTWARE=1 WORKDIR/malum_gpud.linux quartzcore.metallib pipelines.bin SkyLightShaders.air64.metallib mpsimage.metallib &
-INJECT=0 WARM=45 python3 malum/altra-gpu/test/replay_rec.py FILE out 100
+INJECT=0 WARM=45 python3 malum/windfall/radeonsi/test/replay_rec.py FILE out 100
 ```
 
 With `0` in place of `100` it keeps no frames and prints how long the daemon took, to time a change to it.

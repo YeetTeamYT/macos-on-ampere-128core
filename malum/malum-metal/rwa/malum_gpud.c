@@ -33,7 +33,7 @@
 #include "malum_gpu_proto.h"
 #if TARGET_ALTRA
 /* MALUM_GPU_FIFO=PREFIX: other FIFOs and frame file, so that a second daemon can replay a recording beside
- * WindowServer's (altra-gpu/test/rec_replay.c) */
+ * WindowServer's (windfall/radeonsi/test/rec_replay.c) */
 static char mg_req[256] = MG_REQ, mg_rep[256] = MG_REP, mg_fb[256] = MG_FB, mg_fb_new[264] = MG_FB ".new",
             mg_sizes[256] = MG_SIZES, mg_ring[256] = MG_RING;
 static void mg_paths(void) {

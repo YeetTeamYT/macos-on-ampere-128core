@@ -137,6 +137,18 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
 
 **Done when:** WindowServer draws the desktop on the GPU, faster than the CPU renderer on the same scene. Met: the RX 460 draws the desktop from boot and scans it out on HDMI; the same scripted window move runs at 57–58 frames/s against llvmpipe's 30 (`m13-pace3-20261219-145627`, `m13-accept1-20261219-183050`), and Safari presents at 59–60/s (`m13-direct-20261220-081754`). Last checked on master in `m13-kextload-20261220-200112` and `m13-tiles-20261220-201114`.
 
+## M16 — Windfall on the RX 460 (done 2026-12-21; before the RX 580)
+
+[Windfall](https://github.com/geerlingguy/windfall) is the owner's one Polaris driver for Pectin (Pi 5) and Malum (the Altra), merged from both sides' GPU work. The plan is its [MALUM-HANDOFF.md](https://github.com/geerlingguy/windfall/blob/master/docs/MALUM-HANDOFF.md). Do the RX 460 on Windfall first, so a later RX 580 failure is the card's, not the merge's. Report anything that breaks to the Windfall repo instead of patching a copy here.
+
+- [x] Windfall as a submodule at `malum/windfall`.
+- [x] Kernel: the kext builds `windfall/kernel/windfall_accel.cpp` with `hosts/malum/windfall_host_impl.hpp` in place of `polaris_accel.*`. `gpu_pci_altra.cpp` calls `windfall::publish()`, and the renderer's cursor and flips call `windfall::`. Check the draft glue (log prefix, nothing machine-specific compiled in). The Pi 5 kext stays byte-identical. Done: the glue was right as drafted; `atom_bios.cpp` stays out of the Altra kext (pectin-amdgpu posts the card).
+- [x] User space from Windfall: `amdgpu/build.sh malum` (pectin-amdgpu), `aco/build.sh`, `metal/build-zig.sh` and `radeonsi/`, through `astra-polaris build`. Windfall branch `malum-converter-name`: the Metal build takes our `build_altra_metal.py`, and `metal/sdk/` gained the declarations the newer `device.m` needs.
+- [x] Acceptance on the Astra, as for M13: `astra-pack --macos --desktop`, `astra-cycle`, `astra-polaris install` and `start` (gfx-init prints the memory clock pin), `si_probe.mac`, the `MALUM_GPU_SCANOUT=16` desktop on HDMI, move.js at 57–58 fps, `client-run fill.paco`, `polaris-metal-test`, and llama.cpp no slower than on M13. Passed on `windfall2`, `windfall4` and `windfall5`: move.js 5529–5715 moves in 20 s (M13 5716), `si_probe.mac` 84–89 GB/s, llama.cpp tg64 43.8 t/s against M13's 7.9 (same text as the CPU).
+- [x] Remove the copies Windfall replaces (`polaris_accel.*`, `altra-gpu/pectin/{amdgpu,compiler,polaris}`, the radeonsi files), and update README setup and docs/WINDFALL-HANDOFF.md.
+
+**Done when:** the Astra runs everything M13 did from Windfall's tree, with METRICS.md rows no worse than M13's, and the old copies are gone. Met (`windfall5-20261221-021034`), once the Windfall branch is merged and the submodule moves to Windfall's `master`.
+
 ## M14 — RX 580 (after M13)
 
 The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into the Astra in place of the RX 460. [docs/GPUS.md](docs/GPUS.md) lists the cards this should cover.
@@ -146,7 +158,7 @@ The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into t
 - [ ] macOS: `start` (watch the memory clock: on the Pi the RX 580 dropped off the bus with memory held high), radeonsi checks, the desktop on radeonsi, GPU direct HDMI.
 - [ ] Expected gains over the RX 460, each measured: 36 CUs against 14 (about 2.5× compute), 256-bit memory against 128 (about 2× bandwidth: 256 GB/s against 112), 8 GB VRAM against 4. If a number doesn't move, find what holds it back (copies, pacing, clocks) before calling it the card's limit.
 - [ ] Add the RX 580 to the tested table in docs/GPUS.md, with its run names.
-- [ ] Finish the Metal driver for upstream: make `PectinPolaris.bundle` and its accelerator as general as they can be, for [pectin](https://github.com/Cosmo/pectin) and ideally standalone. Take in the pectin fork's later PectinPolaris work (Dec 19–20). Keep the Astra and the Pi 5 behind one small interface (BARs, VRAM mapping, ring submission), so the same driver could run as a kext under Project Malum, pectin, or another macOS on arm64. List what each host must provide. Follow the plan doc from the "macOS on Pi 5" (pectin) project for **Windfall**, a new driver that combines the Polaris fixes from both sides (named for apples that fall from the tree and get picked back up). Ask the owner for the plan doc when this item starts.
+- [ ] Finish the Metal driver for upstream: make `PectinPolaris.bundle` and its accelerator as general as they can be, for [pectin](https://github.com/Cosmo/pectin) and ideally standalone. Take in the pectin fork's later PectinPolaris work (Dec 19–20). Keep the Astra and the Pi 5 behind one small interface (BARs, VRAM mapping, ring submission), so the same driver could run as a kext under Project Malum, pectin, or another macOS on arm64. List what each host must provide. Windfall exists now (M16): finish this there, not here.
 
 **Done when:** the RX 580 runs everything the RX 460 does on the Astra, METRICS.md shows its gains side by side, and the Metal driver builds for both hosts from one tree.
 

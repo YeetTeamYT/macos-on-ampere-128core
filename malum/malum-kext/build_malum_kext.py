@@ -336,7 +336,7 @@ def main() -> None:
                     help="Keep .rodata in RX and fill the FairPlayIOKit RO slot with BRK #0x4d4c "
                          "to prove the RO slot is dead on hardware")
     args = ap.parse_args()
-    sources = ["nvme_bcm2712.cpp", "usb_altra.cpp", "gpu_pci_altra.cpp", "polaris_accel.cpp", "iomfb_pi5.cpp", "graphics_altra.cpp",
+    sources = ["nvme_bcm2712.cpp", "usb_altra.cpp", "gpu_pci_altra.cpp", "../windfall/kernel/windfall_accel.cpp", "iomfb_pi5.cpp", "graphics_altra.cpp",
                "sysinfo_altra.cpp", "malum_pi5_entry.cpp", "nvme_smart_uc.cpp", "boot_device.cpp", "osmetaclass_lock.cpp",
                "trap_census.cpp", "status_bcm2712.cpp"] if args.altra else SOURCES
 
@@ -403,6 +403,8 @@ def main() -> None:
         f"-I{build}",
         # XNU owns x18: it can change at any interrupt or page fault.
         *(["-DTARGET_ALTRA", "-ffixed-x18"] if args.altra else []),
+        # Windfall's accelerator, with the Altra's glue (windfall/hosts/malum).
+        *([f"-I{here.parent / 'windfall' / d}" for d in ("kernel", "include", "hosts/malum")] if args.altra else []),
     ]
     for src_name in sources:
         obj = build / (Path(src_name).stem + ".o")

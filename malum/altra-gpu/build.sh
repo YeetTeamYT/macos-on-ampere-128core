@@ -7,6 +7,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+wf="$(cd "$here/../windfall" && pwd)" # radeonsi winsys, patches and tests, air_stitch and IOKit.tbd
 metal=$here/../malum-metal
 mkdir -p "$1"
 W=$(cd "$1" && pwd)
@@ -37,22 +38,22 @@ fetch_air() {
            air_module.c air_module.h air_print.c air_private.h air_to_nir.c meson.build nir_air.h; do
     curl -fsS -o "$1/$f" "https://raw.githubusercontent.com/elkir0/darwintv/$air_commit/tools/gpu/air/$f"
   done
-  (cd "$1" && patch -s -p1 < "$here/air.patch")
-  sha256sum < "$here/air.patch" > "$1/.air.patch.sha"
+  (cd "$1" && patch -s -p1 < "$wf/radeonsi/air.patch")
+  sha256sum < "$wf/radeonsi/air.patch" > "$1/.air.patch.sha"
 }
 if [ ! -d mesa ]; then
   git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git mesa.new
   git -C mesa.new checkout -q $mesa_commit
-  git -C mesa.new apply "$here/mesa.patch"
+  git -C mesa.new apply "$wf/radeonsi/mesa.patch"
   fetch_air mesa.new/src/compiler/air
   mv mesa.new mesa
-elif ! sha256sum < "$here/air.patch" | cmp -s - mesa/src/compiler/air/.air.patch.sha; then
+elif ! sha256sum < "$wf/radeonsi/air.patch" | cmp -s - mesa/src/compiler/air/.air.patch.sha; then
   # air.patch changed (or this tree predates the check): the front end again, from its pristine files
   rm -rf mesa/src/compiler/air.new && fetch_air mesa/src/compiler/air.new
   rm -rf mesa/src/compiler/air && mv mesa/src/compiler/air.new mesa/src/compiler/air
 fi
 
-includes="-I$metal/rwa -I$metal -I$here/pectin -Imesa/src/compiler/air"
+includes="-I$metal/rwa -I$metal -I$wf/compiler -Imesa/src/compiler/air"
 for d in include src src/gallium/include src/gallium/auxiliary src/gallium/winsys/sw src/gallium/winsys \
          src/gallium/drivers src/compiler src/compiler/nir; do includes+=" -Imesa/$d"; done
 
@@ -104,7 +105,7 @@ if [ "$mode" = host ] || [ "$mode" = si ]; then
   includes="-I${b}obj $includes"
   llvm_headers=-I$(llvm-config-21 --includedir)
   compile $b clang ${b}obj mesa/src/compiler/air/air_metal.c ${b}obj/malum_gpud.c "$metal/rwa/malum_appd.c" \
-    "$here/pectin/air_stitch.c"
+    "$wf/compiler/air_stitch.c"
   # shellcheck disable=SC2046,SC2086
   clang++ -rdynamic ${b}obj/{malum_gpud,malum_appd,air_stitch,air_metal}.o -Wl,--start-group $(printf "$b/%s " $libs) \
     -Wl,--end-group $(llvm-config-21 --libs) $link -lz -lexpat -ldl -lm -lpthread -o $out
@@ -116,7 +117,7 @@ if [ "$mode" = host ] || [ "$mode" = si ]; then
   eval "clang $si_defs -DSI_RECORD -Imesa/include -Imesa/src -Imesa/src/gallium/include -Imesa/src/gallium/auxiliary \
     -Imesa/src/gallium/drivers -Imesa/src/amd/common -Imesa/src/amd -Imesa/src/util -Imesa/include/drm-uapi -I$b/src \
     -I$b/src/util -I$b/src/amd/common -I$b/src/gallium/drivers/radeonsi -I$W/drm/include -I$W/drm/include/libdrm \
-    -O1 -g -std=gnu11 -w -c '$here/test/si_probe.c' -o ${b}obj/si_probe.o"
+    -O1 -g -std=gnu11 -w -c '$wf/radeonsi/test/si_probe.c' -o ${b}obj/si_probe.o"
   wraps="-Wl,--wrap=ac_query_gpu_info"
   for f in query_info read_mm_registers query_hw_ip_count query_hw_ip_info query_firmware_version query_uq_fw_area_info \
     query_gpu_info query_heap_info query_sensor_info query_video_caps_info get_marketing_name query_sw_info \
@@ -138,7 +139,7 @@ mkdir -p bin pc zlib
 for t in cc c++; do printf '#!/bin/sh\nexec %s/zig/ziglang/zig %s -target aarch64-macos.15.0 "$@"\n' "$W" $t > bin/mac-$t; done
 for t in ar ranlib; do printf '#!/bin/sh\nexec %s/zig/ziglang/zig %s "$@"\n' "$W" $t > bin/mac-$t; done
 # Mesa's shader cache needs zlib: macOS's own, with the host's headers
-cp "$here/libz.tbd" /usr/include/{zlib,zconf}.h zlib/
+cp "$wf/radeonsi/libz.tbd" /usr/include/{zlib,zconf}.h zlib/
 printf 'Name: zlib\nDescription: zlib\nVersion: 1.2.12\nCflags: -I%s/zlib\nLibs: -L%s/zlib -lz\n' "$W" "$W" > pc/zlib.pc
 # stands in for the cross-built llvm-config, which can't run here
 cat > bin/mac-llvm-config <<L
@@ -207,13 +208,13 @@ I
 ninja -C mac $libs > mac-build.log || { grep -m20 -E "error|FAILED" mac-build.log; exit 1; }
 mkdir -p macobj
 llvm_headers="-I$W/llvm-project-$llvm.src/llvm/include -I$W/llvm/include"
-compile mac bin/mac-cc macobj mesa/src/compiler/air/air_metal.c "$metal"/rwa/malum_{gpud,appd}.c "$here/pectin/air_stitch.c"
+compile mac bin/mac-cc macobj mesa/src/compiler/air/air_metal.c "$metal"/rwa/malum_{gpud,appd}.c "$wf/compiler/air_stitch.c"
 # shellcheck disable=SC2046,SC2086
 bin/mac-c++ macobj/{malum_gpud,malum_appd,air_stitch,air_metal}.o $(printf 'mac/%s ' $libs) llvm/lib/*.a -Lzlib -lz \
-  "$here/IOSurface.tbd" "$here/CoreFoundation.tbd" -o malum_gpud
+  "$wf/radeonsi/IOSurface.tbd" "$wf/radeonsi/CoreFoundation.tbd" -o malum_gpud
 # llvmpipe names its shader cache after the binary's time: make that a function of what compiles shaders (Mesa,
 # its patch, LLVM), so a rebuild of our own code keeps the cache; the shaders' own keys cover the IR we feed it.
-touch -d "@$((0x$(cat "$here/mesa.patch" <(echo "$mesa_commit $llvm") | sha256sum | cut -c1-7)))" malum_gpud
+touch -d "@$((0x$(cat "$wf/radeonsi/mesa.patch" <(echo "$mesa_commit $llvm") | sha256sum | cut -c1-7)))" malum_gpud
 ls -l malum_gpud
 [ "$mode" = macsi ] || exit 0
 
@@ -240,16 +241,16 @@ ninja -C macsi $libs > macsi-build.log || { grep -m20 -E "error|FAILED" macsi-bu
 extra_defs=-DGALLIUM_RADEONSI
 includes+=" -I$W/drm/include -I$W/drm/include/libdrm"
 compile macsi bin/mac-cc macsiobj mesa/src/compiler/air/air_metal.c "$metal"/rwa/malum_{gpud,appd}.c \
-  "$here/pectin/air_stitch.c"
+  "$wf/compiler/air_stitch.c"
 defs=$(ninja -C macsi -t commands src/gallium/drivers/radeonsi/libradeonsi.a | awk '/si_pipe.c.o/ && !n++' |
        grep -oE "'-D[^']*'|-D[^ ']+" | grep -v PACKAGE_VERSION | sort -u | tr '\n' ' ')
-for f in "$here/ac_pectin_drm.c" "$here/vram_fixup.c" "$here/mac_stubs.c" "$here/test/si_probe.c"; do
+for f in "$wf/radeonsi/ac_pectin_drm.c" "$wf/radeonsi/vram_fixup.c" "$wf/radeonsi/mac_stubs.c" "$wf/radeonsi/test/si_probe.c"; do
   eval "bin/mac-cc $defs -Imesa/include -Imesa/src -Imesa/src/gallium/include -Imesa/src/gallium/auxiliary \
     -Imesa/src/gallium/drivers -Imesa/src/amd/common -Imesa/src/amd -Imesa/src/util -Imesa/include/drm-uapi \
     -Imacsi/src -Imacsi/src/util -Imacsi/src/amd/common -Imacsi/src/gallium/drivers/radeonsi -I$W/drm/include \
     -I$W/drm/include/libdrm -O2 -g -std=gnu11 -Wall -Wno-unused-parameter -c '$f' -o macsiobj/$(basename "$f" .c).o"
 done
-tbds=("$here/libz.tbd" "$here/IOSurface.tbd" "$here/CoreFoundation.tbd" "$here/pectin/amdgpu/IOKit.tbd")
+tbds=("$wf/radeonsi/libz.tbd" "$wf/radeonsi/IOSurface.tbd" "$wf/radeonsi/CoreFoundation.tbd" "$wf/amdgpu/IOKit.tbd")
 # shellcheck disable=SC2046,SC2086
 bin/mac-c++ macsiobj/{malum_gpud,malum_appd,air_stitch,air_metal,ac_pectin_drm,vram_fixup,mac_stubs}.o $(printf 'macsi/%s ' $libs) \
   llvm/lib/*.a "${tbds[@]}" -o malum_gpud.macsi
@@ -257,10 +258,10 @@ touch -r malum_gpud malum_gpud.macsi
 # shellcheck disable=SC2046,SC2086
 bin/mac-c++ macsiobj/{si_probe,ac_pectin_drm,vram_fixup,mac_stubs}.o $(printf 'macsi/%s ' $libs) llvm/lib/*.a "${tbds[@]}" \
   -o si_probe.mac
-bin/mac-cc -O2 -std=gnu11 -Wall -c "$here/test/host_dma.c" -o macsiobj/host_dma.o
-bin/mac-c++ macsiobj/host_dma.o "$here/pectin/amdgpu/IOKit.tbd" -o host_dma.mac
-bin/mac-cc -O2 -std=gnu11 -Wall -c "$here/test/vram_peek.c" -o macsiobj/vram_peek.o
-bin/mac-c++ macsiobj/vram_peek.o "$here/pectin/amdgpu/IOKit.tbd" -o vram_peek.mac
-bin/mac-cc -O2 -std=gnu11 -Wall -c "$here/test/rec_replay.c" -o macsiobj/rec_replay.o
+bin/mac-cc -O2 -std=gnu11 -Wall -c "$wf/radeonsi/test/host_dma.c" -o macsiobj/host_dma.o
+bin/mac-c++ macsiobj/host_dma.o "$wf/amdgpu/IOKit.tbd" -o host_dma.mac
+bin/mac-cc -O2 -std=gnu11 -Wall -c "$wf/radeonsi/test/vram_peek.c" -o macsiobj/vram_peek.o
+bin/mac-c++ macsiobj/vram_peek.o "$wf/amdgpu/IOKit.tbd" -o vram_peek.mac
+bin/mac-cc -O2 -std=gnu11 -Wall -c "$wf/radeonsi/test/rec_replay.c" -o macsiobj/rec_replay.o
 bin/mac-c++ macsiobj/rec_replay.o -o rec_replay.mac
 ls -l malum_gpud.macsi si_probe.mac host_dma.mac vram_peek.mac rec_replay.mac

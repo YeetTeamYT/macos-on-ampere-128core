@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Handoff: the Altra's Polaris GPU stack, for the Windfall merge
 
+> **Done (M16, 2026-12-21).** The Astra now builds its GPU stack from Windfall (`malum/windfall`), and the copies this page names (`pectin/amdgpu/`, `pectin/polaris/`, `polaris_accel.*`, the radeonsi files) are gone from this repo. The page stays as the record of what the Altra brought to the merge; the paths below are as they were at `master` after PR #59.
+
 The owner is merging the GPU driver work done here, for macOS on the Ampere Altra (this repo, built on Project Malum), with pectin's work for macOS on the Raspberry Pi 5. This page lists what the Altra's stack has and why, so the merged driver keeps it, and how to check it on the Astra. It describes this repo at `master` after PR #59. Every claim cites a file, a run in [BRINGUP-LOG.md](BRINGUP-LOG.md), or both.
 
 ## In short

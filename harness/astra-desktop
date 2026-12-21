@@ -27,14 +27,20 @@ tar c -C "$REPO_DIR/build" RavynV3DMetal.bundle | ssh "$mac" 'mkdir -p /Library/
 # shellcheck disable=SC2029  # stamp expands locally on purpose.
 stamp=$(date -u -r "$gpud" +%Y%m%d%H%M.%S)
 # shellcheck disable=SC2029  # stamp expands locally on purpose.
-ssh "$mac" "mkdir -p /usr/local/malum-gpu && cat > /usr/local/malum-gpu/new && chmod 755 /usr/local/malum-gpu/new &&
-  TZ=UTC touch -t $stamp /usr/local/malum-gpu/new && mv /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud" < "$gpud"
+# The renderers restart below only if something changed: apps that lose theirs keep no Metal until they restart (the
+# desktop's widgets went blank when a boot's second run restarted the app renderer under NotificationCenter).
+changed="$(ssh "$mac" "mkdir -p /usr/local/malum-gpu && cat > /usr/local/malum-gpu/new && chmod 755 /usr/local/malum-gpu/new &&
+  TZ=UTC touch -t $stamp /usr/local/malum-gpu/new &&
+  if cmp -s /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud; then rm /usr/local/malum-gpu/new; echo 0
+  else mv /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud; echo 1; fi" < "$gpud")"
 # Apps' renderers run as nobody, with a shader cache of their own.
 ssh "$mac" 'cd /usr/local/malum-gpu && mkdir -p appcache && chown nobody appcache'
 scp -q "$REPO_DIR/malum/altra-setup/iconwarm.sh" "$mac:/usr/local/malum-gpu/iconwarm.sh"
 for job in malum-gpud malum-appgpud malum-iconwarm; do
   # shellcheck disable=SC2029  # job expands locally on purpose.
-  ssh "$mac" "p=/Library/LaunchDaemons/local.$job.plist; cat > \$p && chown root:wheel \$p && chmod 644 \$p
+  ssh "$mac" "p=/Library/LaunchDaemons/local.$job.plist; cat > \$p.new
+    [ $changed = 0 ] && cmp -s \$p.new \$p && launchctl print system/local.$job >/dev/null 2>&1 && { rm \$p.new; exit 0; }
+    mv \$p.new \$p && chown root:wheel \$p && chmod 644 \$p
     launchctl bootout system \$p 2>/dev/null; sleep 1
     # astra-polaris boot disables llvmpipe's renderer: its boot job starts one
     [ $job = malum-gpud ] && [ -e /Library/LaunchDaemons/local.malum-polaris.plist ] && exit 0

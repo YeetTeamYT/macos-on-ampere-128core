@@ -6,7 +6,8 @@
 
 #include "iomfb_pi5.hpp"
 #include "kext_lock_altra.hpp"
-#include "polaris_accel.hpp"
+#include "display_altra.hpp"
+#include "windfall_accel.hpp"
 #include "vma2_kpi.hpp"
 
 using namespace ravyn;
@@ -43,7 +44,7 @@ bool add_class(CustomMetaClass &meta, const char *name, const OSMetaClass *super
 
 /* ---------------------------------------------------------------- display */
 
-/* A second screen: the RX 460's scanout surface, once pectin-amdgpu has set a mode (polaris_accel's MIRROR). */
+/* A second screen: the RX 460's scanout surface, once pectin-amdgpu has set a mode (Windfall's MIRROR). */
 struct Mirror {
     volatile uint64_t *fb; /* device memory, like g_vram; nullptr: no copy, the card shows its own cursor */
     uint32_t rows, words, pitch_words; /* what both screens share; 8-byte words */
@@ -173,8 +174,8 @@ bool altra::display::mirror(uint64_t phys, uint32_t width, uint32_t height, uint
         klog("[ALTRA-GFX] mirror off; the card's cursor follows WindowServer's\n");
         return true;
     }
-    pectin::pci::polaris::hw_cursor(ctx, nullptr, 0, 0, 0, 0, 0); /* the copy carries the cursor again */
-    pectin::pci::polaris::flip(ctx, 0u);                           /* and fills the first buffer */
+    windfall::hw_cursor(ctx, nullptr, 0, 0, 0, 0, 0); /* the copy carries the cursor again */
+    windfall::flip(ctx, 0u);                           /* and fills the first buffer */
     const size_t size = g_video.row_bytes * g_video.height;
     if (!g_mirror_shown) g_mirror_shown = static_cast<uint64_t *>(kpi_IOMallocData(size));
     auto *m = static_cast<Mirror *>(kpi_IOMallocData(sizeof(Mirror)));
@@ -197,13 +198,13 @@ bool altra::display::mirror(uint64_t phys, uint32_t width, uint32_t height, uint
 void altra::display::cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept {
     Mirror *m = g_mirror;
     if (!m || m->fb) return;
-    pectin::pci::polaris::hw_cursor(m->ctx, px, stride, w, h, x, y);
+    windfall::hw_cursor(m->ctx, px, stride, w, h, x, y);
     m->cursor_stale = false;
 }
 
 void altra::display::flip(uint32_t slot) noexcept {
     const Mirror *m = g_mirror;
-    if (m && !m->fb) pectin::pci::polaris::flip(m->ctx, slot);
+    if (m && !m->fb) windfall::flip(m->ctx, slot);
 }
 
 bool altra::display::cursor_stale() noexcept {
