@@ -16,7 +16,7 @@ The five steps of the earlier handoff are done (rows `m15-13` to `m15-18` below)
 
 ### What we know
 
-- **Card drops:** without a power limit the card draws 120-156 W and left the bus within a minute in 3 of 3 runs, at 70-73 C. With 110 W it finished 4 of 4, at up to 76 C. The limit also lowers clocks and voltage, so whether the card, its power cable or the supply is weak is open. The earlier "about 110 W on a cool card" was read just after each run ended, not under load.
+- **Card drops:** without a power limit the card draws 120-156 W and left the bus within a minute in 3 of 3 runs, at 70-73 C. With 110 W it finished 4 of 4, at up to 76 C. The limit also lowers heat, clocks and voltage, so the root cause is open: cooling, the card or its power. The core sensor doesn't rule out heat: it says nothing about the voltage regulators or hot spots, it jumped from about 30 to 53 C within 2-4 s of load, and the fan at 100% still let it reach 69 C in 35 s, which would fit poor heatsink contact. No more boots on this until the repaste. The earlier "about 110 W on a cool card" was read just after each run ended, not under load.
 - **USB network:** the hub still dies after 5-8 GB at 60 MB/s or more. Keep downloads to macOS at 20 MB/s: `curl --limit-rate 20M`.
 - **`test-backend-ops -o FLASH_ATTN_EXT`** still crashes at the end, on a dk576 kernel that needs scratch memory our compiler lacks.
 
