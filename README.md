@@ -434,7 +434,7 @@ macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapte
 
 **It worked if** System Settings > Network lists "Ethernet Adapter (en1)" with an address, or `ssh root@astra-macos ipconfig getifaddr en1` prints one. That address differs from the USB adapter's, so change `HostName` in `~/.ssh/config` if you unplug the adapter.
 
-It received 30 GB at 117 MB/s without an error, where the USB adapter has to stay at 20 MB/s for large downloads. Sending reaches the same speed, but only about 70 MB/s when a program writes in small pieces. It has had one clean boot so far, and pulling the cable is untested. The boot argument `altra_i210=0` hides the port. How it works and what was tested: [docs/I210.md](docs/I210.md).
+It received 30 GB at 117 MB/s without an error, where the USB adapter has to stay at 20 MB/s for large downloads. Sending reaches the same speed, but only 70 to 95 MB/s when a program writes in small pieces. It has had two clean boots, and it recovers by itself when the cable is pulled and put back. The boot argument `altra_i210=0` hides the port. How it works and what was tested: [docs/I210.md](docs/I210.md).
 
 ## Test loop
 
