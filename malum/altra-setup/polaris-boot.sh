@@ -55,7 +55,7 @@ for _ in $(seq 30); do ioreg -rc PectinPolarisAccelerator -d1 | grep -q PectinPo
 log "starting the card"
 ./pectin-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
 # DPM picks the memory clock; modeset's urgency watermarks keep HDMI fed at the lowest one
-./pectin-amdgpu gfx-init --fw fw --no-mclk-high > /var/log/malum_polaris_gfxinit.log 2>&1
+./pectin-amdgpu gfx-init --fw fw > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
 ./pectin-amdgpu modeset --hdmi > /var/log/malum_polaris_modeset.log 2>&1

@@ -90,7 +90,7 @@ case "${1:-}" in
   start)
     # shellcheck disable=SC2029  # dir expands locally on purpose.
     ssh "$mac" "[ -e /var/run/malum-polaris.started ] && { echo 'started at boot (local.malum-polaris)'; exit; }
-      cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw --no-mclk-high | tail -3 &&
+      cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3 &&
       ./pectin-amdgpu clocks | grep 'Power management' | tail -1"
     ;;
   desktop|desktop-off)
