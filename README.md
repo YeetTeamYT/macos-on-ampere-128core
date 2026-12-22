@@ -1,5 +1,9 @@
 # macOS on Ampere
 
+<p align="center">
+  <img src="docs/images/macos-on-ampere.jpg" alt="System76 Thelio Astra desktop with an Apple logo on its front panel" width="600">
+</p>
+
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
 **Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, the built-in Intel I210 Ethernet port, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
