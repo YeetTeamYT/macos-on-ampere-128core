@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs on macOS, output in /var/root/m15/t12.txt. Each run starts at 50 C or less; first with the memory clock left to DPM,
-# then pinned. The RX 580 fell off the PCIe bus in the last command, pinned (m15-12).
+# then pinned. The last command needs the 110 W power limit: without it the RX 580 falls off the PCIe bus.
 cd /var/root/m15; exec > t12.txt 2>&1
 export GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1
 C=/usr/local/malum-gpu/polaris/pectin-amdgpu

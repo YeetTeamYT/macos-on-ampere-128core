@@ -88,18 +88,29 @@ llama.cpp on the RX 580 and the Astra's CPU (tokens per second, `llama-bench`, l
 CPU runs: `m14-580-27-20261221-191054`, and `m15-2-20261221-201620` for the 1B prompt. "GCN kernel" is Windfall's own matrix multiply for prompts (`GGML_METAL_MUL_MM_GCN=1`).
 
 - **Against the CPU:** the card is 2.1 times as fast at 3B generation and 10% faster at 3B prompts. At 1B prompts the CPU still leads. The CPU's generation runs are 64 tokens long, the card's 128.
-- **Heat:** after a couple of minutes under load the card reaches about 80 °C, its core drops from 1200 MHz to 650–950, and 3B generation falls to 44–52 t/s (`m15-9`, `m15-10`, `m15-11`). Let it cool before each run. Even cool, the core stays under 1000 MHz at about 110 W; why is not known (the card's PowerPlay table allows 145 W).
+- **Heat:** after a couple of minutes under load the card reaches about 80 °C, its core drops from 1200 MHz to 650–950, and 3B generation falls to 44–52 t/s (`m15-9`, `m15-10`, `m15-11`). Let it cool before each run.
 - **Earlier prompt numbers were wrong.** Until M15, flash attention gave wrong results on the card for prompts of about 20 tokens or more, so M14's prompt speeds (3B pp512 136.5) don't compare, nor does the pp128 row in the table above. Both models now write sensible text at their full 131072-token context (`m15-9-20261221-221313`).
-- **Open:** in the run after these (3B, pinned, prompts of 512 and 4096 tokens), the RX 580 fell off the PCIe bus. Not explained yet, so there is no 4096-token result.
+- **Power limit:** the table above was measured without one. The card then draws 120–156 W and fell off the PCIe bus within a minute in every run with 4096-token prompts (`m15-13` to `m15-15`). At 110 W it finishes; see the next table.
 
 The same RX 580 on the owner's Pi 5, from [ai-benchmarks issue 58](https://github.com/geerlingguy/ai-benchmarks/issues/58), against the Astra. The Pi's card had a 110 W limit, and its prompt speeds were probably measured with the flash attention bug:
 
-| Llama 3.2 3B Instruct Q4_K_M | Pi 5, RX 580 | Astra, RX 580 (GCN kernel, clock left to DPM) |
+| Llama 3.2 3B Instruct Q4_K_M | Pi 5, RX 580, 110 W | Astra, RX 580, 110 W (`m15-17-20261222-024027`) | Astra, no limit |
+|---|---|---|---|
+| pp512 | 133.5 | 370.4 | **415.2** |
+| pp4096 | 97.1 | **190.9** | card drops |
+| tg128 | 47.8 | 53.3 | **60.7** |
+| pp4096 + tg128 | 93.5 | **172.2** | card drops |
+
+Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), at 110 W (`m15-17-20261222-024027`). The card can't hold it, so most experts stay in RAM:
+
+| Where | pp512 | tg128 |
 |---|---|---|
-| pp512 | 133.5 | **415.2** |
-| pp4096 | 97.1 | not finished |
-| tg128 | 47.8 | **60.7** |
-| pp4096 + tg128 | 93.5 | not finished |
+| CPU, 32 threads (`--repack 0`) | 5.0 | 8.3 |
+| Card, all experts in RAM (`-ncmoe 99`) | 50.8 | 12.7 |
+| Card, 7 layers of experts in VRAM (`-ncmoe 33`) | 55.6 | 14.1 |
+| Same, prompt experts computed on the CPU (`-nopo 1 -t 24`) | **79.1** | **14.6** |
+
+Each layer's experts take about 550 MB; `-ncmoe 32` no longer fits. On the same 2048 tokens the card's perplexity is 3.254 and the CPU's 3.257 (`-ncmoe 99`, `--no-op-offload`). The CPU's prompt speed is held back by steps this llama.cpp runs on one thread.
 
 ### Charts
 
