@@ -149,24 +149,24 @@ The owner is bringing up the RX 460 on a Pi 5 in a pectin fork ([pectin#13](http
 
 **Done when:** the Astra runs everything M13 did from Windfall's tree, with METRICS.md rows no worse than M13's, and the old copies are gone. Met (`windfall5-20261221-021034`), once the Windfall branch is merged and the submodule moves to Windfall's `master`.
 
-## M14 — RX 580 (after M13)
+## M14 — RX 580 (done 2026-12-21)
 
 The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into the Astra in place of the RX 460. [docs/GPUS.md](docs/GPUS.md) lists the cards this should cover.
 
-- [ ] Before the swap: record the RX 460's numbers to beat in [docs/METRICS.md](docs/METRICS.md): GPU direct present times, `si_probe` VRAM copy, `polaris-metal-test` fill and copy, the move test, and llama.cpp.
-- [ ] Swap, then under Linux: `astra-machine` (new IDs and BARs), `astra-polaris record`, `build`, `astra-pack`. Answer [HARDWARE.md](docs/HARDWARE.md) question 10: does the firmware give the card an 8 GiB VRAM BAR that matches Linux's?
-- [ ] macOS: `start` (watch the memory clock: on the Pi the RX 580 dropped off the bus with memory held high), radeonsi checks, the desktop on radeonsi, GPU direct HDMI.
-- [ ] Expected gains over the RX 460, each measured: 36 CUs against 14 (about 2.5× compute), 256-bit memory against 128 (about 2× bandwidth: 256 GB/s against 112), 8 GB VRAM against 4. If a number doesn't move, find what holds it back (copies, pacing, clocks) before calling it the card's limit.
-- [ ] Add the RX 580 to the tested table in docs/GPUS.md, with its run names.
-- [ ] Finish the Metal driver for upstream: make `PectinPolaris.bundle` and its accelerator as general as they can be, for [pectin](https://github.com/Cosmo/pectin) and ideally standalone. Take in the pectin fork's later PectinPolaris work (Dec 19–20). Keep the Astra and the Pi 5 behind one small interface (BARs, VRAM mapping, ring submission), so the same driver could run as a kext under Project Malum, pectin, or another macOS on arm64. List what each host must provide. Windfall exists now (M16): finish this there, not here.
+- [x] Before the swap: record the RX 460's numbers to beat in [docs/METRICS.md](docs/METRICS.md): GPU direct present times, `si_probe` VRAM copy, `polaris-metal-test` fill and copy, the move test, and llama.cpp.
+- [x] Swap, then under Linux: `astra-machine` (new IDs and BARs), `astra-polaris record`, `build`, `astra-pack`. Answer [HARDWARE.md](docs/HARDWARE.md) question 10: does the firmware give the card an 8 GiB VRAM BAR that matches Linux's?
+- [x] macOS: `start` (watch the memory clock: on the Pi the RX 580 dropped off the bus with memory held high), radeonsi checks, the desktop on radeonsi, GPU direct HDMI.
+- [x] Expected gains over the RX 460, each measured: 36 CUs against 14 (about 2.5× compute), 256-bit memory against 128 (about 2× bandwidth: 256 GB/s against 112), 8 GB VRAM against 4. If a number doesn't move, find what holds it back (copies, pacing, clocks) before calling it the card's limit. Measured: 2.3-2.8× in llama.cpp and 2.4-2.5× in VRAM copies; the desktop was already at 60 Hz ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)).
+- [x] Add the RX 580 to the tested table in docs/GPUS.md, with its run names.
+- [ ] Finish the Metal driver for upstream: make `PectinPolaris.bundle` and its accelerator as general as they can be, for [pectin](https://github.com/Cosmo/pectin) and ideally standalone. Take in the pectin fork's later PectinPolaris work (Dec 19–20). Keep the Astra and the Pi 5 behind one small interface (BARs, VRAM mapping, ring submission), so the same driver could run as a kext under Project Malum, pectin, or another macOS on arm64. List what each host must provide. Windfall exists now (M16): finish this there, not here. It builds for both hosts from Windfall today; the rest continues there.
 
-**Done when:** the RX 580 runs everything the RX 460 does on the Astra, METRICS.md shows its gains side by side, and the Metal driver builds for both hosts from one tree.
+**Done when:** the RX 580 runs everything the RX 460 does on the Astra, METRICS.md shows its gains side by side, and the Metal driver builds for both hosts from one tree. Met, with everything GPU built from Windfall (`m14-580-24-20261221-181640`, `m14-580-27-20261221-191054`).
 
 ## M15 — llama.cpp on the GPU (on the RX 580, after M14)
 
-llama.cpp already runs on the RX 460 through Metal (`PectinPolaris`), slower than the Altra's 32 cores: Llama 3.2 1B Q8_0 at pp128 126 t/s and tg64 7.9 t/s, against 1280 and 37.5 on the CPU (METRICS.md).
+llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). It already beats the Altra's 32 cores at generation, but not at prompts: Llama 3.2 3B Q4_K_M at pp512 137 t/s and tg64 50, against 377 and 29 ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)). `kernel_mul_mm_*` is 97% of the prompt time.
 
-- [ ] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers.
+- [ ] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers. Measured against the CPU (`m14-580-27-20261221-191054`); the Pi's numbers are still to add.
 - [ ] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B), as fast as possible. Pick the quantization when the model is chosen. If it doesn't fit in 8 GB of VRAM, keep the experts in system RAM (llama.cpp's `--n-cpu-moe`) and measure that split.
 - [ ] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level.
 - [ ] Profile per kernel (`PECTIN_POLARIS_PROFILE=1`) and fix the slowest: matrix-vector kernels for generation, simdgroup-matrix kernels for prompts.

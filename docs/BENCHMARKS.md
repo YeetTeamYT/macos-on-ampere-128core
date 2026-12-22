@@ -62,6 +62,32 @@ Runs: `bench-disk-linux-20261220-2120`; `bench-disk-macos64-20261220-2150` (boot
 - **Still behind Linux:** random reads at 32 threads (82%). Every waiting thread spins and takes one lock to reap; a single reaper, or interrupts, would cut that contention.
 - **An x4 adapter:** both systems now fill the x1 link sequentially (about 985 MB/s at most), so x4 would raise sequential throughput toward the drive's own limit (about 3 GB/s for the XG6 series, by Toshiba's data sheet; not measured here), and random I/O with it. Worth it for both.
 
+### GPU: RX 580 against RX 460
+
+Both cards in the Astra under macOS, memory held at its top clock on both except where noted. The RX 580 has 36 compute units and a 256-bit bus, the RX 460 14 and 128-bit.
+
+| Test | RX 460 | RX 580 | Gain | Runs |
+|---|---|---|---|---|
+| llama.cpp, Llama 3.2 1B Q8_0, generation (tg64) | 43.8 t/s | **121.6 t/s** | 2.8× | `bench-windfall5-20261221`, `m14-580-27-20261221-191054` |
+| Same, prompt (pp128) | 169.3 t/s | **390.6 t/s** | 2.3× | same |
+| VRAM copy, radeonsi (`si_probe.mac`, read + written) | 84.2 GB/s | **202.4 GB/s** | 2.4× | `windfall2-20261221-014130`, `m14-580-16-20261221-152743` |
+| VRAM copy, Metal (`polaris-metal-test`) | 43.7 GB/s | **108.6 GB/s** | 2.5× | same |
+| Desktop: window moves in 20 s (`move.js`) | 5716 | 5805 | none | `m13-direct-20261220-081754`, `m14-580-16-20261221-152743` |
+
+The desktop doesn't gain, because both cards already present at the display's 60 Hz.
+
+llama.cpp on the RX 580 and the Astra's CPU (tokens per second, `llama-bench`, build 3e09b63, run `m14-580-27-20261221-191054`):
+
+| Model | Test | RX 580, clock left to DPM | RX 580, memory pinned | CPU, 32 threads |
+|---|---|---|---|---|
+| Llama 3.2 1B Q8_0 | pp128 | 359.8 | 390.6 | **1392.2** |
+| | tg64 | 121.4 | **121.6** | 42.6 |
+| Llama 3.2 3B Instruct Q4_K_M | pp128 | 122.2 | 127.0 | **379.5** |
+| | pp512 | 136.5 | 140.4 | **377.1** |
+| | tg64 | 50.0 | **53.7** | 29.1 |
+
+The card is 1.8 to 2.9 times as fast as the CPU at generation, and slower at prompts. Matrix multiplication takes 97% of the prompt time there (`kernel_mul_mm_q4_K_f32` 83.5%, `q6_K` 13.1%; `-llama-profile.log`). The 1B model gives the same 48 tokens as with `-ngl 0`. The 3B model gives the same text on every GPU run, and leaves the `-ngl 0` text near the end of 48 tokens, where it picks "computer science and programming" over "programming and computer science".
+
 ### Charts
 
 [charts/index.html](charts/index.html) draws one bar chart per benchmark from these tables and published results for other machines (M4 Max, MacBook Neo, HPL from [top500-benchmark](https://github.com/geerlingguy/top500-benchmark)), each with its source. Its "Download PNG" buttons save 3840×2160 images in the style of sbc-reviews' charts.
@@ -89,6 +115,14 @@ launchctl asuser 501 sudo -H -u astra "$HOME/bench/gb7/Geekbench 7.app/Contents/
 launchctl asuser 501 sudo -u astra hdiutil attach -nobrowse -readonly ~astra/bench/Cinebench2026_macOS.dmg
 launchctl asuser 501 sudo -H -u astra /Volumes/Cinebench/Cinebench.app/Contents/MacOS/benchmark g_CinebenchCpuXTest=true  # or g_CinebenchCpu1Test=true
 grep -a "CB " LOG
+```
+
+llama.cpp, with Windfall's `metal/llama.cpp/ggml-metal-device.patch` applied, as root on macOS. For the CPU rows: `-ngl 0 -dev none -t 32`.
+
+```bash
+/usr/local/malum-gpu/polaris/pectin-amdgpu clocks --mclk-level max   # optional: hold memory at its top clock until the next boot
+GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 \
+  ./build/bin/llama-bench -m MODEL.gguf -ngl 99 -p 128 -n 64 -t 8
 ```
 
 Memory and disk tools: `bench/io/build.sh OUT` builds `OUT/linux/{disk,mem}` and `OUT/macos/{disk,mem}` (cross-built here like `bench/hpl`; sign them with `codesign -s - -f` on the Mac). Check the device first: `disk-suite.sh` writes over it.
