@@ -19,6 +19,6 @@ for p in disk mem wake cputicks clocks; do
 done
 clang -O3 -Wall -Wextra --target=x86_64-apple-macos27 -nostdinc -isystem "$(clang -print-resource-dir)/include" \
   -c -o "$out/macos/clocks-x86_64.o" "$here/clocks.c"
-"$ld" -arch x86_64 -platform_version macos 27.0 27.0 -adhoc_codesign -o "$out/macos/clocks-x86_64" \
+"$ld" -fixup_chains -arch x86_64 -platform_version macos 27.0 27.0 -adhoc_codesign -o "$out/macos/clocks-x86_64" \
   "$out/macos/clocks-x86_64.o" "$here/libSystem.tbd"
 echo "built $out/linux/{disk,mem,wake} and $out/macos/{disk,mem,wake,cputicks,clocks,clocks-x86_64}"
