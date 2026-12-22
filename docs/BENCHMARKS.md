@@ -90,7 +90,7 @@ CPU runs: `m14-580-27-20261221-191054`, and `m15-2-20261221-201620` for the 1B p
 - **Against the CPU:** the card is 2.1 times as fast at 3B generation and 10% faster at 3B prompts. At 1B prompts the CPU still leads. The CPU's generation runs are 64 tokens long, the card's 128.
 - **Heat:** after a couple of minutes under load the card reaches about 80 °C, its core drops from 1200 MHz to 650–950, and 3B generation falls to 44–52 t/s (`m15-9`, `m15-10`, `m15-11`). Let it cool before each run.
 - **Earlier prompt numbers were wrong.** Until M15, flash attention gave wrong results on the card for prompts of about 20 tokens or more, so M14's prompt speeds (3B pp512 136.5) don't compare, nor does the pp128 row in the table above. Both models now write sensible text at their full 131072-token context (`m15-9-20261221-221313`).
-- **Power limit:** the table above was measured without one. The card then draws 120–156 W and fell off the PCIe bus within a minute in every run with 4096-token prompts (`m15-13` to `m15-15`). At 110 W it finishes; see the next table.
+- **Power limit:** the table above was measured without one. The card then draws 120–156 W and fell off the PCIe bus within a minute in every run with 4096-token prompts (`m15-13` to `m15-15`). At 110 W it finishes, but 3B pp512 is 370, just under the CPU's 377; see the next table.
 
 The same RX 580 on the owner's Pi 5, from [ai-benchmarks issue 58](https://github.com/geerlingguy/ai-benchmarks/issues/58), against the Astra. The Pi's card had a 110 W limit, and its prompt speeds were probably measured with the flash attention bug:
 

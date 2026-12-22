@@ -151,7 +151,7 @@ The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into t
 
 ## M15 — llama.cpp on the GPU (on the RX 580, after M14)
 
-llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). From a cool card it beats the Altra's 32 cores on Llama 3.2 3B Q4_K_M: pp512 415 t/s and tg128 61, against 377 and 29 (tg64). On the 1B model the CPU still leads at prompts, 1440 against 1307 ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)).
+llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4_K_M, with the 110 W power limit this card needs, it generates at 53 t/s against the Altra's 29 (32 cores, tg64) and is level on prompts, pp512 370 against 377. Without the limit it reached 415 and 61, but drops off the PCIe bus on long prompts. On the 1B model the CPU still leads at prompts, 1440 against 1307 without the limit ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)).
 
 - [x] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers (`m15-12-20261222-003919`, `m15-17-20261222-024027`).
 - [x] Find why the RX 580 fell off the PCIe bus in runs with 4096-token prompts: its power draw. Without a limit 3 of 3 runs dropped it, whatever the fan or memory clock; at 110 W it stays (`m15-13` to `m15-18`).
