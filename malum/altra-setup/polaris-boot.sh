@@ -55,7 +55,9 @@ for _ in $(seq 30); do ioreg -rc PectinPolarisAccelerator -d1 | grep -q PectinPo
 log "starting the card"
 ./pectin-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
 # DPM picks the memory clock; modeset's urgency watermarks keep HDMI fed at the lowest one
-./pectin-amdgpu gfx-init --fw fw > /var/log/malum_polaris_gfxinit.log 2>&1
+# GFX_INIT_ARGS in boot.env: options for this card, e.g. --power-limit 110
+read -ra gfx_args < <(sed -n 's/^GFX_INIT_ARGS=//p' $dir/boot.env 2>/dev/null)
+./pectin-amdgpu gfx-init --fw fw ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
 ./pectin-amdgpu modeset --hdmi > /var/log/malum_polaris_modeset.log 2>&1
@@ -63,6 +65,6 @@ grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode s
 ./pectin-amdgpu mirror-off | tail -1
 # KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
 env=()
-while read -r kv; do env+=("$kv"); done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null)
+while read -r kv; do env+=("$kv"); done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null | grep -v '^GFX_INIT_ARGS=')
 renderer ${env[@]+"${env[@]}"} || fallback "the card's renderer did not start"
 log "WindowServer's renderer runs on the card: ${env[*]-}"
