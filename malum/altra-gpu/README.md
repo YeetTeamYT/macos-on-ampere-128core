@@ -24,5 +24,7 @@ The plug-in and the renderer's source are Windfall's (`malum/windfall/renderer/m
 
 ## Known limits
 
+- After a rebuild that changes shaders, the first boot of the desktop on llvmpipe compiles for minutes (5-6 s for each of the largest), and WindowServer leaves patches of unrendered pixels on screen meanwhile. The next boot is clean (`m14-580-25`, `-26`).
+- `astra-polaris desktop-off` in a session that drew on the card with `MALUM_GPU_SCANOUT` leaves the last picture on screen: reboot after `boot-off` instead.
 - A texture view with another pixel format keeps the original's.
 - Kernels that write buffers don't return them to the CPU.
