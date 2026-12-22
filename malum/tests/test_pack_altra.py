@@ -331,6 +331,9 @@ class TestStub(unittest.TestCase):
         for bar in (below - 0x100000, below + 0x80000, pa.USB_BAR_PA):
             with mock.patch.dict(pa.MACHINE, {"ETH_BAR_PA": hex(bar), "ETH_INTID": "150"}):
                 self.assertRaises(SystemExit, pa.bridge_window, True)
+        shared = {"ETH_BAR_PA": hex(below), "ETH_INTID": pa.MACHINE["USB_INTID"]}
+        with mock.patch.dict(pa.MACHINE, shared), self.assertRaisesRegex(SystemExit, "share an interrupt"):
+            pa.bridge_window(True)
         bare = {k: v for k, v in pa.MACHINE.items() if k != "ETH_INTID"}
         with mock.patch.dict(pa.MACHINE, bare, clear=True), self.assertRaisesRegex(SystemExit, "ETH_INTID"):
             pa.bridge_window(True)

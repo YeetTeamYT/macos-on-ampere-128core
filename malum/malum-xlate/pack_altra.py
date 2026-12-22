@@ -109,6 +109,8 @@ def bridge_window(apple_i210: bool) -> tuple[int, int]:
     missing = {"ETH_BAR_PA", "ETH_INTID"} - MACHINE.keys()
     if missing:
         raise SystemExit(f"--apple-i210 needs {' and '.join(sorted(missing))} in the machine config: run astra-machine again")
+    if MACHINE["ETH_INTID"] == MACHINE["USB_INTID"]:
+        raise SystemExit("the I210 and the USB controller share an interrupt, which the kext raises by hand for each")
     eth = int(MACHINE["ETH_BAR_PA"], 0)
     if eth % USB_BAR_SIZE or abs(eth - USB_BAR_PA) != USB_BAR_SIZE:
         raise SystemExit(f"the I210's BAR at {eth:#x} is not next to the USB controller's at {USB_BAR_PA:#x}")
