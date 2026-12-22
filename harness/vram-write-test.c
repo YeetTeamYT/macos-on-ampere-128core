@@ -30,7 +30,8 @@ int main(int c, char **v) {
     unsigned n = LEN / 4; uint32_t *want = malloc(LEN);
     for (int k = 0; k < 2; k++) {
         volatile uint32_t *w = k ? wc : plain; printf("%s mapping\n", k ? "write-combined" : "plain");
-        for (unsigned i = 0; i < n; i++) plain[i] = 0xaaaaaaaa; sync_();
+        for (unsigned i = 0; i < n; i++) plain[i] = 0xaaaaaaaa;
+        sync_();
         for (unsigned i = 0; i < n; i++) want[i] = 0x10000000 + i, w[i] = want[i];
         sync_(); check("dwords in order", plain, want, n);
         for (unsigned i = 0; i < n; i++) want[i] = 0, w[i] = 0;
