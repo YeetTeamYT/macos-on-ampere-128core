@@ -1,0 +1,10 @@
+--- a/malum/altra-setup/usb_ethernet.c
++++ b/malum/altra-setup/usb_ethernet.c
+@@ -240,6 +240,7 @@
+                                                            sel("initWithLength:"), 8 + FRAME_MAX), "buffer");
+     next = (next + 1) % TX_BUFS;
+     if (!(frame[0] & 1) || (frame[12] == 0x08 && frame[13] == 0x06)) tx_asking++; /* to one host, or ARP */
++    { static unsigned long n; if (++n > 20000) { tx_frames++; semaphore_signal(tx_free); return; } } /* test: drop */
+     uint32_t padded = len < 60 ? 60 : len, total = padded + 8;
+     SEND(void, unsigned long)(data, sel("setLength:"), total);
+     uint8_t *buf = SEND(uint8_t *)(data, sel("mutableBytes"));
