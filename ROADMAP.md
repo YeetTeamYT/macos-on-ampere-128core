@@ -156,7 +156,7 @@ llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4
 - [x] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers (`m15-12-20261222-003919`, `m15-17-20261222-024027`).
 - [x] Find why the RX 580 fell off the PCIe bus in runs with 4096-token prompts: sustained load above about 120 W. Without a limit 3 of 3 runs dropped it, whatever the fan or memory clock; at 110 W it stayed (`m15-13` to `m15-18`).
 - [x] Find what is weak: cooling (the owner's theory), the card or its power supply. After the repaste, `bench/llama/drop-test.sh` finished 2 of 2 times without the limit, and the card heats up more slowly at the same power (`m15-20`). That points to cooling, but two runs don't prove it.
-- [ ] Remove the 110 W limit from macOS's `boot.env` (the owner's decision, 2026-12-22), then rerun 1B and Qwen4 without it. If the card drops again, the limit goes back.
+- [x] Remove the 110 W limit from macOS's `boot.env` (the owner's decision, 2026-12-22), then rerun 1B and Qwen4 without it: the card stayed on the bus, and both models run at about the same speed as before (`shared-1-20261222-133018`). If the card drops again, the limit goes back.
 - [x] Confirm what caused `test-backend-ops`' rare "sentinel mismatch": stale reads from the card's HDP cache; a second read is right. Windfall invalidates it now (`m15-11`, `m15-16`).
 - [x] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B): Qwen4 35B A3B, UD-Q4_K_M, with 33 of 40 layers' experts in RAM: pp512 79.1 t/s and tg128 14.6, against the CPU's 5.0 and 8.3 (`m15-17-20261222-024027`).
 - [ ] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level.
@@ -209,7 +209,7 @@ README's [Setup](README.md#setup) tells a person how to build, install and boot 
   - On the Astra this also took the boot argument `-engineering_sample_hide_status`: `hw.engineering_sample` read 1 without it, and results were still dropped (docs/BENCHMARKS.md).
   - Upstream's results on a Pi 5 after the fix: 728 / 1777 at stock 2.4 GHz (https://browser.geekbench.com/v7/cpu/1140693), 936 / 2097 at 3.4 GHz (https://browser.geekbench.com/v7/cpu/1140590).
 - [x] Geekbench 7's CPU test: 1007 single-core, 23633 multi-core ([1141333](https://browser.geekbench.com/v7/cpu/1141333)). Tables in [BENCHMARKS.md](docs/BENCHMARKS.md).
-- [ ] Geekbench 7's Metal test: it crashed on the RX 460; see "Metal heaps and textures" below. Report the result's browser link and its claim URL, if Geekbench gives one, so the owner can adopt the result.
+- [x] Geekbench 7's Metal test: 4682 on the RX 580, all 11 workloads valid ([533753](https://browser.geekbench.com/v7/gpu/533753)). The owner has the claim URL.
 - [x] Cinebench 2026's CPU test: 11298 multi-thread, 206 single-thread ([BENCHMARKS.md](docs/BENCHMARKS.md)). Its blank window is under "Metal heaps and textures" below.
 
 **Done when:** the tables are in `docs/` with the commands used, and the Geekbench and Cinebench results are linked or explained.
@@ -235,7 +235,7 @@ Not scheduled.
 
 ### Safari and JavaScriptCore's JIT
 
-- [ ] Rosetta 2. x86_64 programs start but quit at once: Rosetta requires a 24 MHz system counter, and the Altra's runs at 25 MHz (`sync3-6`). [docs/ROSETTA.md](docs/ROSETTA.md) has an untested fix, three instructions changed in memory, and how to run a test. The earlier hang wasn't about CPU 3: the kernel still limited 4 KB pages, which x86_64 processes use, to 40-bit addresses (`sync3-5`, fixed in #73). The EL2 gate stays off until programs run (`MALUM_EL2_ROSETTA_AIDR=1` turns it on). The test image still has the cryptex in `Preboot/Cryptexes/Rosetta` and the runtime in `/var/root/rosetta-off`.
+- [ ] Rosetta 2. x86_64 command line programs run, with correct clocks and timers (`shared-2`): `astra-pack` fits Rosetta's 24 MHz assumption to the Altra's 25 MHz counter in memory ([docs/ROSETTA.md](docs/ROSETTA.md)). Next: an x86_64 app with a window and a long run, then turning Rosetta on by default. Until then it needs a payload packed with `MALUM_EL2_ROSETTA_AIDR=1` and the runtime moved back from `/var/root/rosetta-off`. The test image has the cryptex in `Preboot/Cryptexes/Rosetta`.
 - [ ] `usb_ethernet` can stop sending (`sync2-4`: "received 200, sent 7"); restarting it fixes it. Find why, or restart it when the send count stalls.
 - [x] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 - [x] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
@@ -248,13 +248,14 @@ Not scheduled.
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
-`PectinPolaris` is compute-only. Geekbench 7's Metal test crashes in its first workload, first on missing heaps and now on linked visible functions (`tex580-2`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)). Calls that came back unimplemented in the first runs include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
+`PectinPolaris` is compute-only. Geekbench 7's Metal test, which uses MPSGraph, gives a valid score on the RX 580 since [Windfall PR 30](https://github.com/geerlingguy/windfall/pull/30) (`shared-1`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)).
 
 - [x] Heaps: Windfall's `metal/device.m` has `newHeapWithDescriptor:` and `heapBufferSizeAndAlignWithLength:options:`, and Geekbench gets past them (`tex580-2`).
-- [ ] Linked visible functions (`MTLLinkedFunctions`): MPS's `ndArrayConvolution2DAMD_NHWC` calls `postfixPrimary_f`, and Geekbench stops there.
-- [x] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures. Done in [Windfall PR 24](https://github.com/geerlingguy/windfall/pull/24); its tests pass on the RX 580 (`tex580-2`). Not shown yet that MPSGraph needs them.
-- [ ] Buffers backed by an IOSurface, if MPSGraph still asks for them once heaps work.
-- [ ] Geekbench 7's Metal test passes on the RX 580 (more room for kernel code than the RX 460's 4 GB). Record the score in docs/BENCHMARKS.md.
+- [x] Linked visible functions (`MTLLinkedFunctions`), which MPS's convolutions call. Done in [Windfall PR 29](https://github.com/geerlingguy/windfall/pull/29) (`tex580-3`).
+- [x] MPSGraph's convolutions: overlapping buffers in a shared heap, and the alignment of threadgroup memory. A 3x3 convolution matches the CPU. Done in [Windfall PR 30](https://github.com/geerlingguy/windfall/pull/30) (`shared-1`).
+- [x] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures. Done in [Windfall PR 24](https://github.com/geerlingguy/windfall/pull/24); its tests pass on the RX 580 (`tex580-2`). Geekbench didn't need them to get past its crashes.
+- [ ] Buffers backed by an IOSurface, if an app needs them. Geekbench finishes without them.
+- [x] Geekbench 7's Metal test passes on the RX 580: 4682 (`shared-1`).
 - [ ] Cinebench's window draws on HDMI, for video: it takes the RX 460's Metal device for its UI, and the window stays blank because `newTextureWithDescriptor:iosurface:plane:` is missing (`bench-cb-cpux64-*`). Either implement IOSurface-backed textures and enough of the render path for its UI, or give Cinebench Malum's device as WindowServer's apps get it. The render itself is CPU-only and unaffected.
 
 ### Two GPUs at once
