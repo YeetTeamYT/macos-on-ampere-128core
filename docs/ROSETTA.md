@@ -48,6 +48,19 @@ The files are on read-only, signed volumes, so `--rosetta-timebase` changes them
 
 A macOS update moves the offsets. If the runtime's change is missing, programs stop with the assertion above; if only the shared cache's are, clocks run 4.2% fast. `clocks-x86_64 60` against another machine's clock shows that.
 
+## Turning Rosetta on and off
+
+Rosetta stays off by default, by the owner's choice: its four files wait in `/var/root/rosetta-off`, and `astra-pack` keeps the EL2 gate closed. To use it, boot a payload packed with `MALUM_EL2_ROSETTA_AIDR=1`, then run on macOS, as root:
+
+```bash
+scp malum/altra-setup/rosetta.sh root@astra-macos:/var/root/   # once, from your computer
+bash /var/root/rosetta.sh on        # moves the files in, runs an x86_64 program, and moves them out again if that fails
+bash /var/root/rosetta.sh status    # ROSETTA-STATE: ON, OFF or MIXED
+bash /var/root/rosetta.sh off
+```
+
+Every command can be repeated. In single-user mode, mount the Data volume first and use `on-nocheck` or `off`. On payloads with the gate closed, x86_64 programs fail with "Bad CPU type" even when the files are in. Don't boot payloads with the gate open from before the 4 KB page fix while the files are in: macOS starts an x86_64 service of its own (`CarbonComponentScannerXPC`), and that hangs (`sync2-2`).
+
 ## Running a test
 
 | Boot argument | Default | What it does |
@@ -64,9 +77,9 @@ MALUM_EL2_ROSETTA_AIDR=1 harness/astra-pack --macos --desktop
 Without `MALUM_EL2_ROSETTA_AIDR=1`, x86_64 programs fail with "Bad CPU type". Work over the serial console.
 
 1. Copy `cputicks` to macOS (`bench/io/build.sh` builds it).
-2. Move `libRosettaRuntime` and the links `runtime`, `translate_tool` and `debugserver` from `/var/root/rosetta-off` to `/Library/Apple/usr/libexec/oah`. `RosettaLinux` is already there.
+2. Run `rosetta.sh on-nocheck`. It moves `libRosettaRuntime` and the links `runtime`, `translate_tool` and `debugserver` from `/var/root/rosetta-off` to `/Library/Apple/usr/libexec/oah`; `RosettaLinux` is already there.
 3. Start `cputicks 60 3 63` in the background, writing to a file, then run `arch -x86_64 /usr/bin/true` in the background too. macOS may start x86_64 services of its own, and when they hang, so do `ps` and `killall`.
-4. Move the four back to `/var/root/rosetta-off` and run `sync` before the power cycle, or the next login may hang.
+4. Run `rosetta.sh off` before the power cycle.
 
 If a CPU stops, its tick total reads 0. Pack with `--watch`: about 200 and 245 seconds after the EL2 stub starts, every CPU prints where it is, even with interrupts masked. The program must be hung by then. Don't run `spindump` during a hang: it has to pause every CPU, and the kernel panicked in the same second (`sync3-2`).
 
