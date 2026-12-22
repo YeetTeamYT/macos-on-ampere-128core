@@ -65,6 +65,8 @@ static id device, pipe_in, pipe_out;
 static int bpf;
 static volatile bool link_up;
 static volatile unsigned long rx_frames, rx_errors, tx_frames;
+static volatile unsigned long rx_ours, tx_asking; /* frames to our address; frames sent that should bring one */
+static uint8_t mac[6];
 static void *tx_free;
 
 static void die(const char *what) {
@@ -188,10 +190,14 @@ static void receive(const uint8_t *buf, uint32_t n) {
         uint32_t h = le32(buf + header), len = h >> 16 & 0x1fff;
         if (len == 0) continue;
         if (pos + len > end) break;
-        if ((h & 0xa0000000u) == 0 && len >= 14 && len <= FRAME_MAX && write(bpf, buf + pos, len) == (long)len)
+        if ((h & 0xa0000000u) == 0 && len >= 14 && len <= FRAME_MAX && write(bpf, buf + pos, len) == (long)len) {
             rx_frames++;
-        else
+            const uint8_t *to = buf + pos;
+            if (to[5] == mac[5] && to[4] == mac[4] && to[3] == mac[3] && to[2] == mac[2] && to[1] == mac[1] && to[0] == mac[0])
+                rx_ours++;
+        } else {
             rx_errors++;
+        }
         pos += (len + 7) & ~7u;
     }
 }
@@ -233,6 +239,7 @@ static void transmit(const uint8_t *frame, uint32_t len) {
         data = slots[next] = need(SEND(id, unsigned long)(SEND(id)(get_class("NSMutableData"), sel("alloc")),
                                                            sel("initWithLength:"), 8 + FRAME_MAX), "buffer");
     next = (next + 1) % TX_BUFS;
+    if (!(frame[0] & 1) || (frame[12] == 0x08 && frame[13] == 0x06)) tx_asking++; /* to one host, or ARP */
     uint32_t padded = len < 60 ? 60 : len, total = padded + 8;
     SEND(void, unsigned long)(data, sel("setLength:"), total);
     uint8_t *buf = SEND(uint8_t *)(data, sel("mutableBytes"));
@@ -324,6 +331,37 @@ static void update_link(void) {
     link_up = true;
 }
 
+/* The adapter can also stall with sends completing and frames still coming in, while nothing it sends gets out
+ * (m15-8). Then frames that ask for an answer bring none, not even the gateway's ARP reply. */
+static void check_answers(void) {
+    static unsigned long ours, asking;
+    static int silent, age;
+    age++;
+    if (!link_up || rx_ours != ours) {
+        ours = rx_ours;
+        asking = tx_asking;
+        silent = 0;
+        return;
+    }
+    if (++silent < 10 || tx_asking - asking < 5 || age < 60) return;
+    silent = 0;
+    if (system("g=$(route -n get default 2>/dev/null | awk '/gateway:/{print $2}'); [ -n \"$g\" ] || exit 1; "
+               "arp -d $g >/dev/null 2>&1; ping -c 3 -t 4 $g >/dev/null 2>&1; exit 0") != 0 || rx_ours != ours)
+        return;
+    uint16_t medium = 0, rx = 0, power = 0;
+    uint8_t usb = 0, clock = 0, monitor = 0;
+    control(true, MAC, MEDIUM, 2, &medium, 2);
+    control(true, MAC, RX_CTL, 2, &rx, 2);
+    control(true, MAC, PHY_POWER, 2, &power, 2);
+    control(true, MAC, USB_LINK, 1, &usb, 1);
+    control(true, MAC, CLOCK, 1, &clock, 1);
+    control(true, MAC, MONITOR, 1, &monitor, 1);
+    printf("usb_ethernet: no answers: received %lu (%lu to us), sent %lu; medium %#x rx %#x power %#x usb %#x clock %#x "
+           "monitor %#x phy %#x %#x %#x %#x %#x\n", rx_frames, rx_ours, tx_frames, medium, rx, power, usb, clock, monitor,
+           phy_read(0), phy_read(1), phy_read(4), phy_read(5), phy_read(PHY_STATUS));
+    reset_device();
+}
+
 /* macOS takes feth0's address away, or the interface down, when its network services change: feth0 isn't one. */
 static bool interface_ready(int sock) {
     char request[32] = "feth0"; /* struct ifreq */
@@ -361,7 +399,6 @@ int main(void) {
     usleep(250000);
     mac_write(CLOCK, 3, 1);
     usleep(100000);
-    uint8_t mac[6] = {0};
     if (!control(true, MAC, NODE_ID, 6, mac, 6)) reset_device();
     mac_write(PAUSE_LOW, 0x34, 1);
     mac_write(PAUSE_HIGH, 0x52, 1);
@@ -400,6 +437,7 @@ int main(void) {
             waited = 0;
         }
         had_link = link_up;
+        check_answers();
         if (i % 600 == 10)
             printf("usb_ethernet: received %lu (%lu errors), sent %lu\n", rx_frames, rx_errors, tx_frames);
         pool_pop(pool);
