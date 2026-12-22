@@ -77,6 +77,47 @@ class TestMachine(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "no line with the BAR 0 UEFI gave 0003:05:00.0"):
             machine_conf.firmware_bar0("0003:05:00.0", other + moved)
 
+    @staticmethod
+    def aml(op: bytes, body: bytes) -> bytes:
+        """An AML object with a PkgLength."""
+        if len(body) < 0x3F:
+            return op + bytes([len(body) + 1]) + body
+        n = len(body) + 2
+        return op + bytes([0x40 | n & 0xF, n >> 4]) + body
+
+    def host_bridge(self, seg: int, first: int, source: bytes = b"\0") -> bytes:
+        """A made-up host bridge: devices 1 and 2, each with INTA to INTD on four interrupts from `first`."""
+        entry = lambda dev, pin: self.aml(b"\x12", b"\x04\x0c\xff\xff" + bytes([dev, 0]) +
+                                          (bytes([pin]) if pin < 2 else bytes([0x0A, pin])) + source +
+                                          b"\x0b" + struct.pack("<H", first + pin))
+        prt = self.aml(b"\x12", b"\x08" + b"".join(entry(d, p) for d in (1, 2) for p in range(4)))
+        return self.aml(b"\x5b\x82", b"PCI0\x08_SEG\x0a" + bytes([seg]) + b"\x08_PRT" + prt)
+
+    def test_interrupt_routes_from_prt(self) -> None:
+        import machine_conf as mc
+        dsdt = b"DSDT junk" + self.host_bridge(2, 600) + self.host_bridge(3, 700)
+        self.assertEqual(mc.interrupt_routes(dsdt, 3), {(d, p): 700 + p for d in (1, 2) for p in range(4)})
+        self.assertEqual(mc.interrupt_routes(dsdt, 2)[2, 1], 601)
+        with self.assertRaisesRegex(SystemExit, "no _PRT package for PCI segment 5"):
+            mc.interrupt_routes(dsdt, 5)
+        with self.assertRaisesRegex(SystemExit, "not a plain interrupt number"):
+            mc.interrupt_routes(self.host_bridge(3, 700, b"LNKA"), 3)
+
+    def test_spare_interrupt(self) -> None:
+        import machine_conf as mc
+        routes = {(d, p): 700 + p for d in (1, 2) for p in range(4)}
+        self.assertEqual(mc.spare_intid(routes, {(1, 0), (2, 0)}, set()), 701)
+        self.assertEqual(mc.spare_intid(routes, {(1, 0), (2, 1)}, {702}), 703)
+        with self.assertRaisesRegex(SystemExit, "no spare interrupt line"):
+            mc.spare_intid(routes, {(1, 0), (2, 1)}, {702, 703})
+
+    def test_pin_turns_at_each_bridge(self) -> None:
+        import machine_conf as mc
+        config = mock.mock_open(read_data=bytes(61) + b"\x01" + bytes(2))
+        with mock.patch.object(mc, "pci", side_effect=lambda b: b), mock.patch("builtins.open", config), \
+                mock.patch.object(mc, "bridges_above", return_value=["0003:00:04.0", "0003:05:01.0"]):
+            self.assertEqual(mc.root_pin("0003:06:02.0"), (4, 3))
+
 
 class TestKernelPatches(unittest.TestCase):
     def test_only_ips_changes(self) -> None:
