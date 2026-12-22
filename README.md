@@ -439,6 +439,8 @@ It moved 30 GB each way at about 115 MB/s without an error, where the USB adapte
 
 The port is `igb0` in `ifconfig`; System Settings doesn't list it. The boot argument `altra_i210=0` turns the driver off. How it works and what was tested: [docs/I210.md](docs/I210.md).
 
+**Apple's own driver** works on this port too. Add `--apple-i210` to the `harness/astra-pack` command and skip step 3: the port is then `en1` and macOS gets it an address and lists it in System Settings by itself. It receives as fast as ours, but sends more slowly when a program writes in small pieces (70 against 114 MB/s). It has had one clean boot so far, so ours is still the default. Numbers and limits: [docs/I210.md](docs/I210.md#apples-own-driver).
+
 ## Test loop
 
 ```bash
