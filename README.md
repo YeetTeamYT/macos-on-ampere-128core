@@ -63,16 +63,14 @@ The scripts and boots below have all run on the Astra, but nobody has followed t
 
 ### What you need
 
-| | |
-|---|---|
-| **The machine** | An Ampere Altra or Altra Max with UEFI, Secure Boot off. Only the Thelio Astra has been tested; [docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10) lists what another one must have. macOS gets 256 GiB of RAM unless you pass `--ram=GIB` to `astra-pack` (8 or more) |
-| **A drive for Linux** | With Ubuntu 26.04 for arm64. It builds everything, holds the loader and is the way back after a failed boot. The macOS image alone is 25.6 GB and gets unpacked beside it; allow 100 GB |
-| **A second NVMe for macOS** | 500 GB or more (the partitions take 415 GiB). **The scripts erase all of it.** One drive for both won't do: `astra-install` writes a new partition table, the setup expects fixed partition numbers, and the scripts refuse a drive that Linux uses |
-| **A USB network adapter** | With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. There is none for the Astra's own Ethernet ports. SSH, and so the desktop setup, needs it |
-| **A serial console and power control** | The Astra's BMC does both. For other ways, see [Without this BMC](#without-this-bmc) |
-| **Your computer** | Linux, on the same network as the Astra and its BMC. It must be a second computer, because the Astra reboots during the steps. Ours is a Raspberry Pi 5. A Mac hasn't been tried; see [Your computer](#your-computer) |
-| **The macOS restore image** | `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25.6 GB, from Apple (step 5). No other version works: the patches are addresses in this kernel |
-| **A GPU (optional)** | An AMD Polaris 10 or 11 card with HDMI; [docs/GPUS.md](docs/GPUS.md) lists them. Without one, the CPU draws the desktop on the BMC's VGA |
+- **The machine:** An Ampere Altra or Altra Max with UEFI, Secure Boot off. Only the Thelio Astra has been tested; [docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10) lists what another one must have. macOS gets 256 GiB of RAM unless you pass `--ram=GIB` to `astra-pack` (8 or more).
+- **A drive for Linux:** With Ubuntu 26.04 for arm64. It builds everything, holds the loader and is the way back after a failed boot. The macOS image alone is 25.6 GB and gets unpacked beside it; allow 100 GB.
+- **A second NVMe for macOS:** 500 GB or more (the partitions take 415 GiB). **The scripts erase all of it.** One drive for both won't do: `astra-install` writes a new partition table, the setup expects fixed partition numbers, and the scripts refuse a drive that Linux uses.
+- **A USB network adapter:** With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. There is none for the Astra's own Ethernet ports. SSH, and so the desktop setup, needs it.
+- **A serial console and power control:** The Astra's BMC does both. For other ways, see [Without this BMC](#without-this-bmc).
+- **Your computer:** Linux, on the same network as the Astra and its BMC. It must be a second computer, because the Astra reboots during the steps. Ours is a Raspberry Pi 5. A Mac hasn't been tried; see [Your computer](#your-computer).
+- **The macOS restore image:** `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25.6 GB, from Apple (step 5). No other version works: the patches are addresses in this kernel.
+- **A GPU (optional):** An AMD Polaris 10 or 11 card with HDMI; [docs/GPUS.md](docs/GPUS.md) lists them. Without one, the CPU draws the desktop on the BMC's VGA.
 
 ### 1. Prepare Linux on the Astra
 
