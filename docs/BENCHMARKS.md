@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | not run | `bench-gb7-gpu-rx460-20261220-0906` |
+| Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | **4682** (RX 580, no power limit) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)) |
 
 ### Same machine under Linux
 
@@ -88,18 +88,33 @@ llama.cpp on the RX 580 and the Astra's CPU (tokens per second, `llama-bench`, l
 CPU runs: `m14-580-27-20261221-191054`, and `m15-2-20261221-201620` for the 1B prompt. "GCN kernel" is Windfall's own matrix multiply for prompts (`GGML_METAL_MUL_MM_GCN=1`).
 
 - **Against the CPU:** the card is 2.1 times as fast at 3B generation and 10% faster at 3B prompts. At 1B prompts the CPU still leads. The CPU's generation runs are 64 tokens long, the card's 128.
-- **Heat:** after a couple of minutes under load the card reaches about 80 °C, its core drops from 1200 MHz to 650–950, and 3B generation falls to 44–52 t/s (`m15-9`, `m15-10`, `m15-11`). Let it cool before each run.
+- **Heat (before the repaste):** after a couple of minutes under load the card reaches about 80 °C, its core drops from 1200 MHz to 650–950, and 3B generation falls to 44–52 t/s (`m15-9`, `m15-10`, `m15-11`). Let it cool before each run.
 - **Earlier prompt numbers were wrong.** Until M15, flash attention gave wrong results on the card for prompts of about 20 tokens or more, so M14's prompt speeds (3B pp512 136.5) don't compare, nor does the pp128 row in the table above. Both models now write sensible text at their full 131072-token context (`m15-9-20261221-221313`).
-- **Power limit:** the table above was measured without one. The card then draws 120–156 W and fell off the PCIe bus within a minute in every run with 4096-token prompts (`m15-13` to `m15-15`). At 110 W it finishes, but 3B pp512 is 370, just under the CPU's 377; see the next table.
+- **Power limit:** the table above was measured without one. The card then draws 120–157 W. Before it was repasted it fell off the PCIe bus within a minute in 3 of 3 runs with 4096-token prompts (`m15-13` to `m15-15`), and needed a 110 W limit to finish. After, it finished 2 of 2 without one, at up to 72 °C (`m15-20`).
 
-The same RX 580 on the owner's Pi 5, from [ai-benchmarks issue 58](https://github.com/geerlingguy/ai-benchmarks/issues/58), against the Astra. The Pi's card had a 110 W limit, and its prompt speeds were probably measured with the flash attention bug:
+The RX 580 with the 110 W limit against no limit:
 
-| Llama 3.2 3B Instruct Q4_K_M | Pi 5, RX 580, 110 W | Astra, RX 580, 110 W (`m15-17-20261222-024027`) | Astra, no limit |
+| Llama 3.2 3B Instruct Q4_K_M | 110 W, before the repaste (`m15-17-20261222-024027`) | No limit, before the repaste (`m15-12-20261222-003919`) | No limit, after it: run 1 / run 2 (`m15-20-20261222-111912`) |
 |---|---|---|---|
-| pp512 | 133.5 | 370.4 | **415.2** |
-| pp4096 | 97.1 | **190.9** | card drops |
-| tg128 | 47.8 | 53.3 | **60.7** |
-| pp4096 + tg128 | 93.5 | **172.2** | card drops |
+| pp512 | 370.4 | 415.2 | **423.86 ± 0.46** / **424.82 ± 1.95** |
+| pp4096 | 190.9 | card dropped | **203.80 ± 0.64** / **203.94 ± 0.85** |
+| tg128 | 53.3 | 60.7 | **62.65 ± 0.05** / **62.64 ± 0.05** |
+| pp4096 + tg128 | 172.2 | card dropped | **187.69 ± 0.82** / **186.95 ± 0.12** |
+
+Last column: GCN kernel, `llama-bench`'s default flash attention, memory clock left to DPM, 3 repetitions, started at 43 °C and 50 °C, llama.cpp 3e09b63, Windfall 9a44558. At the wall the runs took roughly 297–370 W, against about 153 W with macOS idle before them. Those are read off a graph of an outlet that may feed more than the Astra.
+
+Windfall 19ae058 (PR 30) runs at the same speed: pp512 424.70 ± 0.84, pp4096 204.15 ± 0.89, tg128 62.40 ± 0.07, pp4096 + tg128 187.86 ± 0.15, at up to 72 °C and 157 W, with the other settings unchanged (`shared-1-20261222-133018`).
+
+The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-22, from the "macOS on Pi 5" project: Windfall ed6dccc, llama.cpp 0e66caddc, tokens per second. The charts use the last column:
+
+| Model | Test | Stock kernel, flash attention off | GCN kernel, flash attention off | GCN kernel, flash attention on |
+|---|---|---|---|---|
+| Llama 3.2 1B Q8_0 | pp512 | 308.95 | 499.80 | **506.54** |
+| | tg128 | 53.50 | 53.53 | **57.47** |
+| Llama 3.2 3B Instruct Q4_K_M | pp512 | 122.75 | 191.31 | **192.80** |
+| | tg128 | 27.92 | 27.89 | **29.99** |
+
+In a 24-token test the 3B model's text was sensible with either kernel but not identical; the cause isn't confirmed. The 1B text was identical.
 
 Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), at 110 W (`m15-17-20261222-024027`). The card can't hold it, so most experts stay in RAM:
 
@@ -114,7 +129,7 @@ Each layer's experts take about 550 MB; `-ncmoe 32` no longer fits. On the same 
 
 ### Charts
 
-[charts/index.html](charts/index.html) draws one bar chart per benchmark from these tables and published results for other machines (M4 Max, MacBook Neo, HPL from [top500-benchmark](https://github.com/geerlingguy/top500-benchmark)), each with its source. Its "Download PNG" buttons save 3840×2160 images in the style of sbc-reviews' charts.
+[charts/index.html](charts/index.html) draws one bar chart per benchmark from these tables and published results for other machines (M4 Max, MacBook Neo, HPL from [top500-benchmark](https://github.com/geerlingguy/top500-benchmark), `llama-bench` from [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks)), each with its source. Its "Download PNG" buttons save 3840×2160 images in the style of sbc-reviews' charts.
 
 Logs are in `logs/` on the harness machine (not committed). JetKVM screenshots of each run (before, during, after) are not committed.
 
@@ -124,7 +139,7 @@ Logs are in `logs/` on the harness machine (not committed). JetKVM screenshots o
 - **Cinebench single-thread is one pass of the same scene on one core:** 1844 s (30.7 min) here, for 205.85. That's 1.25 times the Pi 5's 165, close to the ratio of their clocks (3.0 GHz against the Pi's stock 2.4).
 - **A window drawing during a run costs a little.** With Activity Monitor's CPU History open (64 graphs updating), Cinebench scored 11163 (`bench-cb-cpux64-20261220-1106`), with passes of 107–108 s. With it closed: 11298, passes of 106 s. The table uses the run with nothing open.
 - **Geekbench uploads.** Geekbench Browser drops results from pre-release hardware and answers with ID 0 ("Pre-Release Hardware Blocked"). Three things say "pre-release" here, and all three are changed: `hw.engineering_sample` (1 unless the kernel boots with `-engineering_sample_hide_status`, which `pack_altra.py` now always passes), `effective-production-status-ap` in `/chosen` (0 in the Apple VM device tree; `sysinfo_altra.cpp` sets 1) and the primary network interface (Geekbench hashes its MAC address into the result's ID; `sysinfo_altra.cpp` marks en0). With only the last two, results still came back as ID 0 (boot 86). With all three, both runs on boot 87 were kept: https://browser.geekbench.com/v7/cpu/1141284 from the GUI (1005 / 23452) and https://browser.geekbench.com/v7/cpu/1141333 from the command line (1007 / 23633, the table's). Boot 86's run, not kept, scored 1007 / 23492 (`bench-gb7-cpu64-20261220-1246`). The 32-CPU result was not kept; its scores come from the log.
-- **Geekbench Metal on the RX 460 asserts in its first workload** (Background Blur): MPSGraph needs Metal heaps (`newHeapWithDescriptor:` returned nil), and `PectinPolaris` has no heaps or textures. The Pi 5's RX 580 fails the same way. ROADMAP, future work: "Metal heaps and textures in PectinPolaris".
+- **Geekbench Metal needed four things from Windfall** before it gave a valid score: heaps, linked visible functions (`MTLLinkedFunctions`, [PR 29](https://github.com/geerlingguy/windfall/pull/29)), overlapping buffers in a shared heap, and MPS's convolution kernel compiled right ([PR 30](https://github.com/geerlingguy/windfall/pull/30)). The first run to finish scored 406 at 110 W with three invalid workloads (`tex580-5`), so that score doesn't count. The valid run peaked at 57 °C and 154 W (`shared-1`). Textures ([PR 24](https://github.com/geerlingguy/windfall/pull/24)) didn't stop it: it failed the same way with and without them (`tex580-2`). Whether a workload uses them wasn't checked. Several Metal devices are present and their order changes between boots, so pick the card by name. The RX 460 hasn't been rerun.
 - **Cinebench draws a blank window.** It picks the RX 460's Metal device for its UI, which can't make textures from an IOSurface. The render is CPU-only, so the score is not affected. ROADMAP has drawing its window as a goal.
 
 ## How to run

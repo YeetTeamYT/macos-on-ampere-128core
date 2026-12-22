@@ -324,7 +324,7 @@ cd /usr/local/malum-gpu/polaris && ./pectin-amdgpu client-run fill.paco --check 
 Then let the card draw the desktop from the next boot on, and boot again:
 
 ```bash
-harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1   # RX 580: add GFX_INIT_ARGS="--power-limit 110"
+harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1   # if the card drops off the bus under load: add GFX_INIT_ARGS="--power-limit 110"
 ```
 
 **It worked if** the desktop is on the card's HDMI port, and `/var/log/malum_polaris.log` on macOS says `WindowServer's renderer runs on the card`. `harness/astra-polaris boot-off` undoes it. [Desktop and GPU notes](#desktop-and-gpu-notes) has the details, and what to do after swapping cards.

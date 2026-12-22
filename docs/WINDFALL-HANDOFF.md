@@ -72,7 +72,7 @@ apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-ac
 
 - Apps' Metal device is compute only, so CoreImage-drawn icons can be blank ([malum/altra-gpu/README.md](../malum/altra-gpu/README.md#known-limits)).
 - The Safari seam on the Geekbench result page is already in WebKit's CPU-painted tiles (boot 89), so it's not a renderer bug.
-- Cinebench's window is blank because `PectinPolaris` can't make textures from an IOSurface. Geekbench Metal asserts because there are no Metal heaps ([BENCHMARKS.md](BENCHMARKS.md#notes)).
+- Cinebench's window is blank because `PectinPolaris` can't make textures from an IOSurface. Geekbench Metal gives a valid score on the RX 580 since Windfall PR 30 ([BENCHMARKS.md](BENCHMARKS.md#notes)).
 
 ## Rules carried over
 
