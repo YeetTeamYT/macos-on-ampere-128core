@@ -7,15 +7,16 @@ Static analysis of the kernelcache that Malum's `extract_ipsw.py` takes from `Un
 
 XNU sets `TCR_EL1` to a constant, `0x000800226511a511`. Its IPS field (bits 34:32) is `0b010`, a 40-bit physical address limit. The Astra's main DRAM starts at `0x80000000000` (44 bits), the GIC and UART at `0x100000000000` and up (45 bits), and ECAM reaches the top of 46 bits. Mapping any of them would raise an address size fault.
 
-The CPU supports 48 bits (`ID_AA64MMFR0_EL1.PARange` = 5). XNU reads that register at this point but tests only the ASID size. Changing IPS to `0b101` (48 bits) takes three edits:
+The CPU supports 48 bits (`ID_AA64MMFR0_EL1.PARange` = 5). XNU reads that register at this point but tests only the ASID size. Changing IPS to `0b101` (48 bits) takes four edits:
 
 | Address | Original | Patched |
 |---|---|---|
 | `0xfffffe0009ed4290` | `f2c00441` (`movk x1, #0x22, lsl #32`) | `f2c004a1` (`movk x1, #0x25, lsl #32`) |
 | `0xfffffe00078a4700` | `0x000800226511a511` | `0x000800256511a511` |
 | `0xfffffe00078a4778` | `0x000800226511a511` | `0x000800256511a511` |
+| `0xfffffe00078a4688` (`pmap_pt_attr_4k`) | `0x0008002265112511` | `0x0008002565112511` |
 
-The two data words matter because the kernel compares `TCR_EL1` with a stored value on address space switches and reloads it if they differ. A scan of all of `__TEXT_EXEC` and every aligned data word found no other copies.
+The data words matter because the kernel compares `TCR_EL1` with a stored value on address space switches and reloads it if they differ. The last one is for processes with 4 KB pages, which only x86_64 programs use here. The first scan looked only for the 16 KB value and missed it, and a CPU that switched to an x86_64 process hung ([ROSETTA.md](ROSETTA.md)). A scan for both page sizes finds these three stored copies and no others.
 
 Booted in `m2-stub1-20261216-181316`: XNU issued an `hvc` from a kernel virtual address, so its MMU was on with its code above `0x80000000000`. Its UART and GIC mappings above `0x100000000000` work too (`m3-vgic1-20261216-202610`).
 
