@@ -242,8 +242,8 @@ Not scheduled.
 
 ### The board's own network port
 
-- [x] The built-in Intel I210 port ([docs/I210.md](docs/I210.md)), with Apple's own `AppleEthernetE1000` driver. **Done in `i210-apple-2`:** macOS lists it as a network service; 30 GB each way, checksums right. Our own driver (`i210-1`) is dropped.
-- [ ] Still to check: boot a payload from the merged code; pull the cable and put it back while macOS runs; boot with `altra_i210=0`.
+- [x] The built-in Intel I210 port ([docs/I210.md](docs/I210.md)). **Done in `i210-apple-2`** with Apple's `AppleEthernetE1000` driver, the owner's choice: 30 GB received at 117 MB/s, and macOS lists the port as a normal network service. Our own driver (`i210-1`) is dropped.
+- [ ] Still to check: a second clean boot; pull the cable and put it back while macOS runs.
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 

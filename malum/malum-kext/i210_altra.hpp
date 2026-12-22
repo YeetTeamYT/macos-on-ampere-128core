@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-/* The Astra's I210 as device 00:02.0 on the emulated bridge in usb_altra.cpp, for Apple's AppleEthernetE1000.dext. */
+/* The Astra's I210 as device 00:02.0 on the emulated PCI bridge in usb_altra.cpp, for Apple's AppleEthernetE1000.dext. */
 
 #include <stdint.h>
 

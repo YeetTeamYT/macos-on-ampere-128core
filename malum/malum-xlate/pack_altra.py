@@ -107,13 +107,12 @@ I210_ARGS = " skmem_drv_buf_seg_size=16384"
 
 
 def bridge_window() -> tuple[int, int]:
-    """The emulated PCI bridge's memory window: the USB controller's 1 MiB, and the I210's next to it if the machine
-    config has that port. The two fill it, so macOS has no room to move either."""
+    """The emulated PCI bridge's memory window: the USB controller's 1 MiB, and the I210's next to it if the
+    machine config has that port. The two fill it, so macOS has no room to move either."""
     if "ETH" not in MACHINE:
         return USB_BAR_PA, USB_BAR_SIZE
-    missing = {"ETH_BAR_PA", "ETH_INTID"} - MACHINE.keys()
-    if missing:
-        raise SystemExit(f"the I210 needs {' and '.join(sorted(missing))} in the machine config: run astra-machine again")
+    if "ETH_INTID" not in MACHINE:
+        raise SystemExit("the machine config has the I210 but no ETH_INTID: run astra-machine again")
     if MACHINE["ETH_INTID"] == MACHINE["USB_INTID"]:
         raise SystemExit("the I210 and the USB controller share an interrupt, which the kext raises by hand for each")
     eth = int(MACHINE["ETH_BAR_PA"], 0)
@@ -145,9 +144,9 @@ def machine_properties() -> list[tuple[str, bytes]]:
           ("malum-gpu-dma-size", u64("GPU_DMA_SIZE"))] if "GPU_DMA_PA" in MACHINE else []) \
       + ([("malum-eth-ecam", u64("ETH_ECAM")), ("malum-eth-smmu", u64("ETH_SMMU")), ("malum-eth-cfg", off("ETH")),
           ("malum-eth-id", u64("ETH_ID")), ("malum-eth-bar", u64("ETH_BAR_PA")),
+          ("malum-eth-intid", struct.pack("<Q", int(MACHINE["ETH_INTID"]))),
           ("malum-eth-bridges", b"".join(struct.pack("<Q", config_offset(b)) for b in MACHINE["ETH_BRIDGES"].split(",")))]
-         if "ETH" in MACHINE else []) \
-      + ([("malum-eth-intid", struct.pack("<Q", int(MACHINE["ETH_INTID"])))] if "ETH_INTID" in MACHINE else [])
+         if "ETH" in MACHINE else [])
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
@@ -325,8 +324,7 @@ def add_cpu_nodes(dt: DeviceTree, cpus: int) -> None:
 
 
 def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int) -> None:
-    """Make the stock PCI bridge node lead to the USB controller, and to the I210 port. The kext emulates
-    their config space."""
+    """Make the stock PCI bridge node lead to the USB controller and the I210. The kext emulates its config space."""
     arm_io = "/device-tree/arm-io"
     pcie = arm_io + "/pcie"
     window_pa, window_size = bridge_window()

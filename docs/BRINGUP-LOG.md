@@ -8,10 +8,10 @@ The five steps of the earlier handoff are done (rows `m15-13` to `m15-18` below)
 
 ### State of the machine
 
-- The Astra is in Linux, with the RX 580 back on `amdgpu`. Unbind it before the next macOS boot.
+- The Astra is powered off since 2026-12-22, 3:27 PM Central, so the owner can move the RX 580 to a Pi. The RX 580's boot job is still on in macOS; run `harness/astra-polaris boot-off` if the card stays out. A macOS boot without the card is untested. With a card in and Linux up, unbind it from `amdgpu` before booting macOS.
 - `build/efi` and macOS have Windfall 19ae058. `build/efi` is `shared-2`'s payload, with the I210 driver and Rosetta on; the one before it (`sync3-7`, Windfall 9a44558) is in `build/efi-prev-shared`, and M15's own in `build/efi-prev-m15`. Rosetta's runtime is parked in `/var/root/rosetta-off`. The payload and build with Windfall's `metal-textures` (62f1eb3) are in `build/efi-textures-62f1eb3` and `build/polaris-62f1eb3`; that payload trusts the 9a44558 plug-in too. Older rollback: `build/efi-prev-b7d5fc9` and `build/polaris-prev-b7d5fc9`.
 - **Power limit: removed** on 2026-12-22, on the owner's decision. `/usr/local/malum-gpu/polaris/boot.env` on macOS has `GFX_INIT_ARGS=--tiling gpu.rec`, and the card's start log in `shared-1-20261222-133018` has no `package power limit` line. If the card drops again, the fallback is `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1 GFX_INIT_ARGS="--power-limit 110 --tiling gpu.rec"`. Editing `boot.env` at the first serial prompt is too late for that boot (`m15-19`).
-- **Network:** Linux uses the onboard I210 (`ASTRA_HOST` in `harness/altra.env`) as well as the USB adapter; macOS too, since `i210-apple-2`: `en1` at the same address as Linux on that port, and the USB adapter (`astra-macos`). Payloads built without `ETH` in `machines/astra.conf` have only the adapter.
+- **Network:** Linux uses the onboard I210 (`ASTRA_HOST` in `harness/altra.env`) as well as the USB adapter; macOS too, since `i210-apple-2`: `en1`, whose DHCP address can change, and the USB adapter (`astra-macos`). Payloads built without `ETH` in `machines/astra.conf` have only the adapter. macOS still has the unused job `local.malum.igb0-dhcp` from our dropped driver; remove it.
 - After a UEFI crash the harness stops logging and power-cycles; if macOS then comes up, the harness cuts its power about 10 minutes later, when Linux hasn't answered. In `m15-18` that came just after the tests. Check `astra-cycle`'s output for `result: 1` before starting a long run.
 - macOS stamps the card's start log with the previous boot's time, because network time comes later.
 
@@ -25,18 +25,18 @@ The five steps of the earlier handoff are done (rows `m15-13` to `m15-18` below)
 
 1. Find why Qwen4's first `-nopo 1` run after the boot was 13% slower at pp512 than the same run later (`shared-1-20261222-133018`: 71.54 and 81.17).
 2. Windfall: `newBufferWithBytesNoCopy` hashes writable client memory before each commit, about 30% of a Qwen4 prompt when experts are copied to the card. It also needs as much free VRAM as the read is long, which stopped `llama-perplexity` at `-ncmoe 33`.
-3. The I210 works with Apple's driver ([I210.md](I210.md#left-to-check)). Left: boot a payload from the merged code, pull its cable while macOS runs, and boot with `altra_i210=0`. In macOS, `/Library/LaunchDaemons/local.malum.igb0-dhcp.plist` is left over from our own driver and can go.
+3. The I210 port works with Apple's driver ([I210.md](I210.md)). Left: a second clean boot, and pulling the cable while macOS runs.
 
-## Built-in Intel I210 Ethernet port (since `i210-1`)
+## Built-in Intel I210 Ethernet port (since `i210-apple-2`)
 
-macOS can use the motherboard's own gigabit port, with Apple's `AppleEthernetE1000.dext` since `i210-apple-2`. The design is in [I210.md](I210.md); in short:
+macOS can use the motherboard's own gigabit port, without a USB adapter, through Apple's `AppleEthernetE1000.dext`. The design is in [I210.md](I210.md); in short:
 
-- **Finding the card:** `harness/astra-machine` records the port in `machines/astra.conf` (`ETH_*`), and the kext lists it next to the USB controller on the emulated PCI bridge.
-- **Interrupts:** none from PCIe reaches XNU ([HARDWARE.md](HARDWARE.md), question 8), so the kext raises a spare one, 149, by hand. The card's own, 148, is the USB controller's too.
-- **Memory:** `skmem_drv_buf_seg_size=16384` in the boot arguments, which the packer adds. Without it the card probably writes received frames to the wrong pages (`i210-apple-1`).
-- **In macOS:** `en1`, an ordinary network service. No setup job.
-- **Speed:** 117.0 MB/s in; 70.3 MB/s out in small writes, 117.5 in 1 MB writes. The USB adapter's 20 MB/s limit doesn't apply.
-- **Our own driver** (`i210-1`) worked and is dropped, so there is one less driver to maintain: closed PR 76.
+- **Finding the card:** `harness/astra-machine` records the port in `machines/astra.conf` (`ETH_*`), and `astra-pack` puts it in the device tree. Our kext lists it on the emulated PCI bridge, next to the USB controller, if the card's ID and BAR match. The BAR is the one UEFI sets (`0x11200000`), read from Linux's kernel log, because Linux moves it (`0x11500000`).
+- **Interrupts:** no PCIe interrupt reaches XNU ([HARDWARE.md](HARDWARE.md), question 8), so the kext raises a spare one (149) by hand: every 0.25 ms while frames flow, otherwise every 10 ms. `kernel_task` takes about 13% of a CPU idle and 1.5 CPUs at full speed, the driver up to 0.9 more.
+- **Memory:** there is no IOMMU for macOS here, so the boot argument `skmem_drv_buf_seg_size=16384` keeps each packet buffer segment in one page. Without it, `i210-apple-1` panicked.
+- **In macOS:** the port is `en1`, a normal network service that needs no setup.
+- **Speed:** 117.0 MB/s in over 30 GB, checksums equal; out 117.5 MB/s in 1 MB writes, 70.3 in small ones. The USB adapter's 20 MB/s limit doesn't apply to this port.
+- **Our own driver** (`igb0`, `i210-1`) worked too. The owner chose Apple's instead; the code stays on the branch `i210-ethernet`.
 
 ## Boots
 
