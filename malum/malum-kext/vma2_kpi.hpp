@@ -239,6 +239,10 @@ ravyn::IOReturn kpi_IOService_registerInterrupt(ravyn::IOService *self, int sour
 ravyn::IOReturn kpi_IOService_enableInterrupt(ravyn::IOService *self, int source);
 ravyn::IOReturn kpi_IOService_disableInterrupt(ravyn::IOService *self, int source);
 ravyn::IOReturn kpi_IOService_unregisterInterrupt(ravyn::IOService *self, int source);
+/* The boot device tree: 0 is success; a null search point is the root (xnu pexpert/device_tree.h) */
+int kpi_SecureDTLookupEntry(const void *search_point, const char *path, const void **entry);
+int kpi_SecureDTGetProperty(const void *entry, const char *name, const void **value, unsigned int *size);
+const ravyn::OSObject *kpi_IORegistryEntry_getProperty(const void *self, const char *key);
 char *kpi_PE_boot_args(void);
 int kpi_PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_len);
 void kpi_clock_get_uptime(uint64_t *result);
@@ -427,6 +431,7 @@ uint32_t kpi_IOSurface_getHeight(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerRow(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerElement(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getPixelFormat(const ravyn::IOSurface *surf);
+uint32_t kpi_IOSurface_getUnlockSeed(const ravyn::IOSurface *surf);
 /* Returns a retained object (caller releases) or null. */
 ravyn::OSObject *kpi_IOSurface_copyValue(const ravyn::IOSurface *surf, const char *key, uint32_t *err);
 /* Fills an IOSurfaceColorAndSpatialKeysStruct (private layout); *size is in/out. */
