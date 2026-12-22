@@ -66,7 +66,7 @@ The scripts and boots below have all run on the Astra, but nobody has followed t
 - **The machine:** An Ampere Altra or Altra Max with UEFI, Secure Boot off. Only the Thelio Astra has been tested; [docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10) lists what another one must have. macOS gets 256 GiB of RAM unless you pass `--ram=GIB` to `astra-pack` (8 or more).
 - **A drive for Linux:** With Ubuntu 26.04 for arm64. It builds everything, holds the loader and is the way back after a failed boot. The macOS image alone is 25.6 GB and gets unpacked beside it; allow 100 GB.
 - **A second NVMe for macOS:** 500 GB or more (the partitions take 415 GiB). **The scripts erase all of it.** One drive for both won't do: `astra-install` writes a new partition table, the setup expects fixed partition numbers, and the scripts refuse a drive that Linux uses.
-- **A USB network adapter:** With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. SSH, and so the desktop setup, needs it. The board's I210 port works too, once set up over this adapter: see [Built-in Intel I210 Ethernet port](#built-in-intel-i210-ethernet-port). There is no driver for its Broadcom ports.
+- **A USB network adapter:** With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. SSH, and so the desktop setup, needs it. The board's I210 port works too, with Apple's driver, but the first setup was only done over this adapter: see [Built-in Intel I210 Ethernet port](#built-in-intel-i210-ethernet-port). There is no driver for its Broadcom ports.
 - **A serial console and power control:** The Astra's BMC does both. For other ways, see [Without this BMC](#without-this-bmc).
 - **Your computer:** Linux, on the same network as the Astra and its BMC. It must be a second computer, because the Astra reboots during the steps. Ours is a Raspberry Pi 5. A Mac hasn't been tried; see [Your computer](#your-computer).
 - **The macOS restore image:** `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25.6 GB, from Apple (step 5). No other version works: the patches are addresses in this kernel.
@@ -415,7 +415,7 @@ GGML_METAL_MUL_MM_GCN=1 \
 
 ## Built-in Intel I210 Ethernet port
 
-macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapter, or beside it. Our kext has a driver for it, off until the machine config names the port.
+macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapter, or beside it. Apple's driver runs it, and macOS sees it as a normal Ethernet adapter. It is off until the machine config names the port; `machines/astra.conf` in this repo does.
 
 1. In the Astra's Linux, find the port. Ours is `0003:05:00.0`:
 
@@ -427,19 +427,10 @@ macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapte
    ```bash
    harness/astra-machine astra 51IF300SFQH1 0003:04:00.0 0004:01:00.0 0003:05:00.0
    ```
-3. With macOS up, install the job that gets an address by DHCP. Once is enough:
 
-   ```bash
-   ssh root@astra-macos sh -s < malum/altra-setup/igb0-dhcp.sh
-   ```
+**It worked if** System Settings > Network lists "Ethernet Adapter (en1)" with an address, or `ssh root@astra-macos ipconfig getifaddr en1` prints one. That address differs from the USB adapter's, so change `HostName` in `~/.ssh/config` if you unplug the adapter.
 
-**It worked if** `ssh root@astra-macos ipconfig getifaddr igb0` prints an address about 15 s later. That address differs from the USB adapter's, so change `HostName` in `~/.ssh/config` if you unplug the adapter.
-
-It moved 30 GB each way at about 115 MB/s without an error, where the USB adapter has to stay at 20 MB/s for large downloads. The driver polls, because no PCIe interrupt reaches macOS here, so it costs CPU time: 12% of one CPU idle, up to 174% at full speed.
-
-The port is `igb0` in `ifconfig`; System Settings doesn't list it. The boot argument `altra_i210=0` turns the driver off. How it works and what was tested: [docs/I210.md](docs/I210.md).
-
-**Apple's own driver** works on this port too. Add `--apple-i210` to the `harness/astra-pack` command and skip step 3: the port is then `en1` and macOS gets it an address and lists it in System Settings by itself. It receives as fast as ours, but sends more slowly when a program writes in small pieces (70 against 114 MB/s). It has had one clean boot so far, so ours is still the default. Numbers and limits: [docs/I210.md](docs/I210.md#apples-own-driver).
+It received 30 GB at 117 MB/s without an error, where the USB adapter has to stay at 20 MB/s for large downloads. Sending reaches the same speed, but only about 70 MB/s when a program writes in small pieces. It has had one clean boot so far, and pulling the cable is untested. The boot argument `altra_i210=0` hides the port. How it works and what was tested: [docs/I210.md](docs/I210.md).
 
 ## Test loop
 

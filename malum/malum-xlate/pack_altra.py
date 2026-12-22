@@ -103,22 +103,22 @@ def config_offset(bdf: str) -> int:
 
 # XNU asks for one physical range per segment of packet buffers and does not check that it covers the segment. An IOMMU
 # would make it contiguous; without one, a segment must be a single page, or the card writes into other memory.
-APPLE_I210_ARGS = " skmem_drv_buf_seg_size=16384"
+I210_ARGS = " skmem_drv_buf_seg_size=16384"
 
 
-def bridge_window(apple_i210: bool) -> tuple[int, int]:
-    """The emulated PCI bridge's memory window: the USB controller's 1 MiB, with --apple-i210 also the I210's next to it.
-    The two fill it, so macOS has no room to move either."""
-    if not apple_i210:
+def bridge_window() -> tuple[int, int]:
+    """The emulated PCI bridge's memory window: the USB controller's 1 MiB, and the I210's next to it if the
+    machine config has that port. The two fill it, so macOS has no room to move either."""
+    if "ETH" not in MACHINE:
         return USB_BAR_PA, USB_BAR_SIZE
-    missing = {"ETH_BAR_PA", "ETH_INTID"} - MACHINE.keys()
-    if missing:
-        raise SystemExit(f"--apple-i210 needs {' and '.join(sorted(missing))} in the machine config: run astra-machine again")
+    if "ETH_INTID" not in MACHINE:
+        raise SystemExit("the machine config has the I210 but no ETH_INTID: run astra-machine again")
     if MACHINE["ETH_INTID"] == MACHINE["USB_INTID"]:
         raise SystemExit("the I210 and the USB controller share an interrupt, which the kext raises by hand for each")
     eth = int(MACHINE["ETH_BAR_PA"], 0)
     if eth % USB_BAR_SIZE or abs(eth - USB_BAR_PA) != USB_BAR_SIZE:
-        raise SystemExit(f"the I210's BAR at {eth:#x} is not next to the USB controller's at {USB_BAR_PA:#x}")
+        raise SystemExit(f"the I210's BAR at {eth:#x} is not next to the USB controller's at {USB_BAR_PA:#x}: "
+                         "run astra-machine without the network port")
     return min(eth, USB_BAR_PA), 2 * USB_BAR_SIZE
 
 
@@ -144,9 +144,9 @@ def machine_properties() -> list[tuple[str, bytes]]:
           ("malum-gpu-dma-size", u64("GPU_DMA_SIZE"))] if "GPU_DMA_PA" in MACHINE else []) \
       + ([("malum-eth-ecam", u64("ETH_ECAM")), ("malum-eth-smmu", u64("ETH_SMMU")), ("malum-eth-cfg", off("ETH")),
           ("malum-eth-id", u64("ETH_ID")), ("malum-eth-bar", u64("ETH_BAR_PA")),
+          ("malum-eth-intid", struct.pack("<Q", int(MACHINE["ETH_INTID"]))),
           ("malum-eth-bridges", b"".join(struct.pack("<Q", config_offset(b)) for b in MACHINE["ETH_BRIDGES"].split(",")))]
-         if "ETH" in MACHINE else []) \
-      + ([("malum-eth-intid", struct.pack("<Q", int(MACHINE["ETH_INTID"])))] if "ETH_INTID" in MACHINE else [])
+         if "ETH" in MACHINE else [])
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
@@ -323,11 +323,11 @@ def add_cpu_nodes(dt: DeviceTree, cpus: int) -> None:
         dt.set_u32(path, "AAPL,phandle", phandle)
 
 
-def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int, apple_i210: bool = False) -> None:
-    """Make the stock PCI bridge node lead to the USB controller, and to the I210 for Apple's driver. The kext emulates its config space."""
+def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int) -> None:
+    """Make the stock PCI bridge node lead to the USB controller and the I210. The kext emulates its config space."""
     arm_io = "/device-tree/arm-io"
     pcie = arm_io + "/pcie"
-    window_pa, window_size = bridge_window(apple_i210)
+    window_pa, window_size = bridge_window()
     if msi_frame_pa % MSI_SIZE:
         raise ValueError(f"MSI frame at {msi_frame_pa:#x} is not page-aligned")
     dt.set(arm_io, "ranges", dt.get(arm_io, "ranges") + struct.pack(
@@ -342,8 +342,7 @@ def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int, apple_i210: bool = False) 
 
 
 def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: str = "", cpus: int = 1,
-                     mem_size: int = MEM_SIZE, msi_frame_pa: int = 0, desktop: bool = False,
-                     apple_i210: bool = False) -> bytes:
+                     mem_size: int = MEM_SIZE, msi_frame_pa: int = 0, desktop: bool = False) -> bytes:
     dt = DeviceTree(stock)
     dt.resolve_placeholders()
     managed = mem_size - FB_SIZE
@@ -356,7 +355,7 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
     dt.put(chosen, "random-seed", os.urandom(256))
     dt.put(chosen, "protected-data-access", bytes(4))
     dt.put(chosen, "sepfw-load-at-boot", bytes(4))
-    for name, value in machine_properties() + ([("malum-eth-apple", struct.pack("<Q", 1))] if apple_i210 else []):
+    for name, value in machine_properties():
         dt.put(chosen, name, value)
     # No SEP or iSC container here. IOKit treats a present property as true even when it is zero.
     dt.nodes["/device-tree/defaults"].pop("has-xart", None)
@@ -406,7 +405,7 @@ def build_devicetree(stock: bytes, tc_size: int, rd_size: int = 0, root_uuid: st
         dt.children[arm_io].remove(f"{arm_io}/{name}")
         del dt.nodes[f"{arm_io}/{name}"]
     if msi_frame_pa:
-        add_usb_bridge(dt, msi_frame_pa, apple_i210)
+        add_usb_bridge(dt, msi_frame_pa)
     else:
         dt.children[arm_io].remove(f"{arm_io}/pcie")
         del dt.nodes[f"{arm_io}/pcie"]
@@ -503,8 +502,6 @@ def main() -> None:
     ap.add_argument("--usb-layout", type=Path, default=Path("build/malum-kext/apple_usb.json"),
                     help="written by build_malum_kext.py --altra")
     ap.add_argument("--desktop", action="store_true", help="a display for WindowServer on the UEFI screen")
-    ap.add_argument("--apple-i210", action="store_true",
-                    help="experimental: Apple's driver for the I210 port instead of ours (docs/I210.md)")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
                     help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
@@ -512,8 +509,6 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
     mem_size = ram_size(args.ram)
-    if args.apple_i210 and args.no_usb:
-        ap.error("--apple-i210 needs the USB controller's PCI bridge, which --no-usb removes")
 
     tc = external_trustcache([p.read_bytes() for p in args.trustcache],
                              [cdhash(s) for p in args.trust_binary for s in slices(p.read_bytes())])
@@ -524,9 +519,9 @@ def main() -> None:
                  else MACOS_VOLUME_UUID if args.macos else "")
     frame_va = int(json.loads(args.usb_layout.read_text())["msi_frame_va"], 0)
     dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size,
-                          0 if args.no_usb else KC_PA + frame_va - VMA2_VIRT_BASE, args.desktop, args.apple_i210)
+                          0 if args.no_usb else KC_PA + frame_va - VMA2_VIRT_BASE, args.desktop)
     extra_args = args.extra_args + (" altra_desktop=1" if args.desktop else "")
-    extra_args += APPLE_I210_ARGS if args.apple_i210 else ""
+    extra_args += I210_ARGS if "ETH" in MACHINE and not args.no_usb else ""
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),

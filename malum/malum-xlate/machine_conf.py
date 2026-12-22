@@ -179,7 +179,7 @@ def gpu_bars(dev: str) -> dict[str, int]:
             "GPU_ROM_PA": rom[0], "GPU_ROM_SIZE": rom[1] - rom[0] + 1}
 
 
-I210_ID = 0x15338086  # the only Ethernet chip with a driver, malum-kext/eth_i210_altra.cpp
+I210_ID = 0x15338086  # the only Ethernet chip malum-kext/i210_pci_altra.cpp lists
 
 
 def bridges_above(dev: str) -> list[str]:
@@ -264,7 +264,7 @@ def spare_intid(routes: dict[tuple[int, int], int], pins: set[tuple[int, int]], 
     used = {routes[p] for p in pins if p in routes} | taken
     free = sorted(set(routes.values()) - used)
     if not free:
-        sys.exit("this PCI segment has no spare interrupt line for the network port; --apple-i210 needs its own")
+        sys.exit("this PCI segment has no spare interrupt line for the network port")
     return free[0]
 
 
@@ -350,7 +350,7 @@ def main() -> None:
         if seg not in ecam or seg not in smmu:
             sys.exit(f"segment {seg} has no ECAM or SMMUv3 in ACPI")
         if not 1 <= len(bridges) <= 4:
-            sys.exit(f"{args.ethernet} has {len(bridges)} PCI bridges above it; the driver handles 1 to 4")
+            sys.exit(f"{args.ethernet} has {len(bridges)} PCI bridges above it; the kext handles 1 to 4")
         v.update({"ETH": args.ethernet, "ETH_ID": I210_ID, "ETH_ECAM": ecam[seg], "ETH_SMMU": smmu[seg],
                   "ETH_BAR_PA": firmware_bar0(args.ethernet, kernel_log()), "ETH_BRIDGES": ",".join(bridges),
                   "ETH_INTID": ethernet_intid(args.ethernet)})
