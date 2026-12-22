@@ -20,7 +20,8 @@
 #            AC_PECTIN_SYNC=1. A switch loses what the old renderer drew and WindowServer keeps (icons, glyphs).
 #   boot     From the next boot on: start the card at boot (local.malum-polaris, after install), its HDMI mode, then
 #            WindowServer's renderer on it, before WindowServer meets any other; llvmpipe's if the card fails. KEY=VALUE
-#            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1. boot-off: llvmpipe at boot again.
+#            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1; GFX_INIT_ARGS="--power-limit 110"
+#            goes to pectin-amdgpu gfx-init instead. boot-off: llvmpipe at boot again.
 source "$(dirname "$0")/lib.sh"
 mac="${MACOS_HOST:-root@astra-macos}"
 out="$REPO_DIR/build/polaris"
@@ -122,7 +123,7 @@ PLIST
     echo "from the next boot on llvmpipe draws the desktop until astra-polaris start and desktop"
     ;;
   *)
-    sed -n 3,21p "$0" >&2
+    sed -n 3,22p "$0" >&2
     exit 1
     ;;
 esac
