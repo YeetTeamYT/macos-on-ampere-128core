@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | crashed (RX 580) | `bench-gb7-gpu-rx460-20261220-0906`, `tex580-2-20261222-082508` |
+| Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | **4682** (RX 580, no power limit) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)) |
 
 ### Same machine under Linux
 
@@ -103,6 +103,8 @@ The RX 580 with the 110 W limit against no limit:
 
 Last column: GCN kernel, `llama-bench`'s default flash attention, memory clock left to DPM, 3 repetitions, started at 43 °C and 50 °C, llama.cpp 3e09b63, Windfall 9a44558. At the wall the runs took roughly 297–370 W, against about 153 W with macOS idle before them. Those are read off a graph of an outlet that may feed more than the Astra.
 
+Windfall 19ae058 (PR 30) runs at the same speed: pp512 424.70 ± 0.84, pp4096 204.15 ± 0.89, tg128 62.40 ± 0.07, pp4096 + tg128 187.86 ± 0.15, at up to 72 °C and 157 W, with the other settings unchanged (`shared-1-20261222-133018`).
+
 The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-22, from the "macOS on Pi 5" project: Windfall ed6dccc, llama.cpp 0e66caddc, tokens per second. The charts use the last column:
 
 | Model | Test | Stock kernel, flash attention off | GCN kernel, flash attention off | GCN kernel, flash attention on |
@@ -137,7 +139,7 @@ Logs are in `logs/` on the harness machine (not committed). JetKVM screenshots o
 - **Cinebench single-thread is one pass of the same scene on one core:** 1844 s (30.7 min) here, for 205.85. That's 1.25 times the Pi 5's 165, close to the ratio of their clocks (3.0 GHz against the Pi's stock 2.4).
 - **A window drawing during a run costs a little.** With Activity Monitor's CPU History open (64 graphs updating), Cinebench scored 11163 (`bench-cb-cpux64-20261220-1106`), with passes of 107–108 s. With it closed: 11298, passes of 106 s. The table uses the run with nothing open.
 - **Geekbench uploads.** Geekbench Browser drops results from pre-release hardware and answers with ID 0 ("Pre-Release Hardware Blocked"). Three things say "pre-release" here, and all three are changed: `hw.engineering_sample` (1 unless the kernel boots with `-engineering_sample_hide_status`, which `pack_altra.py` now always passes), `effective-production-status-ap` in `/chosen` (0 in the Apple VM device tree; `sysinfo_altra.cpp` sets 1) and the primary network interface (Geekbench hashes its MAC address into the result's ID; `sysinfo_altra.cpp` marks en0). With only the last two, results still came back as ID 0 (boot 86). With all three, both runs on boot 87 were kept: https://browser.geekbench.com/v7/cpu/1141284 from the GUI (1005 / 23452) and https://browser.geekbench.com/v7/cpu/1141333 from the command line (1007 / 23633, the table's). Boot 86's run, not kept, scored 1007 / 23492 (`bench-gb7-cpu64-20261220-1246`). The 32-CPU result was not kept; its scores come from the log.
-- **Geekbench Metal crashes in its first workload** (Background Blur). On 2026-12-20 it stopped at a missing heap (`newHeapWithDescriptor:` returned nil), on the Astra's RX 460 and the Pi 5's RX 580. With Windfall's heaps it gets past that and stops at `calls visible function postfixPrimary_f, which the pipeline does not link (MTLLinkedFunctions)`, in MPS's `ndArrayConvolution2DAMD_NHWC`. The message is the same with textures (Windfall 62f1eb3) and without (9a44558), so textures aren't what stops it now; whether a later step needs them is unknown (`tex580-2`, RX 580). ROADMAP, future work: "Metal heaps and textures in PectinPolaris".
+- **Geekbench Metal needed four things from Windfall** before it gave a valid score: heaps, linked visible functions (`MTLLinkedFunctions`, [PR 29](https://github.com/geerlingguy/windfall/pull/29)), overlapping buffers in a shared heap, and MPS's convolution kernel compiled right ([PR 30](https://github.com/geerlingguy/windfall/pull/30)). The first run to finish scored 406 at 110 W with three invalid workloads (`tex580-5`), so that score doesn't count. The valid run peaked at 57 °C and 154 W (`shared-1`). Textures ([PR 24](https://github.com/geerlingguy/windfall/pull/24)) didn't stop it: it failed the same way with and without them (`tex580-2`). Whether a workload uses them wasn't checked. Several Metal devices are present and their order changes between boots, so pick the card by name. The RX 460 hasn't been rerun.
 - **Cinebench draws a blank window.** It picks the RX 460's Metal device for its UI, which can't make textures from an IOSurface. The render is CPU-only, so the score is not affected. ROADMAP has drawing its window as a goal.
 
 ## How to run
