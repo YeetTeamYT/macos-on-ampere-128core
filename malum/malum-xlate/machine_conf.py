@@ -187,6 +187,14 @@ def bridges_above(dev: str) -> list[str]:
     return [p for p in path[:-1] if re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", p)]
 
 
+def firmware_bar0(bdf: str, log: str) -> int:
+    """BAR 0 as UEFI set it, which is what macOS finds: Linux may move it, and sysfs shows only the new place."""
+    m = re.search(re.escape(bdf) + r": (?:BAR 0|reg 0x10:) \[mem (0x[0-9a-f]+)-0x[0-9a-f]+(?: 64bit)?\](?!: assigned)", log)
+    if not m:
+        sys.exit(f"the kernel log has no line with the BAR 0 UEFI gave {bdf} (log rotated?): reboot Linux and run this again")
+    return int(m[1], 16)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("name")
@@ -258,7 +266,7 @@ def main() -> None:
         if not 1 <= len(bridges) <= 4:
             sys.exit(f"{args.ethernet} has {len(bridges)} PCI bridges above it; the driver handles 1 to 4")
         v.update({"ETH": args.ethernet, "ETH_ID": I210_ID, "ETH_ECAM": ecam[seg], "ETH_SMMU": smmu[seg],
-                  "ETH_BAR_PA": int(read(eth + "/resource").split()[0], 16), "ETH_BRIDGES": ",".join(bridges)})
+                  "ETH_BAR_PA": firmware_bar0(args.ethernet, kernel_log()), "ETH_BRIDGES": ",".join(bridges)})
 
     print(f"# {args.name}: written by machine_conf.py on {datetime.date.today()} from ACPI, sysfs and the kernel log")
     for key, val in v.items():

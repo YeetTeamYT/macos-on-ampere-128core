@@ -68,6 +68,15 @@ class TestMachine(unittest.TestCase):
         with mock.patch("os.path.realpath", return_value=path):
             self.assertEqual(machine_conf.bridges_above("x"), ["0003:00:05.0"])
 
+    def test_bar_is_firmwares_not_linuxs(self) -> None:
+        import machine_conf
+        other = "kernel: pci 0003:04:00.0: BAR 0 [mem 0x11300000-0x11307fff 64bit]\n"
+        moved = "kernel: pci 0003:05:00.0: BAR 0 [mem 0x11500000-0x1157ffff]: assigned\n"
+        first = "kernel: pci 0003:05:00.0: BAR 0 [mem 0x11200000-0x1127ffff]\n"
+        self.assertEqual(machine_conf.firmware_bar0("0003:05:00.0", other + first + moved), 0x11200000)
+        with self.assertRaisesRegex(SystemExit, "no line with the BAR 0 UEFI gave 0003:05:00.0"):
+            machine_conf.firmware_bar0("0003:05:00.0", other + moved)
+
 
 class TestKernelPatches(unittest.TestCase):
     def test_only_ips_changes(self) -> None:
