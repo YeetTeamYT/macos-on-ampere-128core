@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: MIT */
+#include <stdio.h>
+#include <string.h>
+#include "rosetta_timebase.h"
+
+static uint32_t page[4096], want[4096];
+static const uint32_t check[] = {0xd53be008u, 0x5286c009u, 0x72a02dc9u, 0xeb09011fu, 0x54000101u};
+static const uint32_t scale[] = {0xd53be056u, 0x14000004u, 0xd53cfad6u, 0x14000002u, 0xd53be0d6u,
+                                 0xd2800fb7u, 0x9b177ed6u, 0xb201f3f7u, 0xf2955577u};
+static int failed;
+
+static void expect(const char *name, uint64_t hz, uint32_t at) {
+    uint32_t got = rosetta_timebase_fix(page, hz);
+    int ok = got == at && memcmp(page, want, sizeof page) == 0;
+    printf("%s: %s\n", name, ok ? "ok" : "FAIL");
+    failed |= !ok;
+}
+
+static void load(uint32_t off, const uint32_t *w, size_t n) {
+    memset(page, 0, sizeof page);
+    memcpy(page + off / 4, w, n);
+    memcpy(want, page, sizeof page);
+}
+
+int main(void) {
+    load(0x1880, check, sizeof check);
+    expect("check at 24 MHz", 24000000, 0);
+    expect("check at a frequency with no whole multiplier", 26000000, 0);
+    want[0x1884 / 4] = 0x528f0809u; /* mov w9, #0x7840 */
+    want[0x1888 / 4] = 0x72a02fa9u; /* movk w9, #0x17d, lsl #16 */
+    expect("check at 25 MHz", 25000000, 0x1884);
+    expect("check again", 25000000, 0);
+    load(0x1350, scale, sizeof scale);
+    expect("scale at 24 MHz", 24000000, 0);
+    want[0x1364 / 4] = 0xd2800f17u; /* mov x23, #0x78 */
+    expect("scale at 25 MHz", 25000000, 0x1364);
+    expect("scale again", 25000000, 0);
+    load(0x1350, scale, sizeof scale);
+    page[0x1360 / 4] = want[0x1360 / 4] = 0xd53be056u; /* the shim's own rewrite of CNTVCTSS_EL0 */
+    want[0x1364 / 4] = 0xd2800f17u;
+    expect("scale after the shim's rewrite", 25000000, 0x1364);
+    load(0x1884, check, sizeof check);
+    expect("check at another offset", 25000000, 0);
+    load(0x1880, check, sizeof check);
+    page[0x188c / 4] = want[0x188c / 4] = 0;
+    expect("check with other code after it", 25000000, 0);
+    puts(failed ? "FAIL" : "PASS");
+    return failed;
+}
