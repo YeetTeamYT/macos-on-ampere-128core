@@ -1,6 +1,6 @@
 --- !tapi-tbd
 # SPDX-License-Identifier: MIT
-# The libSystem functions disk.c, mem.c and wake.c call, so they link without Apple's SDK.
+# The libSystem functions disk.c, mem.c, wake.c and cputicks.c call, so they link without Apple's SDK.
 tbd-version: 4
 targets: [ arm64-macos ]
 install-name: '/usr/lib/libSystem.B.dylib'
@@ -8,5 +8,6 @@ exports:
   - targets: [ arm64-macos ]
     symbols: [ ___stderrp, _printf, _fprintf, _fwrite, _puts, _putchar, _fflush, _atoi, _atof, _strtoull, _strcmp, _memset, _memcpy, _bzero,
                _posix_memalign, _free, _exit, _open, _close, _pread, _pwrite, _read, _write, _pipe, _fcntl, ___error, _strerror,
-               _pthread_create, _pthread_join, _clock_gettime_nsec_np, ___stack_chk_fail, ___stack_chk_guard ]
+               _pthread_create, _pthread_join, _clock_gettime_nsec_np, ___stdoutp, _usleep, _mach_host_self,
+               _mach_task_self_, _host_processor_info, _vm_deallocate, ___stack_chk_fail, ___stack_chk_guard ]
 ...

@@ -2,7 +2,7 @@
 
 Not working yet. On Malum `4c51467`, every x86_64 exec hung with Apple's runtime and the cryptex installed (`sync2-1`..`3` in [BRINGUP-LOG.md](BRINGUP-LOG.md)). `malum/` is now at `f67b762`, which adds the two boot arguments this plan needs. Nothing here has run on the Astra yet.
 
-The steps are Cam396's, from [ProjectMalum #44](https://github.com/Cam396/ProjectMalum/issues/44#issuecomment-7932985408), as [ROADMAP.md](../ROADMAP.md) on `m15-llama` summarizes them.
+The steps are Cam396's, from [ProjectMalum #44](https://github.com/Cam396/ProjectMalum/issues/44#issuecomment-7932985408).
 
 | Boot argument | Default | What it does |
 |---|---|---|
@@ -25,22 +25,26 @@ harness/astra-cycle sync3-1 build/efi
 
 ## The Rosetta boots
 
-The payload needs the exec gate, or x86_64 programs fail with "Bad CPU type". Log in over the serial console: the network went down with the xHCI before.
-
-| Boot | Extra boot arguments | If `arch -x86_64 /usr/bin/true` exits 0 |
-|---|---|---|
-| `sync3-2` | `malum_flagm_patch=0` | The hang was fixed between `4c51467` and `f67b762`, outside the vector path. Boot with the default to test that path |
-| `sync3-3` | `malum_flagm_patch=0 malum_rosetta_cpu=63` | Something about CPU 3 was the cause |
-| `sync3-4` | the arguments of `sync3-3` | Not expected to: run `cpuload` during the hang, to see whether the bound CPU still ticks |
+The payload needs the exec gate, or x86_64 programs fail with "Bad CPU type". Work over the serial console: the network went down with the xHCI before.
 
 ```bash
 MALUM_EL2_ROSETTA_AIDR=1 harness/astra-pack --macos --desktop --extra-args="malum_flagm_patch=0"
 ```
 
-1. Build `malum/tests/pi/cpuload.c` for arm64 and copy it over before the runtime goes back.
-2. After login, move the runtime from `/var/root/rosetta-off` back to `/Library/Apple/usr/libexec/oah`. Check what is in `rosetta-off` first: how it was moved isn't recorded.
-3. Run `arch -x86_64 /usr/bin/true` in the background. macOS may start x86_64 services of its own as soon as the runtime is back, and in `sync2-2` those hung `ps` and `killall`.
-4. If it hangs, run `cpuload 3` a few times. The bound CPU at 100% means a thread spins there; at 0%, the thread is not being run.
-5. Move the runtime back to `/var/root/rosetta-off` and `sync` before the power cycle. Otherwise the next boot hangs at login.
+One boot each, stopping at the first that works:
+
+| Extra boot arguments | If `arch -x86_64 /usr/bin/true` exits 0 |
+|---|---|
+| `malum_flagm_patch=0` | CPU 3 and the binding are fine. Boot with the default next: if that hangs, the vector path or the NOPs are at fault, and if it works, something else between `4c51467` and `f67b762` fixed it |
+| `malum_flagm_patch=0 malum_rosetta_cpu=63` | Something about CPU 3 is the cause |
+
+If both hang, watch the bound CPU's ticks during a hang (step 3). Its total stopping means the CPU is stuck with interrupts masked, which points at the trap path. Busy ticks close to the total mean a thread spins there. Mostly idle ticks mean the thread isn't being run.
+
+1. Copy `cputicks` over (`bench/io/build.sh` builds it) before the runtime goes back.
+2. After login, move the runtime from `/var/root/rosetta-off` back to `/Library/Apple/usr/libexec/oah`. Look at what is in `rosetta-off` first: how it was moved isn't recorded.
+3. Start `cputicks 60 3 63` in the background, writing to a file, then run `arch -x86_64 /usr/bin/true` in the background too. macOS may start x86_64 services of its own once the runtime is back, and in `sync2-2` those hung `ps` and `killall`.
+4. Move the runtime back to `/var/root/rosetta-off` and run `sync` before the power cycle. Otherwise the next boot hangs at login.
+
+Malum's own probe, `malum/tests/pi/cpuload.c`, prints percentages, so a stopped CPU and an idle one both read 0%.
 
 Once it works, scalar SSE results stay wrong until Apple's translator is patched too (`rosetta_nep_patch.py` in Malum, not imported here).
