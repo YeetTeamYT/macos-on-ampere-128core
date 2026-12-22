@@ -10,6 +10,7 @@
  * Runs only if machines/NAME.conf has the port (astra-machine). Boot-arg altra_i210=0 leaves it alone. */
 
 #include "altra_machine.hpp"
+#include "i210_altra.hpp"
 #include "i210.hpp"
 #include "malum_platform.hpp"
 #include "vma2_kpi.hpp"
@@ -271,49 +272,10 @@ bool check() {
 
 /* ---- Start ---- */
 
-/* Turns on memory decode and bus mastering on the bridges above the card and on the card, and turns No Snoop and
- * relaxed ordering off, so its DMA is coherent with the CPU's caches and arrives in order. 32-bit accesses only: Linux
- * has a quirk for Altras whose config space takes no others. */
 bool open_card(MmioRegion *regs) {
-    uint64_t ecam = 0, smmu_pa = 0, cfg_offset = 0, id = 0, bar = 0;
-    uint8_t bridges[8u * kMaxBridges];
-    const uint32_t bridge_bytes = machine::property("malum-eth-bridges", bridges, sizeof(bridges));
-    if (!machine::number("malum-eth-ecam", &ecam) || !machine::number("malum-eth-smmu", &smmu_pa) ||
-        !machine::number("malum-eth-cfg", &cfg_offset) || !machine::number("malum-eth-id", &id) ||
-        !machine::number("malum-eth-bar", &bar) || bridge_bytes == 0u || bridge_bytes % 8u != 0u)
-        return false; /* no port in machines/NAME.conf */
-    MmioRegion smmu{}, cfg{};
-    if (!smmu.map(smmu_pa, 0x1000u) || !cfg.map(ecam + cfg_offset, 0x1000u)) return false;
-    const uint32_t cr0 = smmu.rd32(0x20u), gbpa = smmu.rd32(0x44u);
-    if ((cr0 & 1u) != 0u || (gbpa & (1u << 20)) != 0u) {
-        klog("[ALTRA-I210] SMMU CR0 %#x GBPA %#x: DMA is translated or blocked\n", cr0, gbpa);
-        return false;
-    }
-    for (uint32_t i = 0; i < bridge_bytes; i += 8u) {
-        uint64_t offset = 0;
-        for (uint32_t b = 8u; b-- > 0u;) offset = offset << 8 | bridges[i + b];
-        MmioRegion bridge{};
-        if (!bridge.map(ecam + offset, 0x1000u)) return false;
-        const uint32_t command = bridge.rd32(4u), type = bridge.rd32(0xCu) >> 16 & 0x7Fu;
-        klog("[ALTRA-I210] bridge %#x command %#x buses %#x\n", bridge.rd32(0u), command & 0xFFFFu, bridge.rd32(0x18u));
-        if (type != 1u) return false;
-        bridge.wr32(4u, (command & 0xFFFFu) | 6u); /* the upper half is write-1-to-clear status */
-    }
-    const uint32_t found = cfg.rd32(0u), command = cfg.rd32(4u), bar0 = cfg.rd32(0x10u);
-    klog("[ALTRA-I210] id %#x command %#x BAR0 %#x\n", found, command & 0xFFFFu, bar0);
-    if (found != id || found != i210::kId || (bar0 & 7u) != 0u || (bar0 & ~0xFu) != bar) return false;
-    uint32_t cap = cfg.rd32(0x34u) & 0xFCu;
-    for (int i = 0; i < 48 && cap >= 0x40u; ++i) {
-        const uint32_t head = cfg.rd32(cap);
-        if ((head & 0xFFu) == 0x10u) break;
-        cap = head >> 8 & 0xFCu;
-    }
-    if (cap < 0x40u) return false;
-    const uint32_t control = cfg.rd32(cap + 8u) & 0xFFFFu;
-    cfg.wr32(cap + 8u, control & ~(1u << 11 | 1u << 4));
-    cfg.wr32(4u, (command & 0xFFFFu) | 1u << 10 | 6u); /* and no INTx */
-    klog("[ALTRA-I210] PCIe DevCtl %#x -> %#x\n", control, cfg.rd32(cap + 8u) & 0xFFFFu);
-    return regs->map(bar, i210::kRegsSize);
+    MmioRegion cfg{};
+    uint64_t bar = 0;
+    return i210_altra::prepare_card(&cfg, &bar) && regs->map(bar, i210::kRegsSize);
 }
 
 bool allocate(i210::Area *area, size_t bytes) {
@@ -377,10 +339,63 @@ void run(void *) {
 
 } // namespace
 
+/* Turns on memory decode and bus mastering on the bridges above the card and on the card, and turns No Snoop and
+ * relaxed ordering off, so its DMA is coherent with the CPU's caches and arrives in order. 32-bit accesses only: Linux
+ * has a quirk for Altras whose config space takes no others. */
+bool i210_altra::prepare_card(MmioRegion *card, uint64_t *bar_pa) {
+    uint64_t ecam = 0, smmu_pa = 0, cfg_offset = 0, id = 0, bar = 0;
+    uint8_t bridges[8u * kMaxBridges];
+    const uint32_t bridge_bytes = machine::property("malum-eth-bridges", bridges, sizeof(bridges));
+    if (!machine::number("malum-eth-ecam", &ecam) || !machine::number("malum-eth-smmu", &smmu_pa) ||
+        !machine::number("malum-eth-cfg", &cfg_offset) || !machine::number("malum-eth-id", &id) ||
+        !machine::number("malum-eth-bar", &bar) || bridge_bytes == 0u || bridge_bytes % 8u != 0u)
+        return false; /* no port in machines/NAME.conf */
+    MmioRegion smmu{}, cfg{};
+    if (!smmu.map(smmu_pa, 0x1000u) || !cfg.map(ecam + cfg_offset, 0x1000u)) return false;
+    const uint32_t cr0 = smmu.rd32(0x20u), gbpa = smmu.rd32(0x44u);
+    if ((cr0 & 1u) != 0u || (gbpa & (1u << 20)) != 0u) {
+        klog("[ALTRA-I210] SMMU CR0 %#x GBPA %#x: DMA is translated or blocked\n", cr0, gbpa);
+        return false;
+    }
+    for (uint32_t i = 0; i < bridge_bytes; i += 8u) {
+        uint64_t offset = 0;
+        for (uint32_t b = 8u; b-- > 0u;) offset = offset << 8 | bridges[i + b];
+        MmioRegion bridge{};
+        if (!bridge.map(ecam + offset, 0x1000u)) return false;
+        const uint32_t command = bridge.rd32(4u), type = bridge.rd32(0xCu) >> 16 & 0x7Fu;
+        klog("[ALTRA-I210] bridge %#x command %#x buses %#x\n", bridge.rd32(0u), command & 0xFFFFu, bridge.rd32(0x18u));
+        if (type != 1u) return false;
+        bridge.wr32(4u, (command & 0xFFFFu) | 6u); /* the upper half is write-1-to-clear status */
+    }
+    const uint32_t found = cfg.rd32(0u), command = cfg.rd32(4u), bar0 = cfg.rd32(0x10u);
+    klog("[ALTRA-I210] id %#x command %#x BAR0 %#x\n", found, command & 0xFFFFu, bar0);
+    if (found != id || found != i210::kId || (bar0 & 7u) != 0u || (bar0 & ~0xFu) != bar) return false;
+    uint32_t cap = cfg.rd32(0x34u) & 0xFCu;
+    for (int i = 0; i < 48 && cap >= 0x40u; ++i) {
+        const uint32_t head = cfg.rd32(cap);
+        if ((head & 0xFFu) == 0x10u) break;
+        cap = head >> 8 & 0xFCu;
+    }
+    if (cap < 0x40u) return false;
+    const uint32_t control = cfg.rd32(cap + 8u) & 0xFFFFu;
+    cfg.wr32(cap + 8u, control & ~(1u << 11 | 1u << 4));
+    cfg.wr32(4u, (command & 0xFFFFu) | 1u << 10 | 6u); /* and no INTx */
+    klog("[ALTRA-I210] PCIe DevCtl %#x -> %#x\n", control, cfg.rd32(cap + 8u) & 0xFFFFu);
+    *card = cfg;
+    *bar_pa = bar;
+    return true;
+}
+
+bool i210_altra::for_apple() {
+    uint64_t apple = 0;
+    return machine::number("malum-eth-apple", &apple) && apple != 0u;
+}
+
 /* In its own thread, so the network can't hold up the boot. */
 void altra_start_i210() noexcept {
     uint32_t on = 1u;
     kpi_PE_parse_boot_argn("altra_i210", &on, sizeof(on));
-    if (on != 0u) kpi_IOCreateThread(run, nullptr);
+    if (on != 0u && i210_altra::for_apple()) klog("[ALTRA-I210] left to Apple's driver\n");
+    else if (on != 0u) kpi_IOCreateThread(run, nullptr);
     else klog("[ALTRA-I210] altra_i210=0: left alone\n");
 }

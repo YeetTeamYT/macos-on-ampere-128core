@@ -9,6 +9,7 @@
 #include "malum_platform.hpp"
 #include "altra_machine.hpp"
 #include "gpu_pci_altra.hpp"
+#include "i210_altra.hpp"
 #include "vma2_kpi.hpp"
 
 extern "C" ravyn::IOReturn kpi_AppleVirtualPlatformPCIEInterruptResolver_setDeviceInterrupts(
@@ -65,7 +66,8 @@ bool prepare() {
 
 uint32_t cfg_read_dword(uint32_t space, uint32_t reg) {
     if (((space >> 8) & 0xFFFFu) == gpu_pci::kBdf) return gpu_pci::read_dword(reg);
-    if (((space >> 8) & 0xFFFFu) != 0u || !prepare()) return 0xFFFFFFFFu; /* 00:00.0, and the GPU at 00:01.0 */
+    if (((space >> 8) & 0xFFFFu) == i210_altra::kBdf) return i210_altra::read_dword(reg);
+    if (((space >> 8) & 0xFFFFu) != 0u || !prepare()) return 0xFFFFFFFFu; /* 00:00.0 */
     if (reg / 4u < 16u) return g_cfg[reg / 4u];
     return reg / 4u == kSbrnDword ? 0x2030u : 0u;
 }
@@ -83,6 +85,7 @@ uint32_t cfg_read(uint32_t space, uint32_t offset, uint32_t width) {
 void cfg_write(uint32_t space, uint32_t offset, uint32_t width, uint32_t value) {
     const uint32_t reg = cfg_reg(space, offset);
     if (((space >> 8) & 0xFFFFu) == gpu_pci::kBdf) return gpu_pci::write(reg, width, value);
+    if (((space >> 8) & 0xFFFFu) == i210_altra::kBdf) return i210_altra::write(reg, width, value);
     if (((space >> 8) & 0xFFFFu) != 0u || !prepare()) return;
     uint32_t writable = reg / 4u == 1u ? 0x0546u : reg / 4u == 4u ? kBarMask : reg / 4u == 15u ? 0xFFu : 0u;
     const uint32_t shift = 8u * (reg & 3u);

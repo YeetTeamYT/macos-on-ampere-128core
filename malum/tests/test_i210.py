@@ -43,6 +43,14 @@ class TestI210(unittest.TestCase):
             r = subprocess.run([exe], capture_output=True, text=True)
             self.assertEqual((r.returncode, r.stdout), (0, "PASS\n"), r.stderr)
 
+    def test_config_space_for_apples_driver(self) -> None:
+        with TemporaryDirectory() as td:
+            exe = f"{td}/config"
+            subprocess.run(["g++", *WARN, "-fsanitize=address,undefined", str(TESTS / "i210_pci_test.cpp"), "-o", exe],
+                           check=True)
+            r = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (0, "PASS\n"), r.stderr)
+
     def run_qemu(self, sources: list[str], flags: list[str] = []) -> None:
         with TemporaryDirectory() as td, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             subprocess.run([sys.executable, str(KEXT / "gen_vma2_kpi.py"), "--out-dir", td, "--synthetic"], check=True,

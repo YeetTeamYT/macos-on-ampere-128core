@@ -139,6 +139,7 @@ int kpi_SecureDTLookupEntry(const void *, const char *, const void **entry) {
 int kpi_SecureDTGetProperty(const void *, const char *name, const void **value, unsigned int *size) {
     static uint64_t v;
     const char *n = name + 10; /* malum-eth- */
+    if (n[0] == 'a') return -1; /* malum-eth-apple: our driver, not Apple's */
     v = n[0] == 'e' ? kEcam : n[0] == 's' ? kSmmu : n[0] == 'c' ? g_cfg - kEcam : n[0] == 'i' ? i210::kId
         : n[1] == 'a' ? kWindow : kBridge;
     *value = &v;

@@ -322,6 +322,19 @@ class TestStub(unittest.TestCase):
         self.assertEqual((pci, cpu, size), (pa.USB_BAR_PA, ranges[3], ranges[5]))
         self.assertEqual(dt.get(arm_io + "/pcie", "device-interrupt-parent"), b"gic!")
 
+    def test_window_for_apples_i210_driver(self) -> None:
+        self.assertEqual(pa.bridge_window(False), (pa.USB_BAR_PA, 0x100000))
+        below, above = pa.USB_BAR_PA - 0x100000, pa.USB_BAR_PA + 0x100000
+        for bar, base in ((below, below), (above, pa.USB_BAR_PA)):
+            with mock.patch.dict(pa.MACHINE, {"ETH_BAR_PA": hex(bar), "ETH_INTID": "150"}):
+                self.assertEqual(pa.bridge_window(True), (base, 0x200000))
+        for bar in (below - 0x100000, below + 0x80000, pa.USB_BAR_PA):
+            with mock.patch.dict(pa.MACHINE, {"ETH_BAR_PA": hex(bar), "ETH_INTID": "150"}):
+                self.assertRaises(SystemExit, pa.bridge_window, True)
+        bare = {k: v for k, v in pa.MACHINE.items() if k != "ETH_INTID"}
+        with mock.patch.dict(pa.MACHINE, bare, clear=True), self.assertRaisesRegex(SystemExit, "ETH_INTID"):
+            pa.bridge_window(True)
+
     def test_watch_build(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             normal, watch = pa.build_stub(Path(td)), pa.build_stub(Path(td), watch=True)

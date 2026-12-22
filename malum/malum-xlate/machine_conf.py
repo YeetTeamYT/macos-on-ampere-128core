@@ -266,12 +266,13 @@ def main() -> None:
         if not 1 <= len(bridges) <= 4:
             sys.exit(f"{args.ethernet} has {len(bridges)} PCI bridges above it; the driver handles 1 to 4")
         v.update({"ETH": args.ethernet, "ETH_ID": I210_ID, "ETH_ECAM": ecam[seg], "ETH_SMMU": smmu[seg],
-                  "ETH_BAR_PA": firmware_bar0(args.ethernet, kernel_log()), "ETH_BRIDGES": ",".join(bridges)})
+                  "ETH_BAR_PA": firmware_bar0(args.ethernet, kernel_log()), "ETH_BRIDGES": ",".join(bridges),
+                  "ETH_INTID": int(read(f"/sys/kernel/irq/{read(eth + '/irq')}/hwirq"))})
 
     print(f"# {args.name}: written by machine_conf.py on {datetime.date.today()} from ACPI, sysfs and the kernel log")
     for key, val in v.items():
         print(f"{key}={val:#x}" if isinstance(val, int) and key not in ("CPUS", "BOOT_FRAME", "CNTFRQ_HZ", "RAM_GIB",
-                                                                             "USB_INTID") else f"{key}={val}")
+                                                                             "USB_INTID", "ETH_INTID") else f"{key}={val}")
 
 
 if __name__ == "__main__":
