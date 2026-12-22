@@ -151,11 +151,12 @@ The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into t
 
 ## M15 — llama.cpp on the GPU (on the RX 580, after M14)
 
-llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4_K_M, with the 110 W power limit this card needs, it generates at 53 t/s against the Altra's 29 (32 cores, tg64) and is level on prompts, pp512 370 against 377. Without the limit it reached 415 and 61, but drops off the PCIe bus on long prompts. On the 1B model the CPU still leads at prompts, 1440 against 1307 without the limit ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)).
+llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4_K_M, without a power limit, it generates at 63 t/s against the Altra's 29 (32 cores, tg64) and reads prompts at 424 against 377 (pp512, `m15-20-20261222-111912`). Before the owner repasted the card it dropped off the PCIe bus on long prompts unless limited to 110 W, where it reaches 53 and 370. On the 1B model the CPU still leads at prompts, 1440 against 1307 without the limit ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)).
 
 - [x] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers (`m15-12-20261222-003919`, `m15-17-20261222-024027`).
-- [x] Find why the RX 580 fell off the PCIe bus in runs with 4096-token prompts: sustained load above about 120 W. Without a limit 3 of 3 runs dropped it, whatever the fan or memory clock; at 110 W it stays (`m15-13` to `m15-18`).
-- [ ] Find what is weak: cooling (the owner's theory), the card or its power supply. After the repaste, `bench/llama/drop-test.sh` without the limit.
+- [x] Find why the RX 580 fell off the PCIe bus in runs with 4096-token prompts: sustained load above about 120 W. Without a limit 3 of 3 runs dropped it, whatever the fan or memory clock; at 110 W it stayed (`m15-13` to `m15-18`).
+- [x] Find what is weak: cooling (the owner's theory), the card or its power supply. After the repaste, `bench/llama/drop-test.sh` finished 2 of 2 times without the limit, and the card heats up more slowly at the same power (`m15-20`). That points to cooling, but two runs don't prove it.
+- [ ] Remove the 110 W limit from macOS's `boot.env` (the owner's decision, 2026-12-22), then rerun 1B and Qwen4 without it. If the card drops again, the limit goes back.
 - [x] Confirm what caused `test-backend-ops`' rare "sentinel mismatch": stale reads from the card's HDP cache; a second read is right. Windfall invalidates it now (`m15-11`, `m15-16`).
 - [x] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B): Qwen4 35B A3B, UD-Q4_K_M, with 33 of 40 layers' experts in RAM: pp512 79.1 t/s and tg128 14.6, against the CPU's 5.0 and 8.3 (`m15-17-20261222-024027`).
 - [ ] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level.
@@ -241,7 +242,9 @@ Not scheduled.
 
 ### The board's own network port
 
-- [ ] Run the I210 driver on the Astra: the checks in [docs/I210.md](docs/I210.md#to-check-on-the-astra). It passes its tests on QEMU's emulated card.
+- [x] A driver for the built-in Intel I210 port ([docs/I210.md](docs/I210.md)). **Done in `i210-1`:** 30 GB each way at 114-117 MB/s, checksums right, no errors.
+- [ ] Still to check: pull the cable and put it back while macOS runs; boot with `altra_i210=0`.
+- [ ] Try Apple's `AppleEthernetE1000` driver on it, which macOS should treat as a normal network service. What it would need: [docs/I210.md](docs/I210.md#apples-own-driver).
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 

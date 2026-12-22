@@ -9,7 +9,7 @@ Run as root on the Astra's macOS, except where noted. They expect llama.cpp 3e09
 | `qwen-cpu.sh` | Qwen4 35B A3B on the CPU: text, then `llama-bench` |
 | `qwen-gpu.sh NCMOE...` | The same model's `llama-bench` on the card, with NCMOE layers of experts in RAM |
 | `qwen-text.sh cpu \| gpu NCMOE` | 48 greedy tokens from it, to compare text |
-| `drop-test.sh LABEL [clocks arguments...]` | The run that lost the RX 580 without a power limit, with its temperature, clocks and power every 2 s |
+| `drop-test.sh LABEL [clocks arguments...]` | The run that lost the RX 580 without a power limit before its repaste (`m15-20` passed), with its temperature, clocks and power every 2 s |
 | `sentinel-loop.sh` | "Sentinel mismatch" with the HDP fix off and on (`N=100 OP=CPY`, about 20 minutes) |
 | `sentinel-diag.py` | Patches `test-backend-ops` to print the bytes that differ. Used in `m15-16` |
 | `fa_probe.cpp` | One flash attention on Metal and on the CPU |

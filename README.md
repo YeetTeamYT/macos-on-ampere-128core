@@ -2,7 +2,7 @@
 
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
+**Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, the built-in Intel I210 Ethernet port, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
 
 **GPU acceleration** works on AMD Polaris-era cards. On the RX 460, WindowServer draws the desktop on the card through Mesa's radeonsi and shows it on the card's HDMI port at 57 fps. Apps get a Metal compute device, and llama.cpp runs on it. The RX 470/480/570/580/590 and RX 560 should work too; [docs/GPUS.md](docs/GPUS.md) lists what is tested. Next: a smooth 60 fps desktop, the RX 580 (M14) and fast llama.cpp (M15). See [ROADMAP.md](ROADMAP.md).
 
@@ -66,7 +66,7 @@ The scripts and boots below have all run on the Astra, but nobody has followed t
 - **The machine:** An Ampere Altra or Altra Max with UEFI, Secure Boot off. Only the Thelio Astra has been tested; [docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10) lists what another one must have. macOS gets 256 GiB of RAM unless you pass `--ram=GIB` to `astra-pack` (8 or more).
 - **A drive for Linux:** With Ubuntu 26.04 for arm64. It builds everything, holds the loader and is the way back after a failed boot. The macOS image alone is 25.6 GB and gets unpacked beside it; allow 100 GB.
 - **A second NVMe for macOS:** 500 GB or more (the partitions take 415 GiB). **The scripts erase all of it.** One drive for both won't do: `astra-install` writes a new partition table, the setup expects fixed partition numbers, and the scripts refuse a drive that Linux uses.
-- **A USB network adapter:** With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. There is none for the Astra's own Ethernet ports. SSH, and so the desktop setup, needs it.
+- **A USB network adapter:** With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. SSH, and so the desktop setup, needs it. The board's I210 port works too, once set up over this adapter: see [Built-in Intel I210 Ethernet port](#built-in-intel-i210-ethernet-port). There is no driver for its Broadcom ports.
 - **A serial console and power control:** The Astra's BMC does both. For other ways, see [Without this BMC](#without-this-bmc).
 - **Your computer:** Linux, on the same network as the Astra and its BMC. It must be a second computer, because the Astra reboots during the steps. Ours is a Raspberry Pi 5. A Mac hasn't been tried; see [Your computer](#your-computer).
 - **The macOS restore image:** `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25.6 GB, from Apple (step 5). No other version works: the patches are addresses in this kernel.
@@ -324,7 +324,7 @@ cd /usr/local/malum-gpu/polaris && ./pectin-amdgpu client-run fill.paco --check 
 Then let the card draw the desktop from the next boot on, and boot again:
 
 ```bash
-harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1   # RX 580: add GFX_INIT_ARGS="--power-limit 110"
+harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1   # if the card drops off the bus under load: add GFX_INIT_ARGS="--power-limit 110"
 ```
 
 **It worked if** the desktop is on the card's HDMI port, and `/var/log/malum_polaris.log` on macOS says `WindowServer's renderer runs on the card`. `harness/astra-polaris boot-off` undoes it. [Desktop and GPU notes](#desktop-and-gpu-notes) has the details, and what to do after swapping cards.
@@ -412,6 +412,32 @@ GGML_METAL_MUL_MM_GCN=1 \
 ```
 
 `GGML_METAL_SIMDGROUP_MM=1` turns on the matrix-matrix kernels, about 5× faster on prompts, and `GGML_METAL_MUL_MM_GCN=1` a faster multiply written for these cards. [docs/BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460) compares the RX 580 with the Altra's CPU.
+
+## Built-in Intel I210 Ethernet port
+
+macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapter, or beside it. Our kext has a driver for it, off until the machine config names the port.
+
+1. In the Astra's Linux, find the port. Ours is `0003:05:00.0`:
+
+   ```bash
+   lspci -Dnn | grep 8086:1533
+   ```
+2. On your computer, add that address to step 3's command, after the GPU (`''` without one), then build and boot the payload as before:
+
+   ```bash
+   harness/astra-machine astra 51IF300SFQH1 0003:04:00.0 0004:01:00.0 0003:05:00.0
+   ```
+3. With macOS up, install the job that gets an address by DHCP. Once is enough:
+
+   ```bash
+   ssh root@astra-macos sh -s < malum/altra-setup/igb0-dhcp.sh
+   ```
+
+**It worked if** `ssh root@astra-macos ipconfig getifaddr igb0` prints an address about 15 s later. That address differs from the USB adapter's, so change `HostName` in `~/.ssh/config` if you unplug the adapter.
+
+It moved 30 GB each way at about 115 MB/s without an error, where the USB adapter has to stay at 20 MB/s for large downloads. The driver polls, because no PCIe interrupt reaches macOS here, so it costs CPU time: 12% of one CPU idle, up to 174% at full speed.
+
+The port is `igb0` in `ifconfig`; System Settings doesn't list it. The boot argument `altra_i210=0` turns the driver off. How it works and what was tested: [docs/I210.md](docs/I210.md).
 
 ## Test loop
 
