@@ -21,7 +21,7 @@ Fill in from measurements (M0) and the EFI inventory (M1). Mark each value with 
 | Linux NVMe (never write) | KINGSTON SKC3000S1024G, serial `50026B7686D50F6C` | `lsblk` |
 | macOS NVMe | KXG60ZNV1T02 TOSHIBA, serial `51IF300SFQH1`; free to erase. Holds the Base System (`harness/astra-install`). Link trains at x1 of x4 | Owner, `lsblk`, `lspci` |
 | GPU | AMD RX 460 (Polaris11, `1002:67ef`, XFX `1682:9460`) at `0004:01:00.0`, with HDMI audio at `.1`. BAR0 4 GiB and BAR2 2 MiB, 64-bit prefetchable, at `0x2800_0000_0000` and `0x2801_0000_0000`; BAR5 (registers) 256 KiB at `0x20000000`; ROM at `0x20040000`. Linux and firmware agree. Gen3 x8 | `lspci`, sysfs, `[ALTRA-GPU]` boot log |
-| USB | One controller, ASMedia ASM3042 (`1b21:3042`) at `0003:04:00.0`, BAR 0 `0x11300000`; its INTA is GIC INTID 148 | `lspci`, `/proc/interrupts` |
+| USB | One controller, ASMedia ASM3042 (`1b21:3042`) at `0003:04:00.0`, BAR 0 `0x11300000`; its INTA is GIC INTID 148, as is every INTA of segment 3, the I210's too. ACPI's `_PRT` also gives the segment 149 to 151, which nothing uses | `lspci`, `/proc/interrupts`, DSDT |
 | Network | In use: USB adapter, ASIX AX88179 (`0b95:1790`), and the built-in Intel I210 port (`0003:05:00.0`, 1 Gb/s, [driver](I210.md)). UEFI puts the I210's BAR 0 at `0x11200000`; Linux moves it to `0x11500000`. No cable: Broadcom BCM57414 ports. A virtual USB adapter (`26ce:00a0`) leads only to the BMC | `lsusb`, `ip link` |
 | UEFI boot entries | `Boot0000` Ubuntu, `Boot0003` built-in EFI Shell | `efibootmgr` |
 
