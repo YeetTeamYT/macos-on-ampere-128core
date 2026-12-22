@@ -44,6 +44,30 @@ What could still differ from the RX 460, by card:
 | Vega M | Intel Kaby Lake-G's Radeon RX Vega M | `694c` `694e` `694f` | Not a PCIe card |
 | Others | Tonga, Fiji, Vega, RDNA and later; other vendors | | No driver |
 
+## RX 6700 XT (Navi 22): bring-up
+
+In the Astra since 2026-12-22, not driven by macOS yet ([M17](../ROADMAP.md)). Windfall's `pectin-amdgpu` has code for its start (`amdgpu/gfx10.cpp`), tested on a simulated card only. Nothing made for the RX 580 fits this card: not its tiling recording, its `boot.env`, nor the `GPU_*` values in `machines/astra.conf`.
+
+Under Linux, with nothing else running on the Astra:
+
+```bash
+harness/astra-navi record navi22-1   # PCI state, VBIOS, IP discovery, firmware versions; changes nothing
+harness/astra-navi trace navi22-1    # amdgpu starts the card again after a bus reset, every register access logged
+harness/astra-navi test navi22-1     # our own post, firmware, ring and compute shader; amdgpu unbound
+harness/astra-navi restore navi22-1  # the card back to amdgpu
+```
+
+**It worked if** the `test` log ends with `RESULT: the ring, fence and compute shader tests passed`. If the card hangs Linux, use `harness/astra-power cycle`; the log keeps the last lines.
+
+Before macOS boots with this card in, run `harness/astra-polaris boot-off` for the RX 580's boot job. The boot argument `altra_gpu=0` makes the kext leave the card alone.
+
+Open questions, for `record` and `test` to answer:
+
+- How large is the VRAM BAR that UEFI sets, and what is the card's address behind its own PCIe switch?
+- Does the option ROM read through its BAR match the VBIOS amdgpu uses? macOS has only the first.
+- Does VMID 0 without page tables work here as on Polaris?
+- Does a reset of the bus above the card return it to its unposted state, with the PSP stopped?
+
 ## After a swap
 
 See the README's steps under "GPUs": `astra-machine`, `astra-polaris record`, `build`, `astra-pack`. When a card passes, add it to the tested table with its run name.
