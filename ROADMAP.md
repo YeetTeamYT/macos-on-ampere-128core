@@ -209,7 +209,7 @@ README's [Setup](README.md#setup) tells a person how to build, install and boot 
   - On the Astra this also took the boot argument `-engineering_sample_hide_status`: `hw.engineering_sample` read 1 without it, and results were still dropped (docs/BENCHMARKS.md).
   - Upstream's results on a Pi 5 after the fix: 728 / 1777 at stock 2.4 GHz (https://browser.geekbench.com/v7/cpu/1140693), 936 / 2097 at 3.4 GHz (https://browser.geekbench.com/v7/cpu/1140590).
 - [x] Geekbench 7's CPU test: 1007 single-core, 23633 multi-core ([1141333](https://browser.geekbench.com/v7/cpu/1141333)). Tables in [BENCHMARKS.md](docs/BENCHMARKS.md).
-- [ ] Geekbench 7's Metal test: it crashed on the RX 460; see "Metal heaps and textures" below. Report the result's browser link and its claim URL, if Geekbench gives one, so the owner can adopt the result.
+- [x] Geekbench 7's Metal test: 4682 on the RX 580, all 11 workloads valid ([533753](https://browser.geekbench.com/v7/gpu/533753)). The owner has the claim URL.
 - [x] Cinebench 2026's CPU test: 11298 multi-thread, 206 single-thread ([BENCHMARKS.md](docs/BENCHMARKS.md)). Its blank window is under "Metal heaps and textures" below.
 
 **Done when:** the tables are in `docs/` with the commands used, and the Geekbench and Cinebench results are linked or explained.
@@ -242,13 +242,14 @@ Not scheduled.
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
-`PectinPolaris` is compute-only. Geekbench 7's Metal test crashes in its first workload, first on missing heaps and now on linked visible functions (`tex580-2`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)). Calls that came back unimplemented in the first runs include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
+`PectinPolaris` is compute-only. Geekbench 7's Metal test, which uses MPSGraph, gives a valid score on the RX 580 since [Windfall PR 30](https://github.com/geerlingguy/windfall/pull/30) (`shared-1`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)).
 
 - [x] Heaps: Windfall's `metal/device.m` has `newHeapWithDescriptor:` and `heapBufferSizeAndAlignWithLength:options:`, and Geekbench gets past them (`tex580-2`).
-- [ ] Linked visible functions (`MTLLinkedFunctions`): MPS's `ndArrayConvolution2DAMD_NHWC` calls `postfixPrimary_f`, and Geekbench stops there.
-- [x] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures. Done in [Windfall PR 24](https://github.com/geerlingguy/windfall/pull/24); its tests pass on the RX 580 (`tex580-2`). Not shown yet that MPSGraph needs them.
-- [ ] Buffers backed by an IOSurface, if MPSGraph still asks for them once heaps work.
-- [ ] Geekbench 7's Metal test passes on the RX 580 (more room for kernel code than the RX 460's 4 GB). Record the score in docs/BENCHMARKS.md.
+- [x] Linked visible functions (`MTLLinkedFunctions`), which MPS's convolutions call. Done in [Windfall PR 29](https://github.com/geerlingguy/windfall/pull/29) (`tex580-3`).
+- [x] MPSGraph's convolutions: overlapping buffers in a shared heap, and the alignment of threadgroup memory. A 3x3 convolution matches the CPU. Done in [Windfall PR 30](https://github.com/geerlingguy/windfall/pull/30) (`shared-1`).
+- [x] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures. Done in [Windfall PR 24](https://github.com/geerlingguy/windfall/pull/24); its tests pass on the RX 580 (`tex580-2`). Geekbench didn't need them to get past its crashes.
+- [ ] Buffers backed by an IOSurface, if an app needs them. Geekbench finishes without them.
+- [x] Geekbench 7's Metal test passes on the RX 580: 4682 (`shared-1`).
 - [ ] Cinebench's window draws on HDMI, for video: it takes the RX 460's Metal device for its UI, and the window stays blank because `newTextureWithDescriptor:iosurface:plane:` is missing (`bench-cb-cpux64-*`). Either implement IOSurface-backed textures and enough of the render path for its UI, or give Cinebench Malum's device as WindowServer's apps get it. The render itself is CPU-only and unaffected.
 
 ### Two GPUs at once
