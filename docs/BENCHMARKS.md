@@ -86,6 +86,8 @@ llama.cpp on the RX 580 and the Astra's CPU (tokens per second, `llama-bench`, b
 | | pp512 | 136.5 | 140.4 | **377.1** |
 | | tg64 | 50.0 | **53.7** | 29.1 |
 
+**Correction (M15):** the prompt speeds here were measured while flash attention gave wrong results on the card for prompts of about 20 tokens or more. It's fixed on the M15 branch; new numbers replace these when M15 is done.
+
 The card is 1.8 to 2.9 times as fast as the CPU at generation, and slower at prompts. Matrix multiplication takes 97% of the prompt time there (`kernel_mul_mm_q4_K_f32` 83.5%, `q6_K` 13.1%; `-llama-profile.log`). The 1B model gives the same 48 tokens as with `-ngl 0`. The 3B model gives the same text on every GPU run, and leaves the `-ngl 0` text near the end of 48 tokens, where it picks "computer science and programming" over "programming and computer science".
 
 ### Charts
