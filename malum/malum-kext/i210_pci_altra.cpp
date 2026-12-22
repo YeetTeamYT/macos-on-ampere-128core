@@ -2,7 +2,7 @@
 /* Lists the Astra's I210 on Apple's emulated PCI bridge, so Apple's AppleEthernetE1000.dext can drive it and macOS gets
  * an ordinary network service. Only with a payload packed with --apple-i210; our own driver then stays off.
  *
- * No PCIe interrupt reaches XNU (docs/HARDWARE.md, question 8), so the GIC interrupt of the card's INTA is made pending
+ * No PCIe interrupt reaches XNU (docs/HARDWARE.md, question 8), so a spare GIC interrupt (ETH_INTID) is made pending
  * by hand, as usb_altra.cpp does. The dext then reads the card's cause register, and does nothing if it is empty. Its
  * rings hold 127 frames, 1.5 ms of full-size ones, so a millisecond's sleep between interrupts is too long under load:
  * the thread watches the rings' head pointers, which the card moves and anyone may read. */
@@ -57,7 +57,7 @@ void run(void *) {
     g_gicd.wr32(irouter, static_cast<uint32_t>(g_boot_mpidr));
     auto vector = static_cast<uint32_t>(g_intid);
     const IOReturn r = kpi_AppleVirtualPlatformPCIEInterruptResolver_setDeviceInterrupts(nullptr, nub, &vector, 1u);
-    klog("[ALTRA-I210] for Apple's driver: INTA -> INTID %u: %#x\n", vector, r);
+    klog("[ALTRA-I210] for Apple's driver: interrupt %u: %#x\n", vector, r);
     kpi_OSObject_release(reinterpret_cast<OSObject *>(nub));
     if (r != kIOReturnSuccess) return;
     const int kr = make_current_thread_realtime(2000u, 500u); /* else a busy user space can hold it up */

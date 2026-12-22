@@ -101,6 +101,11 @@ def config_offset(bdf: str) -> int:
     return bus << 20 | dev << 15 | fn << 12
 
 
+# XNU asks for one physical range per segment of packet buffers and does not check that it covers the segment. An IOMMU
+# would make it contiguous; without one, a segment must be a single page, or the card writes into other memory.
+APPLE_I210_ARGS = " skmem_drv_buf_seg_size=16384"
+
+
 def bridge_window(apple_i210: bool) -> tuple[int, int]:
     """The emulated PCI bridge's memory window: the USB controller's 1 MiB, with --apple-i210 also the I210's next to it.
     The two fill it, so macOS has no room to move either."""
@@ -521,6 +526,7 @@ def main() -> None:
     dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size,
                           0 if args.no_usb else KC_PA + frame_va - VMA2_VIRT_BASE, args.desktop, args.apple_i210)
     extra_args = args.extra_args + (" altra_desktop=1" if args.desktop else "")
+    extra_args += APPLE_I210_ARGS if args.apple_i210 else ""
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),

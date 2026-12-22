@@ -5,8 +5,9 @@
 Run as root on the machine:  machine_conf.py NAME --macos-nvme SERIAL --usb SEG:BUS:DEV.FN [--gpu SEG:BUS:DEV.FN]
                   [--ethernet SEG:BUS:DEV.FN] > NAME.conf
 The macOS drive and the USB controller are named, never guessed. Everything else is read: MADT (GIC, CPUs),
-SPCR (UART), MCFG (ECAM per PCI segment), IORT (SMMUv3 per segment), /proc/iomem (RAM), sysfs (PCI), and
-the kernel log for the timer frequency and the boot CPU's redistributor frame, which no table records.
+SPCR (UART), MCFG (ECAM per PCI segment), IORT (SMMUv3 per segment), /proc/iomem (RAM), sysfs (PCI),
+the DSDT's _PRT (a spare interrupt for the network port), and the kernel log for the timer frequency and the boot
+CPU's redistributor frame, which no table records.
 """
 
 from __future__ import annotations
@@ -195,6 +196,91 @@ def firmware_bar0(bdf: str, log: str) -> int:
     return int(m[1], 16)
 
 
+def aml_int(t: bytes, o: int) -> tuple[int, int]:
+    """An AML integer constant and the offset after it."""
+    if t[o] in (0x00, 0x01):  # ZeroOp, OneOp
+        return t[o], o + 1
+    size = {0x0A: 1, 0x0B: 2, 0x0C: 4, 0x0E: 8}.get(t[o])
+    if not size:
+        raise ValueError(f"no integer at {o:#x}")
+    return int.from_bytes(t[o + 1:o + 1 + size], "little"), o + 1 + size
+
+
+def aml_length(t: bytes, o: int) -> tuple[int, int]:
+    """The offsets where the contents after an AML PkgLength start and end."""
+    more = t[o] >> 6
+    length = t[o] & (0x0F if more else 0x3F)
+    for i in range(more):
+        length |= t[o + 1 + i] << (4 + 8 * i)
+    return o + 1 + more, o + length
+
+
+def interrupt_routes(t: bytes, seg: int) -> dict[tuple[int, int], int]:
+    """GIC INTID by (root bus device, pin 0 to 3) from the _PRT of a PCI segment's host bridge in the DSDT."""
+    bodies = []
+    for m in re.finditer(rb"\x5b\x82", t):  # DeviceOp
+        start, end = aml_length(t, m.end())
+        body = t[start:end]
+        s, p = body.find(b"\x08_SEG"), body.find(b"\x08_PRT\x12")  # NameOp, and for _PRT PackageOp
+        if s >= 0 and p >= 0 and aml_int(body, s + 5)[0] == seg:
+            bodies.append((len(body), body, p + 6))
+    if not bodies:
+        sys.exit(f"the DSDT has no _PRT package for PCI segment {seg}")
+    _, body, o = min(bodies)  # the innermost device that has both
+    routes = {}
+    o, end = aml_length(body, o)
+    o += 1  # number of entries
+    while o < end:
+        start, after = aml_length(body, o + 1)
+        try:
+            address, q = aml_int(body, start + 1)
+            pin, q = aml_int(body, q)
+            source, q = aml_int(body, q)
+            intid, q = aml_int(body, q)
+        except ValueError:
+            source = 1
+        if body[o] != 0x12 or source:
+            sys.exit(f"the _PRT of PCI segment {seg} has an entry that is not a plain interrupt number")
+        routes[address >> 16, pin] = intid
+        o = after
+    return routes
+
+
+def root_pin(bdf: str) -> tuple[int, int] | None:
+    """The root bus device and pin (0 to 3) a function's INTx arrives at, or None if it has no interrupt pin.
+    Every bridge on the way turns the pin by the device number below it (PCI-to-PCI Bridge specification 9.1)."""
+    with open(pci(bdf) + "/config", "rb") as f:
+        pin = f.read(64)[61] - 1
+    if pin < 0:
+        return None
+    chain = bridges_above(pci(bdf)) + [bdf]
+    for below in reversed(chain[1:]):
+        pin = (pin + parse_bdf(below)[2]) % 4
+    return parse_bdf(chain[0])[2], pin
+
+
+def spare_intid(routes: dict[tuple[int, int], int], pins: set[tuple[int, int]], taken: set[int]) -> int:
+    """An interrupt ACPI gives this segment that none of its functions raises and Linux does not use."""
+    used = {routes[p] for p in pins if p in routes} | taken
+    free = sorted(set(routes.values()) - used)
+    if not free:
+        sys.exit("this PCI segment has no spare interrupt line for the network port; --apple-i210 needs its own")
+    return free[0]
+
+
+def ethernet_intid(bdf: str) -> int:
+    """The interrupt for Apple's driver. The kext raises it by hand with the card's own INTx off, so it need not be
+    the card's; on the Astra that one is the USB controller's too."""
+    seg = parse_bdf(bdf)[0]
+    pins = {root_pin(d) for d in os.listdir("/sys/bus/pci/devices") if parse_bdf(d)[0] == seg}
+    taken = set()
+    for irq in os.listdir("/sys/kernel/irq"):
+        hwirq = read(f"/sys/kernel/irq/{irq}/hwirq")
+        if hwirq and read(f"/sys/kernel/irq/{irq}/chip_name").startswith("GIC"):
+            taken.add(int(hwirq))
+    return spare_intid(interrupt_routes(table("DSDT"), seg), pins - {None}, taken)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("name")
@@ -267,7 +353,7 @@ def main() -> None:
             sys.exit(f"{args.ethernet} has {len(bridges)} PCI bridges above it; the driver handles 1 to 4")
         v.update({"ETH": args.ethernet, "ETH_ID": I210_ID, "ETH_ECAM": ecam[seg], "ETH_SMMU": smmu[seg],
                   "ETH_BAR_PA": firmware_bar0(args.ethernet, kernel_log()), "ETH_BRIDGES": ",".join(bridges),
-                  "ETH_INTID": int(read(f"/sys/kernel/irq/{read(eth + '/irq')}/hwirq"))})
+                  "ETH_INTID": ethernet_intid(args.ethernet)})
 
     print(f"# {args.name}: written by machine_conf.py on {datetime.date.today()} from ACPI, sysfs and the kernel log")
     for key, val in v.items():
