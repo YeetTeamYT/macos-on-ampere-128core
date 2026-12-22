@@ -10,8 +10,10 @@ static const uint32_t scale[] = {0xd53be056u, 0x14000004u, 0xd53cfad6u, 0x140000
 static int failed;
 
 static void expect(const char *name, uint64_t hz, uint32_t at) {
-    uint32_t got = rosetta_timebase_fix(page, hz);
-    int ok = got == at && memcmp(page, want, sizeof page) == 0;
+    uint32_t before[4096];
+    memcpy(before, page, sizeof page);
+    int ok = rosetta_timebase_fix(page, hz, 0) == at && memcmp(page, before, sizeof page) == 0;
+    ok = rosetta_timebase_fix(page, hz, 1) == at && ok && memcmp(page, want, sizeof page) == 0;
     printf("%s: %s\n", name, ok ? "ok" : "FAIL");
     failed |= !ok;
 }
