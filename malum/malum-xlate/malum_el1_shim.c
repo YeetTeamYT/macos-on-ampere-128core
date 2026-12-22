@@ -785,16 +785,14 @@ __asm__(".pushsection .text.rosetta, \"ax\"\n"
 __attribute__((used)) void rosetta_timebase_page(uint64_t kva, uint64_t file_off) {
     uint64_t hz, par, daif;
     if (kva == 0ULL || (kva & 0x3fffULL) != 0ULL) return;
-    /* The two pages' offsets in /usr/libexec/rosetta/runtime. */
-    if (file_off != 0x4000ULL && file_off != 0x20000ULL) return;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
-    uint32_t at = rosetta_timebase_fix((volatile uint32_t *)kva, hz, 0);
+    uint32_t at = rosetta_timebase_fix((volatile uint32_t *)kva, file_off, hz, 0);
     if (at == 0u) return;
     /* Unlike the trap handlers above, this can be preempted, and another thread's AT would replace PAR_EL1. */
     __asm__ volatile("mrs %1, daif\nmsr daifset, #0xf\nat s1e1w, %2\nisb\nmrs %0, par_el1\nmsr daif, %1"
                      : "=&r"(par), "=&r"(daif) : "r"(kva) : "memory");
     if (par & 1ULL) return;
-    (void)rosetta_timebase_fix((volatile uint32_t *)kva, hz, 1);
+    (void)rosetta_timebase_fix((volatile uint32_t *)kva, file_off, hz, 1);
     __asm__ volatile("dc cvau, %0\ndc cvau, %1\ndsb ish\nic ialluis\ndsb ish\nisb"
                      ::"r"(kva + at), "r"(kva + at + 4u) : "memory");
     hvc_crumb(0x2500ULL, file_off + at, hz);
