@@ -241,10 +241,11 @@ Not scheduled.
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
-`PectinPolaris` is compute-only: no textures or samplers, and heaps only since Windfall. Geekbench 7's Metal test asserts in MPSGraph during its first workload because of this, on the Astra's RX 460 and on the Pi 5's RX 580. Calls that came back unimplemented then include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
+`PectinPolaris` is compute-only. Geekbench 7's Metal test crashes in its first workload, first on missing heaps and now on linked visible functions (`tex580-2`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)). Calls that came back unimplemented in the first runs include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
 
-- [ ] Heaps: Windfall's `metal/device.m` now has `newHeapWithDescriptor:` and `heapBufferSizeAndAlignWithLength:options:`. Still to check that MPSGraph accepts their sizes and alignment.
-- [ ] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures.
+- [x] Heaps: Windfall's `metal/device.m` has `newHeapWithDescriptor:` and `heapBufferSizeAndAlignWithLength:options:`, and Geekbench gets past them (`tex580-2`).
+- [ ] Linked visible functions (`MTLLinkedFunctions`): MPS's `ndArrayConvolution2DAMD_NHWC` calls `postfixPrimary_f`, and Geekbench stops there.
+- [ ] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures. In [Windfall PR 24](https://github.com/geerlingguy/windfall/pull/24); its tests pass on the RX 580 (`tex580-2`). Not shown yet that MPSGraph needs them.
 - [ ] Buffers backed by an IOSurface, if MPSGraph still asks for them once heaps work.
 - [ ] Geekbench 7's Metal test passes on the RX 580 (more room for kernel code than the RX 460's 4 GB). Record the score in docs/BENCHMARKS.md.
 - [ ] Cinebench's window draws on HDMI, for video: it takes the RX 460's Metal device for its UI, and the window stays blank because `newTextureWithDescriptor:iosurface:plane:` is missing (`bench-cb-cpux64-*`). Either implement IOSurface-backed textures and enough of the render path for its UI, or give Cinebench Malum's device as WindowServer's apps get it. The render itself is CPU-only and unaffected.
