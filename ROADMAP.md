@@ -239,6 +239,10 @@ Not scheduled.
 - [x] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 - [x] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 
+### The board's own network port
+
+- [ ] Run the I210 driver on the Astra: the checks in [docs/I210.md](docs/I210.md#to-check-on-the-astra). It passes its tests on QEMU's emulated card.
+
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
 `PectinPolaris` is compute-only. Geekbench 7's Metal test crashes in its first workload, first on missing heaps and now on linked visible functions (`tex580-2`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)). Calls that came back unimplemented in the first runs include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
