@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-navi record|trace|test|restore NAME
+# The RX 6700 XT (Navi 22, 1002:73df) on the Astra's Linux; run nothing else there meanwhile. No macOS boot.
+#   record   Changes nothing; best with amdgpu bound: PCI state, kernel log, VBIOS, IP discovery table, firmware versions, clocks.
+#   trace    Unbinds amdgpu, resets the card's bus and binds amdgpu again, logging every register access it makes.
+#   test     Builds Windfall's pectin-amdgpu there, unbinds amdgpu, resets the card's bus, then runs our own
+#            post, gfx-status and gfx-test, and checks CPU writes to VRAM. Run record first: it saves the VBIOS that post needs.
+#   restore  Resets the card's bus and gives the card back to amdgpu.
+# Output: logs/NAME-DATE-COMMAND.log, written as it arrives, so a card that hangs Linux still leaves its last lines;
+# larger files in logs/NAME-DATE-COMMAND/. The VBIOS and the firmware are AMD's: they stay out of git.
+source "$(dirname "$0")/lib.sh"
+command="${1:-}"
+name="${2:-}"
+[[ "$command" =~ ^(record|trace|test|restore)$ && "$name" =~ ^[A-Za-z0-9._-]+$ ]] || { sed -n 3,13p "$0" >&2; exit 2; }
+run="$name-$(date +%Y%m%d-%H%M%S)-$command"
+log="$LOG_DIR/$run.log"
+mkdir -p "$LOG_DIR"
+
+if [[ "$command" = test ]]; then
+  rsync -a --delete --exclude build --exclude .git "$REPO_DIR/malum/" "$ASTRA:malum/"
+  ssh "$ASTRA" mkdir -p navi
+  rsync -a "$REPO_DIR/harness/vram-write-test.c" "$ASTRA:navi/"
+fi
+echo "logging to $log"
+rc=0
+# shellcheck disable=SC2029  # command expands locally on purpose.
+ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 "$ASTRA" "bash -s $command" >"$log" 2>&1 <<'REMOTE' || rc=$?
+{ # read whole before it runs, so that no command eats the rest of it from stdin
+exec </dev/null
+set -euo pipefail
+command=$1
+out=$HOME/navi/out
+work=$HOME/navi
+mkdir -p "$work"
+rm -rf "$out"
+mkdir "$out"
+say() { echo "== $* ($(date +%T))"; }
+
+mapfile -t cards < <(lspci -Dn -d 1002:73df | cut -d' ' -f1)
+[[ ${#cards[@]} = 1 ]] || { echo "found ${#cards[@]} cards with ID 1002:73df, want 1" >&2; exit 1; }
+gpu=${cards[0]}
+dev=/sys/bus/pci/devices/$gpu
+# The bridge right above the card; its bus holds only the card's own functions.
+bridge=$(basename "$(dirname "$(readlink -f "$dev")")")
+[[ "$bridge" =~ ^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$ ]] || { echo "no bridge above $gpu" >&2; exit 1; }
+driver() { basename "$(readlink "$dev/driver" 2>/dev/null || echo none)"; }
+say "Navi 22 at $gpu, below $bridge, driver $(driver), Linux $(uname -r)"
+
+# Takes the card's functions off Linux, resets the bus below its bridge and finds them again, with no driver bound.
+reset_card() {
+  local f
+  say "resetting the bus below $bridge"
+  echo 0 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
+  trap 'echo 1 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null' EXIT
+  for f in "/sys/bus/pci/devices/${gpu%.*}".*; do
+    [[ -e "$f/driver" ]] && basename "$f" | sudo -n tee "$f/driver/unbind" >/dev/null
+  done
+  for f in "/sys/bus/pci/devices/${gpu%.*}".*; do echo 1 | sudo -n tee "$f/remove" >/dev/null; done
+  sudo -n setpci -s "$bridge" BRIDGE_CONTROL=40:40
+  sleep 0.1
+  sudo -n setpci -s "$bridge" BRIDGE_CONTROL=00:40
+  sleep 1
+  echo 1 | sudo -n tee "/sys/bus/pci/devices/$bridge/rescan" >/dev/null
+  sleep 1
+  [[ -e "$dev/vendor" ]] || { echo "the card did not come back after the reset" >&2; exit 1; }
+  sudo -n lspci -vv -s "$gpu" | grep -E 'Region|LnkSta:'
+}
+bind_amdgpu() {
+  local f
+  echo 1 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
+  for f in "/sys/bus/pci/devices/${gpu%.*}".*; do
+    basename "$f" | sudo -n tee /sys/bus/pci/drivers_probe >/dev/null
+  done
+  sleep 3
+  say "driver now $(driver)"
+}
+# amdgpu's debugfs directory for this card.
+debugfs() {
+  sudo -n sh -c "grep -l 'dev=$gpu' /sys/kernel/debug/dri/*/name | head -1 | xargs -r dirname"
+}
+
+case $command in
+  record)
+    say "PCI: the card, its other functions and the bridges above it"
+    path=$(readlink -f "$dev")
+    while [[ "$(basename "$path")" =~ ^[0-9a-f]{4}:[0-9a-f]{2}: ]]; do
+      sudo -n lspci -Dvvv -s "$(basename "$path")"
+      path=$(dirname "$path")
+    done
+    for f in "/sys/bus/pci/devices/${gpu%.*}".*; do echo "$(basename "$f") $(cat "$f/class")"; done
+    say "BARs (start, end, flags) and possible VRAM BAR sizes"
+    cat "$dev/resource"
+    cat "$dev/resource0_resize" 2>/dev/null || true
+    say "reset methods: $(cat "$dev/reset_method" 2>/dev/null || echo none)"
+    say "kernel log"
+    sudo -n dmesg | grep -iE "amdgpu|\[drm|${gpu%.*}|$bridge" || true
+    d=$(debugfs)
+    if [[ -n "$d" ]]; then
+      say "amdgpu's debugfs: $d"
+      sudo -n cat "$d/amdgpu_firmware_info" "$d/amdgpu_pm_info" || true
+      for f in amdgpu_vbios amdgpu_discovery amdgpu_gca_config; do
+        sudo -n cat "$d/$f" >"$out/$f.bin" || echo "no $f"
+      done
+    else
+      echo "amdgpu has no debugfs directory for $gpu"
+    fi
+    if [[ -d "$dev/ip_discovery" ]]; then
+      say "IP blocks"
+      (cd "$dev/ip_discovery/die" && grep -rs . . | grep -E '/(major|minor|revision|harvest|base_addr):?' | sort) || true
+    fi
+    say "option ROM as macOS would read it"
+    echo 1 | sudo -n tee "$dev/rom" >/dev/null
+    sudo -n cat "$dev/rom" >"$out/rom-bar.bin" || echo "the ROM BAR can't be read"
+    echo 0 | sudo -n tee "$dev/rom" >/dev/null
+    # ACPI's VFCT table holds the VBIOS that UEFI ran; amdgpu takes that one here.
+    sudo -n cat /sys/firmware/acpi/tables/VFCT >"$out/vfct.bin" || true
+    python3 -I - "$out" <<'PY'
+import struct, sys
+d = sys.argv[1]
+t = open(d + "/vfct.bin", "rb").read()
+at = struct.unpack_from("<I", t, 52)[0] if len(t) > 56 else len(t)  # atombios.h UEFI_ACPI_VFCT
+while at + 28 <= len(t):
+    bus, dev, fn, vid, did, svid, sid, rev, size = struct.unpack_from("<IIIHHHHII", t, at)
+    print(f"VFCT image: bus {bus:02x} {vid:04x}:{did:04x} rev {rev:02x}, {size} bytes")
+    if (vid, did) == (0x1002, 0x73df):
+        open(d + "/vbios-vfct.bin", "wb").write(t[at + 28:at + 28 + size])
+    at += 28 + size
+    if not size:
+        break
+PY
+    (cd "$out" && sha256sum ./*.bin)
+    for f in vbios-vfct.bin amdgpu_vbios.bin rom-bar.bin; do
+      if [[ "$(head -c2 "$out/$f" 2>/dev/null | od -An -tx1)" = " 55 aa" ]]; then
+        cp "$out/$f" "$work/vbios.rom"
+        say "test will use $f"
+        break
+      fi
+    done
+    say "firmware files"
+    ls -l /lib/firmware/amdgpu/navy_flounder_* || true
+    say "display and compute devices"
+    ls -l /dev/dri || true
+    ;;
+  trace)
+    t=/sys/kernel/tracing
+    reset_card
+    sudo -n sh -c "echo 0 >$t/tracing_on; echo >$t/trace; echo 32768 >$t/buffer_size_kb
+      echo 1 >$t/events/amdgpu/amdgpu_device_wreg/enable; echo 1 >$t/events/amdgpu/amdgpu_device_rreg/enable
+      echo 1 >$t/tracing_on"
+    bind_amdgpu
+    sudo -n sh -c "echo 0 >$t/tracing_on; cat $t/trace" | gzip >"$out/registers.txt.gz"
+    sudo -n sh -c "echo 0 >$t/events/amdgpu/enable; echo >$t/trace; echo 1408 >$t/buffer_size_kb; echo 1 >$t/tracing_on"
+    say "traced $(zcat "$out/registers.txt.gz" | grep -c amdgpu_device_) register accesses"
+    zcat "$out/registers.txt.gz" | grep -m1 'entries-in-buffer' || true
+    sudo -n dmesg | grep -iE 'amdgpu|\[drm' | tail -80
+    ;;
+  test)
+    [[ -s "$work/vbios.rom" ]] || { echo "no VBIOS: run 'astra-navi record' first" >&2; exit 1; }
+    say "building pectin-amdgpu"
+    WINDFALL_LINUX_PM=$work/linux-pm "$HOME/malum/windfall/amdgpu/build.sh" linux "$work/pectin-amdgpu" 2>&1 | grep -E 'error|built'
+    mkdir -p "$work/fw"
+    for f in sos smc sdma ce pfp me mec mec2 rlc; do
+      zstd -q -d -f "/lib/firmware/amdgpu/navy_flounder_$f.bin.zst" -o "$work/fw/navy_flounder_$f.bin"
+    done
+    reset_card
+    echo 1 | sudo -n tee "$dev/enable" >/dev/null
+    # Bus mastering stays off: the card must not reach host memory.
+    sudo -n setpci -s "$gpu" COMMAND=0002:0006
+    tool() {
+      say "pectin-amdgpu $*"
+      sudo -n env PECTIN_PCI="$gpu" PECTIN_ROM="$work/vbios.rom" timeout 180 "$work/pectin-amdgpu" --fw "$work/fw" "$@"
+    }
+    tool info || true # it isn't posted yet
+    tool post
+    tool gfx-status
+    ok=0
+    tool gfx-test || ok=$?
+    say "CPU writes to VRAM"
+    gcc -O1 -Wall -o "$work/vram-write-test" "$work/vram-write-test.c"
+    sudo -n timeout 120 "$work/vram-write-test" "$dev"
+    ((ok == 0)) || exit "$ok"
+    ;;
+  restore)
+    reset_card
+    bind_amdgpu
+    sudo -n dmesg | grep -iE 'amdgpu|\[drm' | tail -40
+    ;;
+esac
+say "done"
+exit
+}
+REMOTE
+if ((rc == 0)) || ssh -o ConnectTimeout=5 "$ASTRA" true 2>/dev/null; then
+  rsync -a "$ASTRA:navi/out/" "$LOG_DIR/$run/" || true
+  rmdir "$LOG_DIR/$run" 2>/dev/null || true
+fi
+tail -15 "$log"
+echo "exit $rc; log: $log"
+exit "$rc"
