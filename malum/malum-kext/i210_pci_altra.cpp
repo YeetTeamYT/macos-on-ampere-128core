@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /* Lists the Astra's I210 on Apple's emulated PCI bridge, so Apple's AppleEthernetE1000.dext can drive it and macOS gets
- * an ordinary network service. Only with a payload packed with --apple-i210; our own driver then stays off.
+ * an ordinary network service. Only if machines/NAME.conf has the port (astra-machine); boot-arg altra_i210=0 hides it.
  *
  * No PCIe interrupt reaches XNU (docs/HARDWARE.md, question 8), so a spare GIC interrupt (ETH_INTID) is made pending
  * by hand, as usb_altra.cpp does. The dext then reads the card's cause register, and does nothing if it is empty. Its
@@ -8,7 +8,6 @@
  * the thread watches the rings' head pointers, which the card moves and anyone may read. */
 
 #include "altra_machine.hpp"
-#include "i210.hpp"
 #include "i210_altra.hpp"
 #include "i210_pci.hpp"
 #include "vma2_kpi.hpp"
@@ -20,6 +19,9 @@ using namespace ravyn;
 
 namespace {
 
+constexpr uint32_t kId = 0x15338086u; /* I210 copper with flash, the only one handled */
+constexpr uint32_t kRegsSize = 0x20000u, kRdh = 0x2810u, kTdh = 0x3810u; /* head pointers: FreeBSD's e1000_regs.h */
+constexpr uint32_t kMaxBridges = 4u;
 constexpr uint32_t kTickUs = 250u;    /* under load: 20 full-size frames */
 constexpr uint32_t kBusyTicks = 12u;  /* 3 ms after the last frame, back to sleeping */
 constexpr uint32_t kIdleTicks = 10u;  /* interrupts without frames, about 10 ms apart, are for the link */
@@ -44,6 +46,53 @@ IOService *find_nub() {
     return nub;
 }
 
+/* Turns on memory decode and bus mastering on the bridges above the card and on the card, and turns No Snoop and
+ * relaxed ordering off, so its DMA is coherent with the CPU's caches and arrives in order. 32-bit accesses only: Linux
+ * has a quirk for Altras whose config space takes no others. */
+bool prepare_card(MmioRegion *card, uint64_t *bar_pa) {
+    uint64_t ecam = 0, smmu_pa = 0, cfg_offset = 0, id = 0, bar = 0;
+    uint8_t bridges[8u * kMaxBridges];
+    const uint32_t bridge_bytes = machine::property("malum-eth-bridges", bridges, sizeof(bridges));
+    if (!machine::number("malum-eth-ecam", &ecam) || !machine::number("malum-eth-smmu", &smmu_pa) ||
+        !machine::number("malum-eth-cfg", &cfg_offset) || !machine::number("malum-eth-id", &id) ||
+        !machine::number("malum-eth-bar", &bar) || bridge_bytes == 0u || bridge_bytes % 8u != 0u)
+        return false; /* no port in machines/NAME.conf */
+    MmioRegion smmu{}, cfg{};
+    if (!smmu.map(smmu_pa, 0x1000u) || !cfg.map(ecam + cfg_offset, 0x1000u)) return false;
+    const uint32_t cr0 = smmu.rd32(0x20u), gbpa = smmu.rd32(0x44u);
+    if ((cr0 & 1u) != 0u || (gbpa & (1u << 20)) != 0u) {
+        klog("[ALTRA-I210] SMMU CR0 %#x GBPA %#x: DMA is translated or blocked\n", cr0, gbpa);
+        return false;
+    }
+    for (uint32_t i = 0; i < bridge_bytes; i += 8u) {
+        uint64_t offset = 0;
+        for (uint32_t b = 8u; b-- > 0u;) offset = offset << 8 | bridges[i + b];
+        MmioRegion bridge{};
+        if (!bridge.map(ecam + offset, 0x1000u)) return false;
+        const uint32_t command = bridge.rd32(4u), type = bridge.rd32(0xCu) >> 16 & 0x7Fu;
+        klog("[ALTRA-I210] bridge %#x command %#x buses %#x\n", bridge.rd32(0u), command & 0xFFFFu, bridge.rd32(0x18u));
+        if (type != 1u) return false;
+        bridge.wr32(4u, (command & 0xFFFFu) | 6u); /* the upper half is write-1-to-clear status */
+    }
+    const uint32_t found = cfg.rd32(0u), command = cfg.rd32(4u), bar0 = cfg.rd32(0x10u);
+    klog("[ALTRA-I210] id %#x command %#x BAR0 %#x\n", found, command & 0xFFFFu, bar0);
+    if (found != id || found != kId || (bar0 & 7u) != 0u || (bar0 & ~0xFu) != bar) return false;
+    uint32_t cap = cfg.rd32(0x34u) & 0xFCu;
+    for (int i = 0; i < 48 && cap >= 0x40u; ++i) {
+        const uint32_t head = cfg.rd32(cap);
+        if ((head & 0xFFu) == 0x10u) break;
+        cap = head >> 8 & 0xFCu;
+    }
+    if (cap < 0x40u) return false;
+    const uint32_t control = cfg.rd32(cap + 8u) & 0xFFFFu;
+    cfg.wr32(cap + 8u, control & ~(1u << 11 | 1u << 4));
+    cfg.wr32(4u, (command & 0xFFFFu) | 1u << 10 | 6u); /* and no INTx */
+    klog("[ALTRA-I210] PCIe DevCtl %#x -> %#x\n", control, cfg.rd32(cap + 8u) & 0xFFFFu);
+    *card = cfg;
+    *bar_pa = bar;
+    return true;
+}
+
 /* The dext starts long after the nub appears, once launchd runs, so its interrupt is there in time. */
 void run(void *) {
     IOService *nub = nullptr;
@@ -66,7 +115,7 @@ void run(void *) {
     for (;;) {
         if (quiet < kBusyTicks) udelay(kTickUs);
         else kpi_IOSleep(1u);
-        const uint32_t now = (g_regs.rd32(i210::kRdh) & 0xFFFFu) | g_regs.rd32(i210::kTdh) << 16;
+        const uint32_t now = (g_regs.rd32(kRdh) & 0xFFFFu) | g_regs.rd32(kTdh) << 16;
         if (now == 0xFFFFFFFFu) continue; /* in reset or gone: the dext would read the same as its cause */
         if (now != heads) quiet = 0u;
         else if (++quiet >= kBusyTicks + kIdleTicks) quiet = kBusyTicks;
@@ -83,11 +132,11 @@ bool prepare() {
     uint32_t on = 1u;
     kpi_PE_parse_boot_argn("altra_i210", &on, sizeof(on));
     uint64_t gicd = 0;
-    if (on == 0u || !i210_altra::for_apple()) return false;
-    if (!machine::number("malum-eth-intid", &g_intid) || g_intid < 32u || g_intid >= 1020u ||
+    if (on == 0u || !machine::number("malum-eth-intid", &g_intid)) return false; /* hidden, or not in the config */
+    if (g_intid < 32u || g_intid >= 1020u ||
         !machine::number("malum-gicd", &gicd) || !machine::number("malum-boot-mpidr", &g_boot_mpidr) ||
-        !g_gicd.map(gicd, 0x10000u) || !i210_altra::prepare_card(&g_card, &g_bar) ||
-        !g_regs.map(g_bar, i210::kRegsSize) || !g_function.load(g_card, static_cast<uint32_t>(g_bar))) {
+        !g_gicd.map(gicd, 0x10000u) || !prepare_card(&g_card, &g_bar) ||
+        !g_regs.map(g_bar, kRegsSize) || !g_function.load(g_card, static_cast<uint32_t>(g_bar))) {
         klog("[ALTRA-I210] not listed for Apple's driver\n");
         return false;
     }

@@ -415,7 +415,7 @@ GGML_METAL_MUL_MM_GCN=1 \
 
 ## Built-in Intel I210 Ethernet port
 
-macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapter, or beside it. Our kext has a driver for it, off until the machine config names the port.
+macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapter, or beside it. Apple's own driver runs it, once the machine config names the port.
 
 1. In the Astra's Linux, find the port. Ours is `0003:05:00.0`:
 
@@ -427,17 +427,12 @@ macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapte
    ```bash
    harness/astra-machine astra 51IF300SFQH1 0003:04:00.0 0004:01:00.0 0003:05:00.0
    ```
-3. With macOS up, install the job that gets an address by DHCP. Once is enough:
 
-   ```bash
-   ssh root@astra-macos sh -s < malum/altra-setup/igb0-dhcp.sh
-   ```
+**It worked if** System Settings > Network lists an "Ethernet Adapter" with an address (`en1` on ours). That address differs from the USB adapter's, so change `HostName` in `~/.ssh/config` if you unplug the adapter.
 
-**It worked if** `ssh root@astra-macos ipconfig getifaddr igb0` prints an address about 15 s later. That address differs from the USB adapter's, so change `HostName` in `~/.ssh/config` if you unplug the adapter.
+It received 30 GB at 117 MB/s, checksums right, where the USB adapter has to stay at 20 MB/s for large downloads. Sending ran at 70 to 117 MB/s, slower for programs that write small pieces. No PCIe interrupt reaches macOS here, so our kext raises the port's by hand; at full speed that and the driver take about two CPUs.
 
-It moved 30 GB each way at about 115 MB/s without an error, where the USB adapter has to stay at 20 MB/s for large downloads. The driver polls, because no PCIe interrupt reaches macOS here, so it costs CPU time: 12% of one CPU idle, up to 174% at full speed.
-
-The port is `igb0` in `ifconfig`; System Settings doesn't list it. The boot argument `altra_i210=0` turns the driver off. How it works and what was tested: [docs/I210.md](docs/I210.md).
+The boot argument `altra_i210=0` hides the port. How it works and what was tested: [docs/I210.md](docs/I210.md).
 
 ## Test loop
 

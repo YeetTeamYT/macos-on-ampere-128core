@@ -357,27 +357,30 @@ class TestStub(unittest.TestCase):
         pa.add_usb_bridge(dt, 4 * pa.MSI_SIZE)
         ranges = struct.unpack("<6Q", dt.get(arm_io, "ranges"))
         self.assertEqual(ranges[1], 4 * pa.MSI_SIZE)
-        self.assertEqual(ranges[4], pa.USB_BAR_PA)
+        self.assertEqual(ranges[4:], pa.bridge_window())
         self.assertEqual(len(dt.get(arm_io + "/gic", "reg")), 48)  # the third entry is the MSI frame
         _, pci, cpu, size = struct.unpack("<I3Q", dt.get(arm_io + "/pcie", "ranges"))
-        self.assertEqual((pci, cpu, size), (pa.USB_BAR_PA, ranges[3], ranges[5]))
+        self.assertEqual((pci, cpu, size), (ranges[4], ranges[3], ranges[5]))
         self.assertEqual(dt.get(arm_io + "/pcie", "device-interrupt-parent"), b"gic!")
 
-    def test_window_for_apples_i210_driver(self) -> None:
-        self.assertEqual(pa.bridge_window(False), (pa.USB_BAR_PA, 0x100000))
+    def test_window_for_the_i210(self) -> None:
+        bare = {k: v for k, v in pa.MACHINE.items() if not k.startswith("ETH")}
+        with mock.patch.dict(pa.MACHINE, bare, clear=True):
+            self.assertEqual(pa.bridge_window(), (pa.USB_BAR_PA, 0x100000))
         below, above = pa.USB_BAR_PA - 0x100000, pa.USB_BAR_PA + 0x100000
+        eth = lambda bar, intid="150": bare | {"ETH": "0003:05:00.0", "ETH_BAR_PA": hex(bar), "ETH_INTID": intid}
         for bar, base in ((below, below), (above, pa.USB_BAR_PA)):
-            with mock.patch.dict(pa.MACHINE, {"ETH_BAR_PA": hex(bar), "ETH_INTID": "150"}):
-                self.assertEqual(pa.bridge_window(True), (base, 0x200000))
+            with mock.patch.dict(pa.MACHINE, eth(bar)):
+                self.assertEqual(pa.bridge_window(), (base, 0x200000))
         for bar in (below - 0x100000, below + 0x80000, pa.USB_BAR_PA):
-            with mock.patch.dict(pa.MACHINE, {"ETH_BAR_PA": hex(bar), "ETH_INTID": "150"}):
-                self.assertRaises(SystemExit, pa.bridge_window, True)
-        shared = {"ETH_BAR_PA": hex(below), "ETH_INTID": pa.MACHINE["USB_INTID"]}
-        with mock.patch.dict(pa.MACHINE, shared), self.assertRaisesRegex(SystemExit, "share an interrupt"):
-            pa.bridge_window(True)
-        bare = {k: v for k, v in pa.MACHINE.items() if k != "ETH_INTID"}
-        with mock.patch.dict(pa.MACHINE, bare, clear=True), self.assertRaisesRegex(SystemExit, "ETH_INTID"):
-            pa.bridge_window(True)
+            with mock.patch.dict(pa.MACHINE, eth(bar)):
+                self.assertRaises(SystemExit, pa.bridge_window)
+        with mock.patch.dict(pa.MACHINE, eth(below, pa.MACHINE["USB_INTID"])), \
+                self.assertRaisesRegex(SystemExit, "share an interrupt"):
+            pa.bridge_window()
+        with mock.patch.dict(pa.MACHINE, bare | {"ETH": "0003:05:00.0"}, clear=True), \
+                self.assertRaisesRegex(SystemExit, "ETH_BAR_PA and ETH_INTID"):
+            pa.bridge_window()
 
     def test_watch_build(self) -> None:
         with tempfile.TemporaryDirectory() as td:
