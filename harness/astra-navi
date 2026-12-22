@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-navi record|trace|test|restore NAME
 # The RX 6700 XT (Navi 22, 1002:73df) on the Astra's Linux; run nothing else there meanwhile. No macOS boot.
-#   record   Changes nothing; needs amdgpu bound: PCI state, kernel log, VBIOS, IP discovery table, firmware versions, clocks.
+#   record   Changes nothing; best with amdgpu bound: PCI state, kernel log, VBIOS, IP discovery table, firmware versions, clocks.
 #   trace    Unbinds amdgpu, resets the card's bus and binds amdgpu again, logging every register access it makes.
 #   test     Builds Windfall's pectin-amdgpu there, unbinds amdgpu, resets the card's bus, then runs our own
-#            post, gfx-status and gfx-test. Run record first: it saves the VBIOS that post needs.
+#            post, gfx-status and gfx-test, and checks CPU writes to VRAM. Run record first: it saves the VBIOS that post needs.
 #   restore  Resets the card's bus and gives the card back to amdgpu.
 # Output: logs/NAME-DATE-COMMAND.log, written as it arrives, so a card that hangs Linux still leaves its last lines;
 # larger files in logs/NAME-DATE-COMMAND/. The VBIOS and the firmware are AMD's: they stay out of git.
@@ -19,6 +19,8 @@ mkdir -p "$LOG_DIR"
 
 if [[ "$command" = test ]]; then
   rsync -a --delete --exclude build --exclude .git "$REPO_DIR/malum/" "$ASTRA:malum/"
+  ssh "$ASTRA" mkdir -p navi
+  rsync -a "$REPO_DIR/harness/vram-write-test.c" "$ASTRA:navi/"
 fi
 echo "logging to $log"
 rc=0
@@ -100,7 +102,6 @@ case $command in
       for f in amdgpu_vbios amdgpu_discovery amdgpu_gca_config; do
         sudo -n cat "$d/$f" >"$out/$f.bin" || echo "no $f"
       done
-      if [[ -s "$out/amdgpu_vbios.bin" ]]; then cp "$out/amdgpu_vbios.bin" "$work/vbios.rom"; fi
     else
       echo "amdgpu has no debugfs directory for $gpu"
     fi
@@ -112,7 +113,30 @@ case $command in
     echo 1 | sudo -n tee "$dev/rom" >/dev/null
     sudo -n cat "$dev/rom" >"$out/rom-bar.bin" || echo "the ROM BAR can't be read"
     echo 0 | sudo -n tee "$dev/rom" >/dev/null
+    # ACPI's VFCT table holds the VBIOS that UEFI ran; amdgpu takes that one here.
+    sudo -n cat /sys/firmware/acpi/tables/VFCT >"$out/vfct.bin" || true
+    python3 -I - "$out" <<'PY'
+import struct, sys
+d = sys.argv[1]
+t = open(d + "/vfct.bin", "rb").read()
+at = struct.unpack_from("<I", t, 52)[0] if len(t) > 56 else len(t)  # atombios.h UEFI_ACPI_VFCT
+while at + 28 <= len(t):
+    bus, dev, fn, vid, did, svid, sid, rev, size = struct.unpack_from("<IIIHHHHII", t, at)
+    print(f"VFCT image: bus {bus:02x} {vid:04x}:{did:04x} rev {rev:02x}, {size} bytes")
+    if (vid, did) == (0x1002, 0x73df):
+        open(d + "/vbios-vfct.bin", "wb").write(t[at + 28:at + 28 + size])
+    at += 28 + size
+    if not size:
+        break
+PY
     (cd "$out" && sha256sum ./*.bin)
+    for f in vbios-vfct.bin amdgpu_vbios.bin rom-bar.bin; do
+      if [[ "$(head -c2 "$out/$f" 2>/dev/null | od -An -tx1)" = " 55 aa" ]]; then
+        cp "$out/$f" "$work/vbios.rom"
+        say "test will use $f"
+        break
+      fi
+    done
     say "firmware files"
     ls -l /lib/firmware/amdgpu/navy_flounder_* || true
     say "display and compute devices"
@@ -150,7 +174,12 @@ case $command in
     tool info || true # it isn't posted yet
     tool post
     tool gfx-status
-    tool gfx-test
+    ok=0
+    tool gfx-test || ok=$?
+    say "CPU writes to VRAM"
+    gcc -O1 -Wall -o "$work/vram-write-test" "$work/vram-write-test.c"
+    sudo -n timeout 120 "$work/vram-write-test" "$dev"
+    ((ok == 0)) || exit "$ok"
     ;;
   restore)
     reset_card
