@@ -92,14 +92,25 @@ CPU runs: `m14-580-27-20261221-191054`, and `m15-2-20261221-201620` for the 1B p
 - **Earlier prompt numbers were wrong.** Until M15, flash attention gave wrong results on the card for prompts of about 20 tokens or more, so M14's prompt speeds (3B pp512 136.5) don't compare, nor does the pp128 row in the table above. Both models now write sensible text at their full 131072-token context (`m15-9-20261221-221313`).
 - **Power limit:** the table above was measured without one. The card then draws 120–156 W and fell off the PCIe bus within a minute in every run with 4096-token prompts (`m15-13` to `m15-15`). At 110 W it finishes, but 3B pp512 is 370, just under the CPU's 377; see the next table.
 
-The same RX 580 on the owner's Pi 5, from [ai-benchmarks issue 58](https://github.com/geerlingguy/ai-benchmarks/issues/58), against the Astra. The Pi's card had a 110 W limit, and its prompt speeds were probably measured with the flash attention bug:
+The RX 580 with the 110 W limit against no limit:
 
-| Llama 3.2 3B Instruct Q4_K_M | Pi 5, RX 580, 110 W | Astra, RX 580, 110 W (`m15-17-20261222-024027`) | Astra, no limit |
-|---|---|---|---|
-| pp512 | 133.5 | 370.4 | **415.2** |
-| pp4096 | 97.1 | **190.9** | card drops |
-| tg128 | 47.8 | 53.3 | **60.7** |
-| pp4096 + tg128 | 93.5 | **172.2** | card drops |
+| Llama 3.2 3B Instruct Q4_K_M | 110 W (`m15-17-20261222-024027`) | No limit |
+|---|---|---|
+| pp512 | 370.4 | **415.2** |
+| pp4096 | **190.9** | card drops |
+| tg128 | 53.3 | **60.7** |
+| pp4096 + tg128 | **172.2** | card drops |
+
+The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-22, from the "macOS on Pi 5" project: Windfall ed6dccc, llama.cpp 0e66caddc, tokens per second. The charts use the last column:
+
+| Model | Test | Stock kernel, flash attention off | GCN kernel, flash attention off | GCN kernel, flash attention on |
+|---|---|---|---|---|
+| Llama 3.2 1B Q8_0 | pp512 | 308.95 | 499.80 | **506.54** |
+| | tg128 | 53.50 | 53.53 | **57.47** |
+| Llama 3.2 3B Instruct Q4_K_M | pp512 | 122.75 | 191.31 | **192.80** |
+| | tg128 | 27.92 | 27.89 | **29.99** |
+
+In a 24-token test the 3B model's text was sensible with either kernel but not identical; the cause isn't confirmed. The 1B text was identical.
 
 Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), at 110 W (`m15-17-20261222-024027`). The card can't hold it, so most experts stay in RAM:
 
