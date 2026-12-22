@@ -13,7 +13,7 @@
 
 /* Must be the first thing in the RW region: build_malum_kext.py places this section there and checks it. */
 __attribute__((used, section(".data.malum_trap_abi"))) ravyn::trap_census::Abi ravyn_trap_census_abi = {
-    ravyn::trap_census::kAbiMagic, nullptr, 0u};
+    ravyn::trap_census::kAbiMagic, nullptr, 0u, nullptr};
 
 namespace ravyn::trap_census {
 
@@ -22,6 +22,11 @@ namespace {
 State *g_state = nullptr;
 Prev *g_prev = nullptr;
 uint32_t g_period_s = 0u;
+uint64_t g_shim_flags = 0u;     /* what configure_shim() published */
+uint32_t g_flagm_patch = 0u;    /* malum_flagm_patch as applied (the default when absent) */
+bool g_flagm_default = false;   /* malum_flagm_patch was absent */
+bool g_shim_configured = false; /* configure_shim() has run */
+bool g_rosetta_default = true;  /* no malum_rosetta_cpu */
 
 constexpr uint32_t kRegistryProcs = 32u;
 constexpr uint32_t kRegistrySites = 16u;
@@ -167,8 +172,37 @@ uint64_t configure_shim() noexcept {
     const bool has_pacrw = kpi_PE_parse_boot_argn("malum_pacrw", &pacrw, sizeof(pacrw)) != 0;
     const bool has_fips = kpi_PE_parse_boot_argn("fips_mode", &fips_mode, sizeof(fips_mode)) != 0;
     const bool corecrypto = pac_rewrite_policy(has_pacrw, pacrw, has_fips, fips_mode);
-    const uint64_t flags = corecrypto ? kFlagCorecryptoRw : 0u;
+    uint32_t flagm_arg = 0u;
+    const bool has_flagm = kpi_PE_parse_boot_argn("malum_flagm_patch", &flagm_arg, sizeof(flagm_arg)) != 0;
+    uint64_t flagm = flagm_policy(has_flagm, flagm_arg);
+    if ((flagm & kFlagFlagmNop) != 0u) {
+        /* The shim remembers the sites it has looked at and kept, so it analyses each one only once. */
+        constexpr size_t kKeptBytes = kFlagmKeptSlots * sizeof(uint64_t);
+        auto *kept = static_cast<uint64_t *>(kpi_IOMallocData(kKeptBytes));
+        if (kept) {
+            mem_zero(kept, kKeptBytes);
+            __atomic_store_n(&ravyn_trap_census_abi.flagm_kept, kept, __ATOMIC_RELEASE);
+        } else {
+            flagm &= ~kFlagFlagmNop;
+        }
+    }
+    uint32_t rosetta_arg = 0u;
+    const bool has_rosetta =
+        kpi_PE_parse_boot_argn("malum_rosetta_cpu", &rosetta_arg, sizeof(rosetta_arg)) != 0;
+    const uint64_t flags = (corecrypto ? kFlagCorecryptoRw : 0u) | flagm |
+                           rosetta_cpu_flags(has_rosetta, rosetta_arg, kpi_ml_get_cpu_count());
     __atomic_store_n(&ravyn_trap_census_abi.flags, flags, __ATOMIC_RELEASE);
+    g_shim_flags = flags;
+    g_flagm_patch = flagm_patch_arg(has_flagm, flagm_arg);
+    g_flagm_default = !has_flagm;
+    g_rosetta_default = !has_rosetta;
+    g_shim_configured = true;
+    klog("[malum:trap] flagm: fast=%u nop=%u (malum_flagm_patch=%u%s)\n", (flags & kFlagFlagmFast) ? 1u : 0u,
+         (flags & kFlagFlagmNop) ? 1u : 0u, g_flagm_patch, has_flagm ? "" : ", default");
+    if (has_rosetta)
+        klog("[malum:trap] x86_64 threads run on CPU %u, or the highest present below it "
+             "(malum_rosetta_cpu)\n",
+             rosetta_cpu(flags));
     const char *mode = corecrypto ? "rewrite" : "emulate";
     if (has_fips)
         klog("[malum:trap] corecrypto pages: %s (malum_pacrw=%u fips_mode=0x%x)\n", mode,
@@ -177,6 +211,23 @@ uint64_t configure_shim() noexcept {
         klog("[malum:trap] corecrypto pages: %s (malum_pacrw=%u, no fips_mode)\n", mode,
              has_pacrw ? pacrw : 1u);
     return flags;
+}
+
+bool publish_policy() noexcept {
+    if (!g_shim_configured) return false;
+    auto *dict = kpi_OSDictionary_withCapacity(8u);
+    if (!dict) return false;
+    put(dict, "Flags", g_shim_flags);
+    put(dict, "MalumFlagmPatch", static_cast<uint64_t>(g_flagm_patch));
+    put(dict, "MalumFlagmPatchSource", g_flagm_default ? "default" : "boot-arg");
+    put(dict, "VectorFastPath", (g_shim_flags & kFlagFlagmFast) != 0u ? 1ULL : 0ULL);
+    put(dict, "FlagmNops", (g_shim_flags & kFlagFlagmNop) != 0u ? 1ULL : 0ULL);
+    put(dict, "CorecryptoRewrite", (g_shim_flags & kFlagCorecryptoRw) != 0u ? 1ULL : 0ULL);
+    put(dict, "RosettaCPU", static_cast<uint64_t>(rosetta_cpu(g_shim_flags)));
+    put(dict, "RosettaCPUSource", g_rosetta_default ? "default" : "boot-arg");
+    const bool ok = status::set_object("TrapShim", dict);
+    kpi_OSObject_release(dict);
+    return ok;
 }
 
 } // namespace ravyn::trap_census
