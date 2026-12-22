@@ -59,7 +59,7 @@ Runs: `bench-disk-linux-20261220-2120`; `bench-disk-macos64-20261220-2150` (boot
 - **No cache maintenance.** The Altra's PCIe snoops the CPU caches for requests without the No Snoop attribute (boot 23), and the drive's DevCtl Enable No Snoop is off (0x2020; the driver clears it anyway, and keeps cache maintenance if it won't clear). Dropping the per-request kernel mapping and cache clean took 32-thread random reads from 99237 to 167796 IOPS and one-thread writes from 40826 to 55312.
 - **One request at a time, macOS is now faster than Linux:** polling answers sooner than an interrupt.
 - **Checked:** `disk DEVICE verify` writes a block, dirties the buffer in the CPU cache, reads it back and compares, on each thread's own blocks: 0 wrong of about 1.2 million blocks per run at 4 KiB × 32 threads, 1 MiB × 8 and 132 KiB × 16, with and without cache maintenance (`bench-verify-macos-20261220-2230-q1`, `-2244-snoop`). A 4 GiB random file written, reread and copied through APFS kept its SHA-256 (`bench-apfs-verify-20261220-2247-snoop`).
-- **Still behind Linux:** random reads at 32 threads (82%). Every waiting thread spins and takes one lock to reap; a single reaper, or interrupts, would cut that contention.
+- **Still behind Linux:** random reads at 32 threads (82%). Every waiting thread spins and takes one lock to reap. A single reaper with the others asleep was slower (`nvme-sleep1-20261221-003414`); interrupts might cut that contention.
 - **An x4 adapter:** both systems now fill the x1 link sequentially (about 985 MB/s at most), so x4 would raise sequential throughput toward the drive's own limit (about 3 GB/s for the XG6 series, by Toshiba's data sheet; not measured here), and random I/O with it. Worth it for both.
 
 ### GPU: RX 580 against RX 460

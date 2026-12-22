@@ -1,6 +1,6 @@
 # Malum files for the Altra
 
-The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo builds, plus the Altra target. Nothing here is sent to Malum.
+The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo builds, plus the Altra target. What went upstream, and what still could, is in [docs/UPSTREAM.md](../docs/UPSTREAM.md).
 
 - **Source:** `f67b762` on Malum's `main` (2026-12-21), imported byte for byte in its own commit, at the same relative paths. Files Malum has since replaced or deleted, which the Altra still uses, stay at `e7290ca` (2026-12-15), as the table says.
 - **License:** MIT, © 2026 cam396 ([LICENSE](LICENSE)). Our additions here are MIT too.
