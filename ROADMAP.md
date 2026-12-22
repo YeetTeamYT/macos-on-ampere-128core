@@ -176,7 +176,32 @@ llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4
 
 **Done when:** the Astra runs everything M13 did from Windfall's tree, with METRICS.md rows no worse than M13's, and the old copies are gone. Met (`windfall5-20261221-021034`), once the Windfall branch is merged and the submodule moves to Windfall's `master`.
 
-## M17 — Build BetterSystemSettings on the Astra
+## M17 — RDNA2 bring-up: RX 6700 XT
+
+The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Astra since 2026-12-22. Same generation as the RX 6800 XT, so the work carries over to it and is the base for RDNA3 (RX 7600, then RX 7900 XT and Pro W7700) and RDNA4 (RX 9070 XT, AI Pro R9700). Card ranking and reasons: see docs/GPUS.md once it covers RDNA.
+
+- [ ] Under Linux first: amdgpu binds, `lspci -vv` shows the VRAM BAR (12 GiB? resizable?), and radeonsi passes `si_probe.linux`. Record what Linux does at init (firmware files, PSP and SMU messages) as the reference.
+- [ ] New in pectin, none of it shared with Polaris:
+  - Firmware through the PSP (signed images, its own boot steps and a protected memory region) instead of the SMU loading it directly.
+  - Navi 22's golden registers and shader-engine layout.
+  - GFX10 ring and queue setup.
+  - No GB_TILE_MODE tables: RDNA uses swizzle modes, so the shim's tiling code goes away.
+- [ ] Compute only at first, as M13 started: post, firmware, ring, a fill kernel, then the kext's accelerator and `client-run`. HDMI through DCN 3.0 is a separate, larger project; keep VGA and llvmpipe for the screen meanwhile.
+- [ ] Memory: check whether VMID 0 without page tables still works on GFX10; if not, the kext needs GPU page tables.
+- [ ] radeonsi on macOS: `ac_pectin_drm.c` with a recording from this card (`astra-polaris record` generalized past Polaris), then `si_probe.mac`.
+- [ ] Metal: ACO for gfx1031 in `pectin-aco`. RDNA runs wave32 natively, matching Metal's 32-lane SIMD-groups, so PectinPolaris's 64-wide emulation of them isn't needed.
+- [ ] Watch for: a 12 GiB VRAM window on the Ampere (same question as the RX 580's), more arm64 alignment faults (`vram_fixup.c`), and newer firmware the license rules keep out of git.
+- [ ] Last step, after the card works: a right CPU-drawn (llvmpipe) desktop, above all at boot, on the VGA output too. The green and magenta patches keep coming back. Two causes are known: WindowServer had no renderer running (`m14-580-9`), and with a cold shader cache some shaders took 5-6 s each to compile, so WindowServer gave up on the renderer and left unrendered pixels on screen (`m14-580-25`; right on the next boot, `m14-580-26`).
+  - Fill the shader cache when a renderer is installed, not during the first boot with it.
+  - Never show unrendered pixels: keep the last good frame or black while a shader compiles or the renderer is missing, then redraw the whole screen.
+  - Start llvmpipe at boot whenever the card's renderer isn't running, and log which one draws.
+  - Check: a first boot after a rebuild and a boot with no renderer for the card both show the right colors, in screenshots of VGA (BMC) taken from the login window on.
+
+**Wins if it works:** 40 CUs, about 384 GB/s plus 96 MB of Infinity Cache, and 12 GB of VRAM. That's roughly 1.5× the RX 580's bandwidth, with room for larger llama.cpp models.
+
+**Done when:** a Metal compute kernel runs on the RX 6700 XT under macOS as a normal user, and its results are right. The CPU-drawn desktop has the right colors from boot on VGA, also on the first boot after a rebuild. The desktop on the card and its HDMI port come after M17.
+
+## M18 — Build BetterSystemSettings on the Astra
 
 The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSettings), a Swift package for macOS 26 or later, builds and runs on the Thelio Astra under macOS.
 
@@ -260,24 +285,6 @@ Not scheduled.
 ### Two GPUs at once
 
 - [ ] Stretch goal: the RX 460 and the RX 580 side by side, if the Astra has the slots and lanes. Two nubs and two accelerators in the kext, one machine config entry per card, two Metal devices, and llama.cpp split across both.
-
-### RDNA2 bring-up: RX 6700 XT
-
-The first card after Polaris, for a few days of experiments: the owner has an RX 6700 XT 12 GB (Navi 22, gfx1031). Same generation as the RX 6800 XT, so the work carries over to it and is the base for RDNA3 (RX 7600, then RX 7900 XT and Pro W7700) and RDNA4 (RX 9070 XT, AI Pro R9700). Card ranking and reasons: see docs/GPUS.md once it covers RDNA.
-
-- [ ] Under Linux first: amdgpu binds, `lspci -vv` shows the VRAM BAR (12 GiB? resizable?), and radeonsi passes `si_probe.linux`. Record what Linux does at init (firmware files, PSP and SMU messages) as the reference.
-- [ ] New in pectin, none of it shared with Polaris:
-  - Firmware through the PSP (signed images, its own boot steps and a protected memory region) instead of the SMU loading it directly.
-  - Navi 22's golden registers and shader-engine layout.
-  - GFX10 ring and queue setup.
-  - No GB_TILE_MODE tables: RDNA uses swizzle modes, so the shim's tiling code goes away.
-- [ ] Compute only at first, as M13 started: post, firmware, ring, a fill kernel, then the kext's accelerator and `client-run`. HDMI through DCN 3.0 is a separate, larger project; keep VGA and llvmpipe for the screen meanwhile.
-- [ ] Memory: check whether VMID 0 without page tables still works on GFX10; if not, the kext needs GPU page tables.
-- [ ] radeonsi on macOS: `ac_pectin_drm.c` with a recording from this card (`astra-polaris record` generalized past Polaris), then `si_probe.mac`.
-- [ ] Metal: ACO for gfx1031 in `pectin-aco`. RDNA runs wave32 natively, matching Metal's 32-lane SIMD-groups, so PectinPolaris's 64-wide emulation of them isn't needed.
-- [ ] Watch for: a 12 GiB VRAM window on the Ampere (same question as the RX 580's), more arm64 alignment faults (`vram_fixup.c`), and newer firmware the license rules keep out of git.
-
-**Wins if it works:** 40 CUs, about 384 GB/s plus 96 MB of Infinity Cache, and 12 GB of VRAM. That's roughly 1.5× the RX 580's bandwidth, with room for larger llama.cpp models.
 
 ### Upstream to Project Malum and pectin (was M12)
 
