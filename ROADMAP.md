@@ -191,10 +191,15 @@ The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Ast
 - [ ] radeonsi on macOS: `ac_pectin_drm.c` with a recording from this card (`astra-polaris record` generalized past Polaris), then `si_probe.mac`.
 - [ ] Metal: ACO for gfx1031 in `pectin-aco`. RDNA runs wave32 natively, matching Metal's 32-lane SIMD-groups, so PectinPolaris's 64-wide emulation of them isn't needed.
 - [ ] Watch for: a 12 GiB VRAM window on the Ampere (same question as the RX 580's), more arm64 alignment faults (`vram_fixup.c`), and newer firmware the license rules keep out of git.
+- [ ] Last step, after the card works: a right CPU-drawn (llvmpipe) desktop, above all at boot, on the VGA output too. The green and magenta patches keep coming back. Two causes are known: WindowServer had no renderer running (`m14-580-9`), and with a cold shader cache some shaders took 5-6 s each to compile, so WindowServer gave up on the renderer and left unrendered pixels on screen (`m14-580-25`; right on the next boot, `m14-580-26`).
+  - Fill the shader cache when a renderer is installed, not during the first boot with it.
+  - Never show unrendered pixels: keep the last good frame or black while a shader compiles or the renderer is missing, then redraw the whole screen.
+  - Start llvmpipe at boot whenever the card's renderer isn't running, and log which one draws.
+  - Check: a first boot after a rebuild and a boot with no renderer for the card both show the right colors, in screenshots of VGA (BMC) taken from the login window on.
 
 **Wins if it works:** 40 CUs, about 384 GB/s plus 96 MB of Infinity Cache, and 12 GB of VRAM. That's roughly 1.5× the RX 580's bandwidth, with room for larger llama.cpp models.
 
-**Done when:** a Metal compute kernel runs on the RX 6700 XT under macOS as a normal user, and its results are right. The desktop on the card and its HDMI port come after that.
+**Done when:** a Metal compute kernel runs on the RX 6700 XT under macOS as a normal user, and its results are right. The CPU-drawn desktop has the right colors from boot on VGA, also on the first boot after a rebuild. The desktop on the card and its HDMI port come after M17.
 
 ## M18 — Build BetterSystemSettings on the Astra
 
