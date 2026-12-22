@@ -1,6 +1,8 @@
 # Rosetta 2 on the Altra
 
-Not working yet. The hang is fixed: x86_64 programs now start and quit at once, because Rosetta requires a 24 MHz system counter and the Altra's runs at 25 MHz.
+x86_64 programs run, with correct clocks and timers (`shared-2`). Two things were in the way: 40-bit addresses with 4 KB pages, and Rosetta's assumption of a 24 MHz system counter; the Altra's runs at 25 MHz.
+
+Tested so far: small command line programs. No x86_64 app with a window, and no long run.
 
 ## What was wrong: 40-bit addresses with 4 KB pages
 
@@ -15,9 +17,9 @@ TCR_EL1                 0x3265112511         4 KB pages, 40 bits; the other CPUs
 
 Two samples 51 seconds apart were the same. This comes before a thread is bound to its CPU, so `malum_rosetta_cpu=63` made no difference (`sync3-4`). With the third value patched too ([KERNEL.md](KERNEL.md#physical-address-size-needs-a-patch)), no CPU stops (`sync3-6`). The hangs in `sync2-1`..`3` looked the same from outside, but weren't sampled.
 
-## What is wrong now: the 25 MHz counter
+## What was wrong next: the 25 MHz counter
 
-Every x86_64 command exits within about a second with code 134 (`sync3-6`):
+Every x86_64 command exited within about a second with code 134 (`sync3-6`):
 
 ```
 assertion failed [__builtin_arm_rsr64("CNTFRQ_EL0") == kFreq24mhz]: Unsupported counter frequency, check value of CNTFRQ_EL0
@@ -26,14 +28,25 @@ assertion failed [__builtin_arm_rsr64("CNTFRQ_EL0") == kFreq24mhz]: Unsupported 
 
 Malum runs the Pi 5's counter at 24 MHz with its own firmware file. On the Altra, firmware sets `CNTFRQ_EL0`, only the highest exception level can write it, and we don't flash firmware.
 
-The 24 MHz is in two places of `/usr/libexec/rosetta/runtime`, the only one of Rosetta's files we scanned that reads a counter (`sync3-7`, `-rosetta-counters.txt`):
+Rosetta (26B131) has the 24 MHz in 71 places:
 
-| Offset | What it does |
-|---|---|
-| `0x5880` | Compares `CNTFRQ_EL0` with 24000000 (`mov` and `movk` into `w9`) and asserts |
-| `0x21364` | Turns counter ticks into nanoseconds: times 125 (`mov x23, #0x7d`), divided by 3 |
+| File | Places | What the code does |
+|---|---|---|
+| `/usr/libexec/rosetta/runtime` | `0x5880` | Compares `CNTFRQ_EL0` with 24000000 (`mov` and `movk` into `w9`) and asserts |
+| the same | `0x21364` | Turns counter ticks into nanoseconds: times 125 (`mov x23, #0x7d`), divided by 3 |
+| `/usr/libexec/rosetta/oahd-helper` | `0xde5c` | The same conversion |
+| `aot_shared_cache.0` to `.6` in `/System/Cryptexes/Rosetta/System/Library/dyld` | 68, about every 128 MB | The same conversion, for the system libraries Apple translated in advance |
 
-Skipping only the check would leave x86_64 clocks 4.2% fast. At 25 MHz a tick is 40 ns, which is 120/3, so changing three instructions could cover both: the two that load 24000000, and `#0x7d` to `#0x78`. Untested. The file is on the read-only system volume, so they would have to change in memory, as the EL1 shim already does with other instructions.
+At 25 MHz a tick is 40 ns, which is 120/3. With only the runtime changed, programs ran but `mach_absolute_time` was 25/24 fast (`shared-1`: 57.6 s passed while it counted 60), because libSystem's copy is in the shared cache. A program's own `rdtsc` was right.
+
+The files are on read-only, signed volumes, so `--rosetta-timebase` changes them in memory (`rosetta_timebase.h`):
+
+- **Where:** at the exit of the kernel's `cs_validate_page`, after a page's hash has been checked and before a program can use it. Pages that macOS drops and reads again pass through there again.
+- **Match:** the page's file offset must be one of the 71, and the instructions there must be the expected ones: five words for a conversion, four for the check. The hook doesn't know the file's name. Run on every file on the disk from 15 KB up (113,919 paths), the match found only Rosetta's own files (`shared-2`, `-rosetta/match-all.txt`).
+- **Write:** only if the kernel's mapping of the page is writable. Each change prints a `[BREADCRUMB]` line with `id=0x...2500`, the file offset and the frequency.
+- **Cost:** 48 ns for each 16 KB page that is checked, measured in a macOS program. At 24 MHz nothing is changed.
+
+A macOS update moves the offsets. If the runtime's change is missing, programs stop with the assertion above; if only the shared cache's are, clocks run 4.2% fast. `clocks-x86_64 60` against another machine's clock shows that.
 
 ## Running a test
 
@@ -42,10 +55,10 @@ Skipping only the check would leave x86_64 clocks 4.2% fast. At 25 MHz a tick is
 | `malum_flagm_patch=N` | 3 | Bit 0: emulate FlagM, FJCVTZS and FRINT32/64 in the EL0 vector (`flagm_fast.S`). Bit 1: replace FlagM instructions whose flags are never read by NOPs. 0 sends every trap through XNU to the shim |
 | `malum_rosetta_cpu=N` | 3 | The CPU all x86_64 threads are bound to. Capped at the last CPU, and at 63 |
 
-The steps started from Cam396's in [ProjectMalum #44](https://github.com/Cam396/ProjectMalum/issues/44#issuecomment-7932985408). Rosetta has only run with `malum_flagm_patch=0` so far; the default is untested with it.
+The steps started from Cam396's in [ProjectMalum #44](https://github.com/Cam396/ProjectMalum/issues/44#issuecomment-7932985408). Rosetta runs with the default `malum_flagm_patch` too (`shared-1`, `shared-2`).
 
 ```bash
-MALUM_EL2_ROSETTA_AIDR=1 harness/astra-pack --macos --desktop --extra-args="malum_flagm_patch=0"
+MALUM_EL2_ROSETTA_AIDR=1 harness/astra-pack --macos --desktop
 ```
 
 Without `MALUM_EL2_ROSETTA_AIDR=1`, x86_64 programs fail with "Bad CPU type". Work over the serial console.
@@ -59,4 +72,4 @@ If a CPU stops, its tick total reads 0. Pack with `--watch`: about 200 and 245 s
 
 `malum/tests/pi/cpuload.c`, Malum's own probe, prints percentages, so a stopped CPU and an idle one both read 0%.
 
-Scalar SSE results will stay wrong until Apple's translator is patched too (`rosetta_nep_patch.py` in Malum, not imported here).
+Malum also patches Apple's translator for scalar SSE results (`rosetta_nep_patch.py`, not imported here). We haven't seen wrong ones: 5000 steps of `+ - * / sqrt` in x86_64 `perl` and `awk` print the same digits as on arm64 (`shared-1`, `shared-2`). That covers only what those two programs use.
