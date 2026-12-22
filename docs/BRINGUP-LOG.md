@@ -4,7 +4,7 @@ Newest first. One row per hardware run.
 
 ## Handoff, 2026-12-22 (M15, boot 12 of 50 used)
 
-Branches: `m15-llama` here and `m15-mul-mm` in `malum/windfall`. No PRs are open for either. Logs are git-ignored and exist only on astra-jump.
+Branch `m15-llama`, PR 75. `m15-mul-mm` was merged as Windfall PR 26, and `malum/windfall` is now at Windfall's `master` (9a44558). That adds kernel accelerator and renderer changes (PR 23) that haven't run on the Astra, and `build/efi` is still b7d5fc9: rebuild before testing the new commit. Logs are git-ignored and exist only on astra-jump.
 
 ### State of the machine
 
