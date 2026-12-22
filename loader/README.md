@@ -2,7 +2,7 @@
 
 UEFI loader for Malum on the Altra. See [../docs/BOOT-FLOW.md](../docs/BOOT-FLOW.md).
 
-Built natively on Linux on the Astra with [gnu-efi](https://github.com/ncroxon/gnu-efi). From astra-jump:
+Built natively on Linux on the Astra with [gnu-efi](https://github.com/ncroxon/gnu-efi). From your computer:
 
 ```bash
 harness/astra-build   # writes build/efi/MalumAmpere.efi

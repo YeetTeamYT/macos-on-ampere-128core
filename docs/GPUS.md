@@ -45,7 +45,7 @@ What could still differ from the RX 460, by card:
 
 ## After a swap
 
-See the README's steps under "The RX 460": `astra-machine`, `astra-polaris record`, `build`, `astra-pack`. When a card passes, add it to the tested table with its run name.
+See the README's steps under "GPUs": `astra-machine`, `astra-polaris record`, `build`, `astra-pack`. When a card passes, add it to the tested table with its run name.
 
 ## Prior art: Snapintosh (reviewed 2026-12-20)
 

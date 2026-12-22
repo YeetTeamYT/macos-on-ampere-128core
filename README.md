@@ -39,7 +39,7 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 | Path | Contents |
 |---|---|
 | `loader/` | UEFI loader (`MalumAmpere.efi`) |
-| `harness/` | Jump-host scripts: power, console logging, boot, recovery |
+| `harness/` | Scripts for your computer: build, install, power, console logging, boot, recovery |
 | `.claude/settings.json` | Claude Code command allow/deny rules |
 | `malum/` | Malum files used here, with the Altra target (MIT) |
 | `bench/hpl/` | HPL (Linpack) build for macOS ([docs/HPL.md](docs/HPL.md)) |
@@ -53,86 +53,202 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 |---|---|
 | **astra** | Thelio Astra. Linux on its own NVMe (build host, recovery); macOS on a dedicated second NVMe. |
 | **astra-bmc** | The Astra's BMC: power control and host serial console. |
-| **astra-jump** | Raspberry Pi 5 running Claude Code and the harness. Wired to the same network as astra and astra-bmc. |
+| **astra-jump** | The computer that runs the harness: any Linux computer on the same network ([Your computer](#your-computer)). Ours is a Raspberry Pi 5. |
 
 ## Setup
 
-Clone (add `--recurse-submodules` if you also want unmodified Malum for reference):
+From a fresh Linux install to the macOS desktop, by hand. Each step says where to run it: **on the Astra** (its Linux) or **on your computer**, which can be any Linux computer on the same network. If you use Claude Code, see also [docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md); nothing here needs it.
+
+The scripts and boots below have all run on the Astra, but nobody has followed this page from a fresh install yet, and a few of its one-line commands are new ([ROADMAP.md](ROADMAP.md#setup-guide-without-ai-tools-docs-in-parallel-with-the-milestones)). Times come from the [bring-up log](docs/BRINGUP-LOG.md); steps without one haven't been timed.
+
+### What you need
+
+| | |
+|---|---|
+| **The machine** | An Ampere Altra or Altra Max with UEFI, Secure Boot off. Only the Thelio Astra has been tested; [docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10) lists what another one must have. macOS gets 256 GiB of RAM unless you pass `--ram=GIB` to `astra-pack` (8 or more) |
+| **A drive for Linux** | With Ubuntu 26.04 for arm64. It builds everything, holds the loader and is the way back after a failed boot. The macOS image alone is 25.6 GB and gets unpacked beside it; allow 100 GB |
+| **A second NVMe for macOS** | 500 GB or more (the partitions take 415 GiB). **The scripts erase all of it.** One drive for both won't do: `astra-install` writes a new partition table, the setup expects fixed partition numbers, and the scripts refuse a drive that Linux uses |
+| **A USB network adapter** | With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. There is none for the Astra's own Ethernet ports. SSH, and so the desktop setup, needs it |
+| **A serial console and power control** | The Astra's BMC does both. For other ways, see [Without this BMC](#without-this-bmc) |
+| **Your computer** | Linux, on the same network as the Astra and its BMC. It must be a second computer, because the Astra reboots during the steps. Ours is a Raspberry Pi 5. A Mac hasn't been tried; see [Your computer](#your-computer) |
+| **The macOS restore image** | `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25.6 GB, from Apple (step 5). No other version works: the patches are addresses in this kernel |
+| **A GPU (optional)** | An AMD Polaris 10 or 11 card with HDMI; [docs/GPUS.md](docs/GPUS.md) lists them. Without one, the CPU draws the desktop on the BMC's VGA |
+
+### 1. Prepare Linux on the Astra
+
+On the Astra, install the build tools:
 
 ```bash
+sudo apt update
+sudo apt install -y openssh-server build-essential gnu-efi efibootmgr rsync curl git python3 liblzfse1 python3-cryptography gdisk clang lld llvm
+```
+
+The scripts run `sudo` over SSH, where it can't ask for a password, so let your user run it without one:
+
+```bash
+echo "$USER ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/malum
+```
+
+To see Linux's boot messages on the serial console too, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
+
+```bash
+GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyAMA0,115200"
+```
+
+If that boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional: true` to each unused interface in `/etc/netplan/*.yaml`, run `sudo netplan generate` and reboot.
+
+**It worked if** `sudo -n true && echo ok` prints `ok`.
+
+### 2. Set up your computer
+
+On your computer (Debian, Ubuntu or Raspberry Pi OS):
+
+```bash
+sudo apt update
+sudo apt install -y git openssh-client rsync ipmitool sshpass python3 python3-websocket python3-pil
 git clone https://github.com/geerlingguy/macos-on-ampere.git
+cd macos-on-ampere
+git submodule update --init malum/windfall
+cp harness/altra.env.example harness/altra.env
 ```
 
-On **astra-jump** (Pi OS Trixie 64-bit):
+`malum/windfall` holds the graphics code, and `astra-pack` fails without it. Run all later commands from this folder.
+
+Fill in `harness/altra.env`: the names or addresses of the Astra and its BMC, and a user on each. Leave `BOOTNEXT_ID` empty until step 4. In the BMC, that user must be an Administrator, or it can't open the console.
+
+Make an SSH key if you have none (`ssh-keygen -t ed25519`), and copy it to the Astra. macOS will accept the same key. Then log in to the BMC's console once to accept its host key, because `sshpass` fails on an unknown one:
 
 ```bash
-sudo apt update && sudo apt install -y git tmux ipmitool sshpass rsync shellcheck gh gcc clang lld llvm clang-format python3-websocket python3-pil && \
-curl -fsSL https://claude.ai/install.sh | bash && \
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+source harness/altra.env
+ssh-copy-id "$ASTRA_USER@$ASTRA_HOST"
+ssh -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST"
 ```
 
-Log in to GitHub with `gh auth login` (HTTPS), then:
+Leave that console with `Enter`, `~`, `.`. The scripts read the BMC's password from the environment. Set it in each terminal you use:
 
 ```bash
-gh auth setup-git && \
-git clone https://github.com/geerlingguy/macos-on-ampere.git ~/macos-on-ampere && \
-cp ~/macos-on-ampere/harness/altra.env.example ~/macos-on-ampere/harness/altra.env
+read -rsp 'BMC password: ' IPMI_PASSWORD; export IPMI_PASSWORD
 ```
 
-Set up BMC and Astra accounts on astra-jump (kept out of this repo); the BMC account must be created as Administrator for console access. Fill in `harness/altra.env`, then connect to the BMC console once and accept its host key (`sshpass` fails on an unknown key):
+**It worked if** `harness/astra-power status` prints `Chassis Power is on`, and `harness/astra-wait-linux 10` prints `linux up`.
+
+### 3. Describe the machine
+
+On the Astra, look up the macOS drive's serial number, the USB controller that the network adapter is plugged into, and the GPU if macOS should have one:
 
 ```bash
-source ~/macos-on-ampere/harness/altra.env && ssh -p "$BMC_CONSOLE_PORT" "$BMC_USER@$BMC_HOST"
+lsblk -do NAME,MODEL,SERIAL,SIZE              # the drive macOS may ERASE
+lsblk -o NAME,SERIAL,MOUNTPOINTS              # must show nothing mounted from it
+readlink -f /sys/bus/usb/drivers/ax88179_178a/*:*   # the adapter; take the last address before /usb, like 0003:04:00.0
+lspci -Dnn | grep -iE 'vga|display'           # the GPU, like 0004:01:00.0
 ```
 
-Then start a session with `cd ~/macos-on-ampere && tmux new -s malum claude`.
-
-On **astra** (Linux), the loader builds natively:
-
-```bash
-sudo apt install -y build-essential gnu-efi efibootmgr rsync python3 liblzfse1 python3-cryptography gdisk clang lld llvm
-```
-
-Describe the machine once from astra-jump. `astra-machine` runs `machine_conf.py` as root on the machine's Linux, which reads the addresses from ACPI, sysfs and the kernel log, and writes `machines/NAME.conf`. Give it the serial of the NVMe that macOS may erase and the `lspci` address of the USB controller for macOS; it refuses a drive this Linux uses. Set `MACHINE=NAME` in `harness/altra.env` (default `astra`). Everything that boots macOS reads that file, and nothing machine-specific is compiled in:
+On your computer, give them to `astra-machine`; leave out the last one without a GPU. These are our values:
 
 ```bash
 harness/astra-machine astra 51IF300SFQH1 0003:04:00.0 0004:01:00.0
 ```
 
-The last argument is optional: a PCIe GPU for macOS (the RX 460), whose BARs and option ROM the config records from sysfs.
+It reads the machine's addresses from ACPI, sysfs and the kernel log, as root on its Linux, and writes `machines/astra.conf`. It refuses a drive that this Linux uses. For another name than `astra`, set `MACHINE` in `harness/altra.env` too. Everything that boots or installs macOS reads that file, and nothing machine-specific is compiled in. Run it again after moving a card, drive or adapter. It takes a few seconds.
 
-Copy `UniversalMac_27.2.1_26B131_Restore.ipsw` to `/srv/ipsw/` on the Astra, then extract the kernelcache, DeviceTree and TrustCaches once from astra-jump:
+**It worked if** it prints `wrote .../machines/astra.conf`, and `MACOS_NVME_SERIAL` in that file is the drive you mean.
+
+### 4. Build and try the loader
+
+On your computer:
 
 ```bash
-source harness/lib.sh && rsync -a --exclude build malum/ "$ASTRA:malum/" && \
-ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw --ramdisk'
+harness/astra-build     # builds MalumAmpere.efi on the Astra and copies it to build/efi/; a few seconds
 ```
 
-To boot from the NVMe, decrypt Apple's Base System (Apple's key server provides the key), then write it to the macOS drive. `astra-install` picks the drive by the serial in `machines/NAME.conf` and **erases it**:
+On the Astra, once, add a UEFI entry for it. The entry stays out of the boot order, so normal boots still go to Linux:
 
 ```bash
-ssh "$ASTRA" 'cd malum && python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw --images --decrypt && \
-  MALUM_LZFSE_SO=/usr/lib/aarch64-linux-gnu/liblzfse.so.1 python3 malum-xlate/dmg_to_raw.py build/macos27-rootfs/022-22150-178.dmg build/work/basesystem.raw'
-harness/astra-install build/work/basesystem.raw
+esp=$(findmnt -no SOURCE /boot/efi)
+sudo efibootmgr --create-only --disk "/dev/$(lsblk -no PKNAME "$esp")" --part "$(cat "/sys/class/block/${esp##*/}/partition")" --label Malum --loader '\EFI\malum\MalumAmpere.efi'
 ```
 
-That is enough for `astra-pack --nvme-root`. For the full system (multi-user macOS), add its volumes, then boot the Base System once to set them up:
+It lists the entries. Put the number of `Malum` (`0001` for `Boot0001`) in `BOOTNEXT_ID` in `harness/altra.env`.
+
+Now boot it once. Without a macOS payload, the loader prints what it finds in the machine and returns:
 
 ```bash
-harness/astra-install-macos write
+harness/astra-cycle inventory build/efi 'returning to the boot manager' 600
+```
+
+`astra-cycle` copies the files to `EFI/malum/` on the Astra, reboots into them, logs the serial console to `logs/`, then power-cycles and waits for Linux. From reboot to Linux's login takes about 3 minutes on the Astra.
+
+**It worked if** it ends with `cycle inventory: console result 0`, and the log lists the CPUs, GIC, UART and memory.
+
+### 5. Get the macOS files
+
+On the Astra, download the restore image from Apple:
+
+```bash
+sudo mkdir -p /srv/ipsw && sudo chown "$USER" /srv/ipsw
+curl -fL -C - -o /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw \
+  https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/UniversalMac_27.2.1_26B131_Restore.ipsw
+```
+
+Its SHA-256, as [ipsw.io](https://www.ipsw.io/download/VirtualMac2,1/26B131) lists it, is `233e85a09887579d47d0b195e7db72be7f204261059c6946f719acf6b300814f`.
+
+On your computer, copy the tools over:
+
+```bash
+source harness/altra.env
+rsync -a --exclude build malum/ "$ASTRA_USER@$ASTRA_HOST:malum/"
+```
+
+On the Astra, extract what macOS needs. This decrypts Apple's images with the key that Apple's server hands out, so it needs internet access:
+
+```bash
+cd ~/malum
+python3 malum-xlate/extract_ipsw.py /srv/ipsw/UniversalMac_27.2.1_26B131_Restore.ipsw --ramdisk --images --decrypt
+MALUM_LZFSE_SO=/usr/lib/aarch64-linux-gnu/liblzfse.so.1 python3 malum-xlate/dmg_to_raw.py \
+  build/macos27-rootfs/022-22150-178.dmg build/work/basesystem.raw
+```
+
+**It worked if** the first command prints `[KC]`, `[DT]`, `[RAMDISK]` and an `[AEA-DONE]` line for each decrypted image, and the second ends with `[DMG->RAW DONE]`. Both can be run again; finished files are kept.
+
+### 6. Try macOS without touching a drive
+
+Before erasing anything, boot Apple's restore ramdisk to a shell. On your computer:
+
+```bash
+harness/astra-pack --with-ramdisk       # translates the kernel on the Astra and writes build/efi/payload.bin
+harness/astra-cycle ramdisk build/efi
+```
+
+**It worked if** the result is 0 and the end of the log (`logs/ramdisk-*.log`) shows a `root#` prompt, about half a minute after XNU starts. If it hangs instead, `harness/astra-power cycle` brings Linux back. Compare the log with the [bring-up log](docs/BRINGUP-LOG.md).
+
+### 7. Install macOS
+
+**This erases the macOS drive.** The scripts pick it by the serial in `machines/astra.conf`, and stop if it is mounted. On your computer:
+
+```bash
+harness/astra-install build/work/basesystem.raw   # erases the drive; writes and verifies Apple's Base System
+harness/astra-install-macos write                 # adds the system, its Cryptexes and our setup script
 harness/astra-pack --nvme-root
 harness/astra-cycle setup build/efi 'SETUP: (DONE|FAILED)|panic\(cpu' 1500
 ```
 
-When the log shows the `-sh-3.2#` prompt, start the setup from a second terminal. It takes about a minute:
+The last command boots the Base System. When its log shows the `-sh-3.2#` prompt (`tail -f logs/setup-*.log`), start the setup from a second terminal, with `IPMI_PASSWORD` set there too:
 
 ```bash
 harness/astra-console-send 'sh -c "$(head -c 65536 /dev/disk0s6)"'
 ```
 
-After `SETUP: DONE` and the return to Linux, run `harness/astra-install-macos finish`. From then on, `harness/astra-pack --macos` boots the full system (without `--macos` XNU has no root volume to wait for and never mounts one). **Its serial console is a root shell without a password**, and root can log in over SSH (`ssh root@astra-macos`) with the key in `~/.ssh/id_ed25519.pub` (or the file named by `MACOS_SSH_KEY`).
+It makes the remaining volumes and fills them, in about a minute. After `SETUP: DONE`, `astra-cycle` brings Linux back. Then finish with the one thing macOS can't do itself:
 
-macOS uses the same network adapter and address as Linux on the Astra, but has its own SSH host key. Give it a name in `~/.ssh/config` on astra-jump, with the Astra's address. Connect the first time only once macOS is up, or SSH saves Linux's key under this name:
+```bash
+harness/astra-install-macos finish
+```
+
+**It worked if** both installs print `wrote and verified` for every image, and the log has `SETUP: DONE`. After `SETUP: FAILED`, start again from `astra-install-macos write`.
+
+### 8. Boot macOS
+
+macOS uses the same network adapter and address as Linux on the Astra, but has its own SSH host key. Name it in `~/.ssh/config` on your computer, with the Astra's address:
 
 ```
 Host astra-macos
@@ -141,16 +257,108 @@ Host astra-macos
   User root
 ```
 
-For the desktop on the BMC's VGA, build the software renderer ([malum/altra-gpu](malum/altra-gpu/README.md)), pack with `--desktop` and boot. Then set up an account once over SSH and boot again:
+Then boot and log until the shell on the serial console is up. Unlike `astra-cycle`, this leaves macOS running:
 
 ```bash
-ssh "$ASTRA_USER@$ASTRA_HOST" sudo apt install -y meson ninja-build cmake pkg-config flex bison python3-mako python3-yaml python3-packaging zlib1g-dev libexpat1-dev llvm-21-dev libelf-dev
-harness/astra-gpu
-harness/astra-pack --macos --desktop
-harness/astra-desktop
+harness/astra-pack --macos
+harness/astra-console-log macos 'sh-3.2# *$' & sleep 3; harness/astra-boot build/efi; wait
 ```
 
-`astra-desktop` makes an administrator called `astra` with a random password, kept in `~/.config/astra-macos-user` on astra-jump, and **macOS logs it in without asking**. Run it again whenever the Metal plug-in or the renderer changes: macOS only loads the exact builds that `astra-pack --desktop` trusted, and the screen stays black with an older plug-in. The renderer logs to `/var/log/malum_gpud.log`. It also turns off three of the user's agents that spin forever without an Apple Account here, about 6 CPUs between them: `imagent`, `axassetsd` and `intelligenceflowd`. To turn one back on, run `sudo launchctl enable user/501/com.apple.imagent` on macOS and log in again.
+**It worked if** `ssh root@astra-macos sw_vers` prints 27.2.1, about a minute after XNU starts. Don't connect earlier than that the first time, or SSH may save Linux's key under this name.
+
+**The serial console is now a root shell without a password.** Root logs in over SSH with the key in `~/.ssh/id_ed25519.pub`, or the file `MACOS_SSH_KEY` named during `astra-install-macos write`.
+
+Each `astra-boot` starts macOS once. To go back to Linux, run `sync` on macOS, then `harness/astra-power cycle` and `harness/astra-wait-linux`. Building, packing and `astra-boot` all need Linux running.
+
+### 9. The desktop
+
+With Linux running, on the Astra, install what the software renderer ([malum/altra-gpu](malum/altra-gpu/README.md)) needs:
+
+```bash
+sudo apt install -y meson ninja-build cmake pkg-config flex bison python3-mako python3-yaml python3-packaging zlib1g-dev libexpat1-dev llvm-21-dev libelf-dev
+```
+
+On your computer, build it, boot macOS with it, and set up an account over SSH:
+
+```bash
+harness/astra-gpu                       # about 5 minutes the first time
+harness/astra-pack --macos --desktop
+harness/astra-console-log desktop 'sh-3.2# *$' & sleep 3; harness/astra-boot build/efi; wait
+harness/astra-desktop                   # once ssh root@astra-macos works
+```
+
+`astra-desktop` makes an administrator called `astra` with a random password, kept in `~/.config/astra-macos-user` on your computer, and **macOS logs it in without asking**. Go back to Linux as in step 8, then boot the same payload again:
+
+```bash
+harness/astra-console-log desktop 'sh-3.2# *$' & sleep 3; harness/astra-boot build/efi; wait
+harness/astra-screenshot desktop.png    # what the VGA shows, through the BMC
+```
+
+**It worked if** the BMC's screen shows the menu bar, the Dock and the wallpaper. The first boots compile shaders for minutes, with unfinished patches on screen, and app icons fill in a few minutes after the login. If the screen stays black, the Metal plug-in on macOS is not the one `astra-pack` trusted: run `astra-desktop` again and reboot.
+
+### 10. A GPU (optional)
+
+Give `astra-machine` the card's address (step 3) first. The card draws the desktop on its HDMI port, and apps get Metal compute on it.
+
+With Linux running, on the Astra:
+
+```bash
+sudo apt install -y libdrm-dev lld-21 zstd linux-firmware
+```
+
+On your computer:
+
+```bash
+harness/astra-polaris record            # records amdgpu's answers about this card; once per card
+harness/astra-polaris build             # about 15 minutes the first time
+harness/astra-pack --macos --desktop    # again, to trust the card's Metal bundle
+harness/astra-console-log gpu 'sh-3.2# *$' & sleep 3; harness/astra-boot build/efi; wait
+harness/astra-polaris install           # once ssh root@astra-macos works
+harness/astra-polaris start             # starts the card, for this boot
+```
+
+**It worked if** this passes on macOS, as root:
+
+```bash
+cd /usr/local/malum-gpu/polaris && ./pectin-amdgpu client-run fill.paco --check fill-buffer
+```
+
+Then let the card draw the desktop from the next boot on, and boot again:
+
+```bash
+harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1
+```
+
+**It worked if** the desktop is on the card's HDMI port, and `/var/log/malum_polaris.log` on macOS says `WindowServer's renderer runs on the card`. `harness/astra-polaris boot-off` undoes it. [Desktop and GPU notes](#desktop-and-gpu-notes) has the details, and what to do after swapping cards.
+
+### Your computer
+
+The scripts in `harness/` only need Bash and a few tools, on any Linux computer that reaches the Astra and its BMC. We run them on a Raspberry Pi 5 with Pi OS, which we call `astra-jump`; there is nothing special about it.
+
+| Scripts | Reach | Beyond Bash, `ssh` and `rsync` |
+|---|---|---|
+| `astra-machine`, `astra-build`, `astra-pack`, `astra-gpu`, `astra-install`, `astra-install-macos`, `astra-boot`, `astra-wait-linux`, `astra-polaris build` and `record` | The Astra's Linux, over SSH | `sha256sum` |
+| `astra-desktop`, the other `astra-polaris` commands | macOS, over SSH | `python3` |
+| `astra-power` | The BMC, IPMI over LAN | `ipmitool` |
+| `astra-console-log`, `astra-console-send` | The BMC's console, SSH on port 2200 | `sshpass`, `setsid`, `stdbuf`, `timeout` |
+| `astra-cycle` | All of the above but macOS | The same |
+| `astra-screenshot` | The BMC's remote screen, HTTPS | `timeout`, `python3-websocket`, `python3-pil` |
+
+On a Mac, none of them have been tried. The console scripts won't run on what macOS ships: they need Bash 4.2 or later, GNU coreutils (`stdbuf`, `timeout`) and `setsid` from util-linux.
+
+### Without this BMC
+
+The console is the UART in ACPI's SPCR table, at 115200 baud, 8N1. The Astra's BMC (OpenBMC) serves it over SSH on port 2200, with a password. For another BMC, change `bmc_console` in `harness/lib.sh` and the last line of `harness/astra-console-send` to its console command.
+
+With a serial cable and no BMC, the scripts in the first two rows above still work. Do the rest by hand:
+
+- Instead of `astra-cycle NAME DIR`, open the port in a terminal program that logs (`tio`, `minicom`), run `harness/astra-boot DIR`, and afterwards hold the power button to turn the machine off, then turn it on. That boot goes to Linux.
+- Type the setup command of step 7 by hand, don't paste it: XNU drops everything past 32 characters that arrive at once.
+- Without a VGA output through a BMC, the desktop needs a display that UEFI itself draws to, or a GPU from [docs/GPUS.md](docs/GPUS.md).
+
+## Desktop and GPU notes
+
+Run `astra-desktop` again whenever the Metal plug-in or the renderer changes: macOS only loads the exact builds that `astra-pack --desktop` trusted, and the screen stays black with an older plug-in. The renderer logs to `/var/log/malum_gpud.log`. `astra-desktop` also turns off three of the user's agents that spin forever without an Apple Account here, about 6 CPUs between them: `imagent`, `axassetsd` and `intelligenceflowd`. To turn one back on, run `sudo launchctl enable user/501/com.apple.imagent` on macOS and log in again.
 
 Safari runs JavaScript with JavaScriptCore's JIT: Malum's EL1 shim emulates the instructions it uses that the Neoverse N1 lacks. Older images had a `local.malum-nojit` login agent and a locked reopen list instead; `astra-desktop` removes both. OpenGL uses Apple's software renderer, because Apple's OpenGL-on-Metal layer rejects our Metal device.
 
@@ -161,42 +369,25 @@ rm -rf "$(sudo -u astra getconf DARWIN_USER_CACHE_DIR)com.apple.iconservices" /L
 killall -9 iconservicesd; killall -9 iconservicesagent
 ```
 
-### The RX 460
+### GPUs
 
-With a GPU in the machine config, macOS lists the card (System Information shows "AMD Radeon RX 460 Graphics") and the kext publishes pectin's `PectinPolarisAccelerator` for it. The boot argument `altra_gpu=0` leaves the card alone. The Astra's UEFI doesn't post the card, so it needs pectin's tools once per boot. Build them on the Astra's Linux (once, after `astra-gpu`; needs `meson`, `python3-mako`, `libdrm-dev`, `llvm-21-dev` and `lld-21`; about 15 minutes the first time), then install and start them on the running macOS:
-
-```bash
-harness/astra-polaris build
-harness/astra-pack --macos --desktop   # trusts the new Metal bundle; boot this payload
-harness/astra-polaris install
-harness/astra-polaris start
-```
+With a GPU in the machine config, macOS lists the card (System Information shows "AMD Radeon RX 460 Graphics" for the RX 460) and the kext publishes pectin's `PectinPolarisAccelerator` for it. The boot argument `altra_gpu=0` leaves the card alone. The Astra's UEFI doesn't post the card, so it needs pectin's tools once per boot. `astra-polaris build` makes them on the Astra's Linux, and `install` and `start` put them on macOS and run them ([Setup, step 10](#10-a-gpu-optional)).
 
 `start` runs `pectin-amdgpu post` (the VBIOS's ASIC_Init) and `gfx-init` (firmware through the SMU, then the GFX ring for the kernel), leaving the memory clock to power management. For steady benchmark numbers, hold it at its top level until the next boot with `pectin-amdgpu clocks --mclk-level max`: short jobs otherwise finish before the clock rises. After that any user can run Metal kernels compiled by `pectin-aco` on the card, for example `/usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer`. Metal apps reach the card through pectin's `PectinPolaris.bundle`, a compute-only Metal device that `install` puts in `/Library/GPUBundles`: `MTLCopyAllDevices` lists it once `start` has run, as `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test --system` shows (blits, then compute kernels compiled from Metal source by Apple's front end and `pectin-aco`'s compiler). It is headless and removable, so it is never the default device, and WindowServer gets none: WindowServer and the VGA output still use Malum's renderer. Apple's own programs load the bundle only from a payload packed after it was built, because `astra-pack` puts its CDHashes in the trust cache; rebuild the payload whenever you rebuild the bundle.
 
 The GPU also reaches 256 MiB of host RAM below 4 GiB, since its addresses have 40 bits and macOS's RAM lies higher. `astra-machine` picks this window from Linux's memory map (`GPU_DMA_PA`), and the loader refuses to boot unless UEFI leaves it free. The kext turns bus mastering on only if the GPU's SMMU passes DMA through untranslated, and maps the window cached: the Altra's PCIe snoops the CPU's caches, once the kext clears the GPU's Enable No Snoop bit. `cd /usr/local/malum-gpu/polaris && ./host_dma.mac` checks it, with the desktop off the card (its renderer holds half the window).
 
-Mesa's radeonsi, the GL and Gallium driver Linux uses for this card, also runs on macOS here: `ac_pectin_drm.c` gives it the kernel interface it expects, over the same accelerator. `build` makes `si_probe.mac`, which tests it, and `malum_gpud.macsi`, the desktop's renderer: Windfall's `renderer/`, on Mesa 26.3.2 without LLVM. radeonsi asks the kernel about the card at start, and macOS has no amdgpu to answer, so record amdgpu's answers once while Linux runs, before `build`:
-
-```bash
-harness/astra-polaris record   # on the Astra's Linux, with amdgpu bound: writes build/polaris/DEVICE-REV.rec, e.g. 67ef-cf.rec
-```
+Mesa's radeonsi, the GL and Gallium driver Linux uses for this card, also runs on macOS here: `ac_pectin_drm.c` gives it the kernel interface it expects, over the same accelerator. `build` makes `si_probe.mac`, which tests it, and `malum_gpud.macsi`, the desktop's renderer: Windfall's `renderer/`, on Mesa 26.3.2 without LLVM. radeonsi asks the kernel about the card at start, and macOS has no amdgpu to answer, so `astra-polaris record` saves amdgpu's answers once while Linux runs, in `build/polaris/DEVICE-REV.rec` (for example `67ef-cf.rec`).
 
 After `install` and `start`, `cd /usr/local/malum-gpu/polaris && ./si_probe.mac /dev/null` clears and copies buffers and textures on the card, checks them from the CPU, and times a GPU copy. It runs as root, because it sets the card's tiling tables as amdgpu does. DCC compression and 2D tiling are off for now, since both still go wrong here; `AC_PECTIN_DCC=1` and `AC_PECTIN_2D=1` turn them back on. radeonsi's GTT buffers live in the host window (128 MiB per process, `AC_PECTIN_GTT_MB`), so reading the GPU's results back runs at about 10 GB/s, against 78 MB/s from VRAM.
 
-To draw the desktop on the card and show it on its HDMI port from boot on, run once after `install`:
-
-```bash
-harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1
-```
-
-From the next boot on, the boot job `local.malum-polaris` starts the card, sets the HDMI mode and starts WindowServer's renderer on radeonsi, drawing straight into the card's display buffers (GPU direct). It falls back to llvmpipe if the card doesn't start, and `start` then does nothing. Without `MALUM_GPU_SCANOUT_ONLY=1` the VGA output shows the desktop too, at a lower frame rate. `boot-off` goes back to llvmpipe at boot. The job's log is `/var/log/malum_polaris.log`.
+After `astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, the boot job `local.malum-polaris` starts the card, sets the HDMI mode and starts WindowServer's renderer on radeonsi, drawing straight into the card's display buffers (GPU direct). It falls back to llvmpipe if the card doesn't start, and `start` then does nothing. Without `MALUM_GPU_SCANOUT_ONLY=1` the VGA output shows the desktop too, at a lower frame rate. `boot-off` goes back to llvmpipe at boot. The job's log is `/var/log/malum_polaris.log`.
 
 `harness/astra-polaris desktop`, after `start`, switches the running renderer to radeonsi, and `desktop-off` switches it back to llvmpipe. Use these for tests only: after a switch, whatever the old renderer drew and WindowServer keeps (icons, glyphs, blurred backgrounds) comes up blank or garbled until it is drawn again. The boot job avoids this, because the card's renderer is the first one WindowServer meets.
 
 The card's HDMI port can show the desktop too, a copy of the VGA picture. As root on macOS, in `/usr/local/malum-gpu/polaris`, run `./pectin-amdgpu modeset --hdmi` (the monitor's preferred mode from its EDID, and a test pattern), then `./pectin-amdgpu mirror`: the kernel then copies every change on the screen to the card as well as to the VGA. `./pectin-amdgpu mirror-off` stops it and `./pectin-amdgpu off` turns the output off. Both screens must have the same size for a full copy; the CPU moves every pixel. The firmware comes from Linux's `linux-firmware` and stays out of git.
 
-Other Polaris 10 and 11 cards (RX 470/480/570/580/590, RX 460/560) should work the same way, but only the RX 460 has run on the Astra so far; [docs/GPUS.md](docs/GPUS.md) lists them by PCI ID, with what is tested. pectin picks the firmware, golden registers and shader-engine count from the PCI ID, and refuses other chips, Polaris 12 (RX 540/550) included. After a swap, under Linux:
+Other Polaris 10 and 11 cards (RX 470/480/570/580/590, RX 460/560) should work the same way, but only the RX 460 and the RX 580 have run on the Astra so far; [docs/GPUS.md](docs/GPUS.md) lists them by PCI ID, with what is tested. pectin picks the firmware, golden registers and shader-engine count from the PCI ID, and refuses other chips, Polaris 12 (RX 540/550) included. After a swap, under Linux:
 
 ```bash
 harness/astra-machine astra SERIAL USB GPU   # new IDs and BARs; compare the VRAM BAR with lspci -vv
@@ -221,20 +412,6 @@ GGML_METAL_DEVICE_NAME="RX 460" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMD
 ```
 
 `GGML_METAL_SIMDGROUP_MM=1` turns on the matrix-matrix kernels, about 5× faster on prompts. The card is slower than the Altra's CPU for now; [docs/METRICS.md](docs/METRICS.md) has the numbers.
-
-To get the Linux kernel log on the serial console, set this in `/etc/default/grub`, then run `sudo update-grub` and reboot:
-
-```bash
-GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyAMA0,115200"
-```
-
-Create the loader's UEFI entry once, outside the boot order so normal boots still go to Linux. Replace `DISK` with the Linux NVMe (check its serial with `lsblk -o NAME,SERIAL`), then put the new entry's number in `BOOTNEXT_ID` in `harness/altra.env`:
-
-```bash
-sudo efibootmgr --create-only --disk /dev/DISK --part 1 --label Malum --loader '\EFI\malum\MalumAmpere.efi'
-```
-
-If boot stalls for two minutes on `systemd-networkd-wait-online`, add `optional: true` to each unused interface in `/etc/netplan/*.yaml`, run `sudo netplan generate` and reboot.
 
 ## Test loop
 
