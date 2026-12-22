@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | not run | `bench-gb7-gpu-rx460-20261220-0906` |
+| Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | crashed (RX 580) | `bench-gb7-gpu-rx460-20261220-0906`, `tex580-2-20261222-082508` |
 
 ### Same machine under Linux
 
@@ -124,7 +124,7 @@ Logs are in `logs/` on the harness machine (not committed). JetKVM screenshots o
 - **Cinebench single-thread is one pass of the same scene on one core:** 1844 s (30.7 min) here, for 205.85. That's 1.25 times the Pi 5's 165, close to the ratio of their clocks (3.0 GHz against the Pi's stock 2.4).
 - **A window drawing during a run costs a little.** With Activity Monitor's CPU History open (64 graphs updating), Cinebench scored 11163 (`bench-cb-cpux64-20261220-1106`), with passes of 107–108 s. With it closed: 11298, passes of 106 s. The table uses the run with nothing open.
 - **Geekbench uploads.** Geekbench Browser drops results from pre-release hardware and answers with ID 0 ("Pre-Release Hardware Blocked"). Three things say "pre-release" here, and all three are changed: `hw.engineering_sample` (1 unless the kernel boots with `-engineering_sample_hide_status`, which `pack_altra.py` now always passes), `effective-production-status-ap` in `/chosen` (0 in the Apple VM device tree; `sysinfo_altra.cpp` sets 1) and the primary network interface (Geekbench hashes its MAC address into the result's ID; `sysinfo_altra.cpp` marks en0). With only the last two, results still came back as ID 0 (boot 86). With all three, both runs on boot 87 were kept: https://browser.geekbench.com/v7/cpu/1141284 from the GUI (1005 / 23452) and https://browser.geekbench.com/v7/cpu/1141333 from the command line (1007 / 23633, the table's). Boot 86's run, not kept, scored 1007 / 23492 (`bench-gb7-cpu64-20261220-1246`). The 32-CPU result was not kept; its scores come from the log.
-- **Geekbench Metal on the RX 460 asserts in its first workload** (Background Blur): MPSGraph needs Metal heaps (`newHeapWithDescriptor:` returned nil), and `PectinPolaris` has no heaps or textures. The Pi 5's RX 580 fails the same way. ROADMAP, future work: "Metal heaps and textures in PectinPolaris".
+- **Geekbench Metal crashes in its first workload** (Background Blur). On 2026-12-20 it stopped at a missing heap (`newHeapWithDescriptor:` returned nil), on the Astra's RX 460 and the Pi 5's RX 580. With Windfall's heaps it gets past that and stops at `calls visible function postfixPrimary_f, which the pipeline does not link (MTLLinkedFunctions)`, in MPS's `ndArrayConvolution2DAMD_NHWC`. The message is the same with textures (Windfall 62f1eb3) and without (9a44558), so textures aren't what stops it now; whether a later step needs them is unknown (`tex580-2`, RX 580). ROADMAP, future work: "Metal heaps and textures in PectinPolaris".
 - **Cinebench draws a blank window.** It picks the RX 460's Metal device for its UI, which can't make textures from an IOSurface. The render is CPU-only, so the score is not affected. ROADMAP has drawing its window as a goal.
 
 ## How to run
