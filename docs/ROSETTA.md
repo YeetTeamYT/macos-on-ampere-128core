@@ -24,7 +24,16 @@ assertion failed [__builtin_arm_rsr64("CNTFRQ_EL0") == kFreq24mhz]: Unsupported 
 (ThreadContext.cpp:361 init)
 ```
 
-Malum runs the Pi 5's counter at 24 MHz with its own firmware file. On the Altra, firmware sets `CNTFRQ_EL0`, only the highest exception level can write it, and we don't flash firmware. Removing the check alone would leave x86_64 programs' clocks about 4% fast, if Rosetta converts counter ticks as if they were 24 MHz. Nothing has been tried yet.
+Malum runs the Pi 5's counter at 24 MHz with its own firmware file. On the Altra, firmware sets `CNTFRQ_EL0`, only the highest exception level can write it, and we don't flash firmware.
+
+The 24 MHz is in two places of `/usr/libexec/rosetta/runtime`, the only one of Rosetta's files we scanned that reads a counter (`sync3-7`, `-rosetta-counters.txt`):
+
+| Offset | What it does |
+|---|---|
+| `0x5880` | Compares `CNTFRQ_EL0` with 24000000 (`mov` and `movk` into `w9`) and asserts |
+| `0x21364` | Turns counter ticks into nanoseconds: times 125 (`mov x23, #0x7d`), divided by 3 |
+
+Skipping only the check would leave x86_64 clocks 4.2% fast. At 25 MHz a tick is 40 ns, which is 120/3, so changing three instructions could cover both: the two that load 24000000, and `#0x7d` to `#0x78`. Untested. The file is on the read-only system volume, so they would have to change in memory, as the EL1 shim already does with other instructions.
 
 ## Running a test
 
