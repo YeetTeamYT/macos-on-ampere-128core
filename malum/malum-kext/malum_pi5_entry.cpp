@@ -17,6 +17,7 @@
 #include "vma2_kpi.hpp"
 void altra_start_graphics() noexcept; /* graphics_altra.cpp */
 void altra_publish_sysinfo() noexcept; /* sysinfo_altra.cpp */
+void altra_start_i210() noexcept; /* eth_i210_altra.cpp */
 #else
 #include "apple_usb.hpp"
 #include "bluetooth_cyw43455.hpp"
@@ -117,6 +118,7 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
 #ifdef TARGET_ALTRA
         if (!ravyn::nvme::register_nvme()) ravyn::klog("[ALTRA-NVME] no NVMe disk\n");
         altra_publish_sysinfo();
+        altra_start_i210();
         int desktop = 0;
         if (kpi_PE_parse_boot_argn("altra_desktop", &desktop, sizeof(desktop)) && desktop == 1) altra_start_graphics();
         /* Before the root mounts: the EL1 shim's corecrypto flag, and the opt-in census (malum_trapstat=1). */

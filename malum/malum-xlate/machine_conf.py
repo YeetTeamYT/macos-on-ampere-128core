@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Write a machine's config for pack_altra.py from its own Linux: ACPI tables, sysfs and the kernel log.
 
-Run as root on the machine:  machine_conf.py NAME --macos-nvme SERIAL --usb SEG:BUS:DEV.FN [--gpu SEG:BUS:DEV.FN] > NAME.conf
+Run as root on the machine:  machine_conf.py NAME --macos-nvme SERIAL --usb SEG:BUS:DEV.FN [--gpu SEG:BUS:DEV.FN]
+                  [--ethernet SEG:BUS:DEV.FN] > NAME.conf
 The macOS drive and the USB controller are named, never guessed. Everything else is read: MADT (GIC, CPUs),
 SPCR (UART), MCFG (ECAM per PCI segment), IORT (SMMUv3 per segment), /proc/iomem (RAM), sysfs (PCI), and
 the kernel log for the timer frequency and the boot CPU's redistributor frame, which no table records.
@@ -177,12 +178,22 @@ def gpu_bars(dev: str) -> dict[str, int]:
             "GPU_ROM_PA": rom[0], "GPU_ROM_SIZE": rom[1] - rom[0] + 1}
 
 
+I210_ID = 0x15338086  # the only Ethernet chip with a driver, malum-kext/eth_i210_altra.cpp
+
+
+def bridges_above(dev: str) -> list[str]:
+    """The PCI bridges between a device's root bus and the device, from its sysfs path."""
+    path = os.path.realpath(dev).split("/")
+    return [p for p in path[:-1] if re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]", p)]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("name")
     ap.add_argument("--macos-nvme", required=True, metavar="SERIAL", help="the drive macOS may use, by serial")
     ap.add_argument("--usb", required=True, metavar="BDF", help="the xHCI controller to give macOS")
     ap.add_argument("--gpu", metavar="BDF", help="a PCIe GPU for macOS to list (optional)")
+    ap.add_argument("--ethernet", metavar="BDF", help="an Intel I210 network port for macOS to drive (optional)")
     args = ap.parse_args()
 
     gic = madt()
@@ -237,6 +248,17 @@ def main() -> None:
             v["GPU_SMMU"] = smmu[seg]
             v["GPU_DMA_PA"], v["GPU_DMA_SIZE"] = gpu_dma_window()
         v.update(gpu_bars(gpu))
+    if args.ethernet:
+        eth = pci(args.ethernet)
+        if pci_id(eth) != I210_ID:
+            sys.exit(f"{args.ethernet} is not an Intel I210 ({I210_ID & 0xffff:04x}:{I210_ID >> 16:04x})")
+        seg, bridges = parse_bdf(args.ethernet)[0], bridges_above(eth)
+        if seg not in ecam or seg not in smmu:
+            sys.exit(f"segment {seg} has no ECAM or SMMUv3 in ACPI")
+        if not 1 <= len(bridges) <= 4:
+            sys.exit(f"{args.ethernet} has {len(bridges)} PCI bridges above it; the driver handles 1 to 4")
+        v.update({"ETH": args.ethernet, "ETH_ID": I210_ID, "ETH_ECAM": ecam[seg], "ETH_SMMU": smmu[seg],
+                  "ETH_BAR_PA": int(read(eth + "/resource").split()[0], 16), "ETH_BRIDGES": ",".join(bridges)})
 
     print(f"# {args.name}: written by machine_conf.py on {datetime.date.today()} from ACPI, sysfs and the kernel log")
     for key, val in v.items():

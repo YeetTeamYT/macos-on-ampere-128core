@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 XLATE = REPO_ROOT / "malum-xlate"
@@ -46,6 +47,26 @@ class TestMachine(unittest.TestCase):
         self.assertEqual((number("malum-usb-ecam"), number("malum-usb-smmu"), number("malum-usb-cfg"),
                           number("malum-usb-id"), number("malum-usb-bar"), number("malum-usb-intid")),
                          (0x27FFF0000000, 0x27FFE0000000, 4 << 20, 0x30421B21, 0x11300000, 148))
+
+
+    def test_ethernet_is_optional(self) -> None:
+        """Addresses here are made up: the Astra's come from astra-machine."""
+        bare = {k: v for k, v in pa.MACHINE.items() if not k.startswith("ETH")}
+        with mock.patch.dict(pa.MACHINE, bare, clear=True):
+            self.assertFalse([n for n, _ in pa.machine_properties() if n.startswith("malum-eth")])
+        eth = {"ETH": "0003:05:00.0", "ETH_ID": "0x15338086", "ETH_ECAM": "0x1000", "ETH_SMMU": "0x2000",
+               "ETH_BAR_PA": "0x3000", "ETH_BRIDGES": "0003:00:05.0,0003:02:01.0"}
+        with mock.patch.dict(pa.MACHINE, eth):
+            props = dict(pa.machine_properties())
+        self.assertEqual([struct.unpack("<Q", props["malum-eth-" + n])[0] for n in ("ecam", "smmu", "cfg", "id", "bar")],
+                         [0x1000, 0x2000, 5 << 20, 0x15338086, 0x3000])
+        self.assertEqual(struct.unpack("<2Q", props["malum-eth-bridges"]), (5 << 15, 2 << 20 | 1 << 15))
+
+    def test_bridges_above_a_device(self) -> None:
+        import machine_conf
+        path = "/sys/devices/pci0003:00/0003:00:05.0/0003:05:00.0"
+        with mock.patch("os.path.realpath", return_value=path):
+            self.assertEqual(machine_conf.bridges_above("x"), ["0003:00:05.0"])
 
 
 class TestKernelPatches(unittest.TestCase):

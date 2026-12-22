@@ -120,7 +120,11 @@ def machine_properties() -> list[tuple[str, bytes]]:
           ("malum-gpu-rom", u64("GPU_ROM_PA")), ("malum-gpu-rom-size", u64("GPU_ROM_SIZE"))]
          if "GPU" in MACHINE else []) \
       + ([("malum-gpu-smmu", u64("GPU_SMMU")), ("malum-gpu-dma", u64("GPU_DMA_PA")),
-          ("malum-gpu-dma-size", u64("GPU_DMA_SIZE"))] if "GPU_DMA_PA" in MACHINE else [])
+          ("malum-gpu-dma-size", u64("GPU_DMA_SIZE"))] if "GPU_DMA_PA" in MACHINE else []) \
+      + ([("malum-eth-ecam", u64("ETH_ECAM")), ("malum-eth-smmu", u64("ETH_SMMU")), ("malum-eth-cfg", off("ETH")),
+          ("malum-eth-id", u64("ETH_ID")), ("malum-eth-bar", u64("ETH_BAR_PA")),
+          ("malum-eth-bridges", b"".join(struct.pack("<Q", config_offset(b)) for b in MACHINE["ETH_BRIDGES"].split(",")))]
+         if "ETH" in MACHINE else [])
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
