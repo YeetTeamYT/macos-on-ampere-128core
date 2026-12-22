@@ -238,7 +238,7 @@ Not scheduled.
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
-`PectinPolaris` is compute-only: no textures, samplers or heaps. Geekbench 7's Metal test asserts in MPSGraph during its first workload because of this, on the Astra's RX 460 and on the Pi 5's RX 580. Calls that come back unimplemented include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
+`PectinPolaris` is compute-only: no textures or samplers, and heaps only since Windfall. Geekbench 7's Metal test asserts in MPSGraph during its first workload because of this, on the Astra's RX 460 and on the Pi 5's RX 580. Calls that came back unimplemented then include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
 
 - [ ] Heaps: Windfall's `metal/device.m` now has `newHeapWithDescriptor:` and `heapBufferSizeAndAlignWithLength:options:`. Still to check that MPSGraph accepts their sizes and alignment.
 - [ ] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures.
