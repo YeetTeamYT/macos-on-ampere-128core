@@ -63,6 +63,7 @@ struct IOAudioDevice;
 struct IOAudioEngine;
 struct IOAudioStream;
 struct IOAudioEngineUserClient;
+struct IOAudioControl;
 struct _IOAudioSampleRate;
 struct _IOAudioStreamFormat;
 struct IONetworkMedium;
@@ -238,10 +239,6 @@ ravyn::IOReturn kpi_IOService_registerInterrupt(ravyn::IOService *self, int sour
 ravyn::IOReturn kpi_IOService_enableInterrupt(ravyn::IOService *self, int source);
 ravyn::IOReturn kpi_IOService_disableInterrupt(ravyn::IOService *self, int source);
 ravyn::IOReturn kpi_IOService_unregisterInterrupt(ravyn::IOService *self, int source);
-/* The boot device tree: 0 is success; a null search point is the root (xnu pexpert/device_tree.h) */
-int kpi_SecureDTLookupEntry(const void *search_point, const char *path, const void **entry);
-int kpi_SecureDTGetProperty(const void *entry, const char *name, const void **value, unsigned int *size);
-const ravyn::OSObject *kpi_IORegistryEntry_getProperty(const void *self, const char *key);
 char *kpi_PE_boot_args(void);
 int kpi_PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_len);
 void kpi_clock_get_uptime(uint64_t *result);
@@ -430,7 +427,6 @@ uint32_t kpi_IOSurface_getHeight(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerRow(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerElement(const ravyn::IOSurface *surf);
 uint32_t kpi_IOSurface_getPixelFormat(const ravyn::IOSurface *surf);
-uint32_t kpi_IOSurface_getUnlockSeed(const ravyn::IOSurface *surf);
 /* Returns a retained object (caller releases) or null. */
 ravyn::OSObject *kpi_IOSurface_copyValue(const ravyn::IOSurface *surf, const char *key, uint32_t *err);
 /* Fills an IOSurfaceColorAndSpatialKeysStruct (private layout); *size is in/out. */
@@ -612,6 +608,27 @@ void kpi_IOAudioStream_addAvailableFormat(ravyn::IOAudioStream *self,
                                           uint32_t driverExtSize);
 ravyn::IOReturn kpi_IOAudioStream_setFormat(ravyn::IOAudioStream *self,
                                             const ravyn::_IOAudioStreamFormat *format, bool callDriver);
+/* IOAudioFamily controls (IOAudioLevelControl / IOAudioToggleControl / IOAudioControl).
+ * createVolumeControl(initialValue, minValue, maxValue, minDB, maxDB, channelID, channelName, cntrlID, usage):
+ * minDB/maxDB are IOFixed (16.16) decibels. createMuteControl(initialValue, channelID, channelName, cntrlID,
+ * usage). Both return a new control holding one reference (nullptr on failure). The int value-change handler
+ * runs on the owning engine's work loop when a client changes the value; its return value is the IOReturn
+ * of the change. addDefaultAudioControl attaches the control to the engine and retains it. */
+ravyn::IOAudioControl *kpi_IOAudioLevelControl_createVolumeControl(int32_t initialValue, int32_t minValue,
+                                                                   int32_t maxValue, int32_t minDB,
+                                                                   int32_t maxDB, uint32_t channelID,
+                                                                   const char *channelName, uint32_t cntrlID,
+                                                                   uint32_t usage);
+ravyn::IOAudioControl *kpi_IOAudioToggleControl_createMuteControl(bool initialValue, uint32_t channelID,
+                                                                  const char *channelName, uint32_t cntrlID,
+                                                                  uint32_t usage);
+void kpi_IOAudioControl_setValueChangeHandler(ravyn::IOAudioControl *control,
+                                              ravyn::IOReturn (*handler)(ravyn::OSObject *target,
+                                                                         ravyn::IOAudioControl *control,
+                                                                         int32_t oldValue, int32_t newValue),
+                                              ravyn::OSObject *target);
+int32_t kpi_IOAudioControl_getIntValue(ravyn::IOAudioControl *control);
+ravyn::IOReturn kpi_IOAudioEngine_addDefaultAudioControl(void *self, ravyn::IOAudioControl *control);
 
 /* IO80211 / IOSkywalk / CoreCapture (native macOS Wi-Fi) */
 void kpi_IO80211Controller_ctor(void *self, const ravyn::OSMetaClass *meta);
@@ -960,3 +977,9 @@ struct alignas(8) CustomMetaClass {
 };
 
 } // namespace ravyn
+
+/* Forward bridge for the Ravyn -> Malum rename (chore/rename-malum-2): the clean-room HDMI audio sources
+ * (hdmi_audio_*) are already written against malum::. Drop this block when the rename lands. */
+namespace malum {
+using namespace ravyn;
+} // namespace malum

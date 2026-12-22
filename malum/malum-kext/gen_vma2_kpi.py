@@ -338,6 +338,12 @@ REQUIRED_KPIS: list[tuple[str, str]] = [
     ("kpi_IOAudioStream_addAvailableFormat",
      "__ZN13IOAudioStream18addAvailableFormatEPK20_IOAudioStreamFormatPK18_IOAudioSampleRateS5_PKPFiPKvPvjjS2_PS_Ej"),
     ("kpi_IOAudioStream_setFormat", "__ZN13IOAudioStream9setFormatEPK20_IOAudioStreamFormatb"),
+    # IOAudioFamily controls (HDMI audio software volume / mute)
+    ("kpi_IOAudioLevelControl_createVolumeControl", "__ZN19IOAudioLevelControl19createVolumeControlEiiiiijPKcjj"),
+    ("kpi_IOAudioToggleControl_createMuteControl", "__ZN20IOAudioToggleControl17createMuteControlEbjPKcjj"),
+    ("kpi_IOAudioControl_setValueChangeHandler", "__ZN14IOAudioControl21setValueChangeHandlerEPFiP8OSObjectPS_iiES1_"),
+    ("kpi_IOAudioControl_getIntValue", "__ZN14IOAudioControl11getIntValueEv"),
+    ("kpi_IOAudioEngine_addDefaultAudioControl", "__ZN13IOAudioEngine22addDefaultAudioControlEP14IOAudioControl"),
     # IO80211 / IOSkywalk / CoreCapture (native macOS Wi-Fi menu)
     ("kpi_IO80211Controller_ctor", "__ZN17IO80211ControllerC2EPK11OSMetaClass"),
     ("kpi_IO80211Controller_alloc", "__ZN17IO80211ControllernwEm"),
@@ -461,11 +467,6 @@ REQUIRED_KPIS: list[tuple[str, str]] = [
     ("kpi_gMetaClass_AppleSDXC", "__ZN9AppleSDXC10gMetaClassE"),
     ("kpi_gMetaClass_AppleSDXCSlot", "__ZN13AppleSDXCSlot10gMetaClassE"),
     ("kpi_gMetaClass_IOPCIDevice", "__ZN11IOPCIDevice10gMetaClassE"),
-    # Altra additions, last so the synthetic KPI addresses of the entries above stay as upstream's
-    ("kpi_SecureDTLookupEntry", "_SecureDTLookupEntry"),
-    ("kpi_SecureDTGetProperty", "_SecureDTGetProperty"),
-    ("kpi_IORegistryEntry_getProperty", "__ZNK15IORegistryEntry11getPropertyEPKc"),
-    ("kpi_IOSurface_getUnlockSeed", "__ZNK9IOSurface13getUnlockSeedEv"),
 ]
 
 

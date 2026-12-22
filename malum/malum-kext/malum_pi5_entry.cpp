@@ -10,20 +10,13 @@
  *   - Proceeds straight into _IOFindBSDRoot() so APFS mounts the root volume cleanly!
  */
 
-#ifdef TARGET_ALTRA
-/* Altra build: the NVMe driver, always on, and the desktop's display with boot-arg altra_desktop=1. */
-#include "nvme_bcm2712.hpp"
-#include "trap_census.hpp"
-#include "vma2_kpi.hpp"
-void altra_start_graphics() noexcept; /* graphics_altra.cpp */
-void altra_publish_sysinfo() noexcept; /* sysinfo_altra.cpp */
-#else
 #include "apple_usb.hpp"
 #include "bluetooth_cyw43455.hpp"
 #include "boot_device.hpp"
 #include "display_bcm2712.hpp"
 #include "eth_rp1_macb.hpp"
 #include "freeze_probe.hpp"
+#include "hdmi_audio_bcm2712.hpp"
 #include "wifi_bcm43455.hpp"
 #include "wifi_native.hpp"
 #include "xhci_rp1.hpp"
@@ -32,6 +25,7 @@ void altra_publish_sysinfo() noexcept; /* sysinfo_altra.cpp */
 #include "header_rp1.hpp"
 #include "pcie2_diag_log.hpp"
 #include "pwrbtn_bcm2712.hpp"
+#include "radio_pins.hpp"
 #include "rtc_bcm2712.hpp"
 #include "sdhci_bcm2712.hpp"
 #include "shutdown_pi5.hpp"
@@ -44,7 +38,6 @@ void altra_publish_sysinfo() noexcept; /* sysinfo_altra.cpp */
 #include "vc_mailbox.hpp"
 #include "led_bcm2712.hpp"
 #include "vma2_kpi.hpp"
-#endif
 
 /* -mstrict-align (build_malum_kext.py) makes clang call these for struct copies and initializers it
  * cannot prove aligned. Volatile byte access keeps clang from turning the loops back into calls. */
@@ -90,7 +83,6 @@ __asm__(".text\n"
         "  ldp x29, x30, [sp], #16\n"
         "  ret\n");
 
-#ifndef TARGET_ALTRA
 /* The platform device already exists at bsd_init. Replace only the public
  * OSString. The device tree and the platform UUID keep their original values. */
 static void publish_board_serial() noexcept {
@@ -106,7 +98,6 @@ static void publish_board_serial() noexcept {
     if (dev) kpi_OSObject_release(reinterpret_cast<ravyn::OSObject *>(dev));
     ravyn::klog("[RAVYN-ID] Pi serial=%s IOPlatformSerialNumber=%s\n", serial, ok ? "published" : "failed");
 }
-#endif
 
 extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootNameSize, uint32_t *rootDev,
                                               uint32_t *flags) {
@@ -114,15 +105,6 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
     static bool s_pi5_active = false;
     if (!s_initialized) {
         s_initialized = true;
-#ifdef TARGET_ALTRA
-        if (!ravyn::nvme::register_nvme()) ravyn::klog("[ALTRA-NVME] no NVMe disk\n");
-        altra_publish_sysinfo();
-        int desktop = 0;
-        if (kpi_PE_parse_boot_argn("altra_desktop", &desktop, sizeof(desktop)) && desktop == 1) altra_start_graphics();
-        /* Before the root mounts: the EL1 shim's corecrypto flag, and the opt-in census (malum_trapstat=1). */
-        (void)ravyn::trap_census::configure_shim();
-        (void)ravyn::trap_census::start();
-#else
         int is_pi5 = 0;
         if (kpi_PE_parse_boot_argn("ravyn_pi5", &is_pi5, sizeof(is_pi5)) && is_pi5 == 1) {
             s_pi5_active = true;
@@ -195,18 +177,22 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
             const uint32_t ms_usb = elapsed_ms(t0);
 
             t0 = ravyn::now_usec();
-            if (ravyn::wifi_native::selected()) {
+            ravyn::radio::init_pins();
+            const auto wifi_mode = ravyn::wifi_native::requested_mode();
+            if (wifi_mode == ravyn::radio::WifiMode::Legacy) {
                 ravyn::klog(
-                    "[RAVYN-PI5] Stage 7: BCM2712 SDIO2 + CYW43455 Native Wi-Fi (malum_wifi=native)...\n");
-                stages.wifi = ravyn::wifi_native::register_wifi();
-            } else {
-                ravyn::klog("[RAVYN-PI5] Stage 7: BCM2712 SDIO2 + CYW43455 Wi-Fi (en1)...\n");
+                    "[RAVYN-PI5] Stage 7: CYW43455 Wi-Fi, legacy en1 driver (malum_wifi=legacy)...\n");
                 stages.wifi = ravyn::wifi::register_wifi();
+            } else if (wifi_mode == ravyn::radio::WifiMode::Off) {
+                ravyn::klog("[RAVYN-PI5] Stage 7: Wi-Fi off (malum_wifi=off)\n");
+            } else {
+                ravyn::klog("[RAVYN-PI5] Stage 7: CYW43455 Wi-Fi...\n");
+                stages.wifi = ravyn::wifi_native::register_wifi();
             }
             const uint32_t ms_wifi = elapsed_ms(t0);
 
             if (ravyn::bt::enabled()) {
-                ravyn::klog("[RAVYN-PI5] Stage 7b: BCM2712 CYW43455 Bluetooth H4 UART (malum_bt=1)...\n");
+                ravyn::klog("[RAVYN-PI5] Stage 7b: CYW43455 Bluetooth...\n");
                 stages.bluetooth = ravyn::bt::register_bluetooth();
             }
 
@@ -219,11 +205,13 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
             stages.smc = ravyn::smc::start();
             ravyn::klog("[RAVYN-PI5] Stage 8c: RP1 40-pin header (GPIO/I2C/SPI/UART)...\n");
             stages.header = ravyn::header::start();
-            /* HDMI audio was removed until a clean-room version lands; the boot-arg is a no-op. */
-            int hdmi_audio_arg = 0;
-            if (kpi_PE_parse_boot_argn("malum_hdmi_audio", &hdmi_audio_arg, sizeof(hdmi_audio_arg)) &&
-                hdmi_audio_arg == 1) {
-                ravyn::klog("[RAVYN-AUDIO] HDMI audio is not built in this version\n");
+            /* Opt-in (malum_hdmi_audio=1): clean-room HDMI audio, see docs/CLEANROOM-HDMI-AUDIO.md. */
+            if (malum::hdmi_audio::enabled()) {
+                ravyn::klog("[RAVYN-PI5] Stage 8d: BCM2712 HDMI audio (IOAudioFamily)...\n");
+                stages.hdmi_audio = malum::hdmi_audio::register_device();
+                if (!stages.hdmi_audio)
+                    ravyn::klog("[RAVYN-PI5] Stage 8d: HDMI audio not registered (reason in the "
+                                "[MALUM-AUDIO] lines above); booting without it\n");
             }
             /* Same registers again: anything latched during RP1 bring-up shows up here. */
             ravyn::pcie2diag::log_state("after RP1 drivers");
@@ -238,24 +226,22 @@ extern "C" int ravyn_pi5_before_find_bsd_root(char *rootName, unsigned int rootN
 
             stages.boot_init_ms = elapsed_ms(t_boot);
             if (!ravyn::status::publish(stages)) ravyn::klog("[RAVYN-STATUS] publish failed\n");
+            (void)ravyn::trap_census::publish_policy(); /* the policy, readable after the log wraps */
             ravyn::klog("[RAVYN-PI5] Boot timings (ms): total=%u mbox=%u rtc=%u sd=%u nvme=%u v3d=%u "
                         "disp=%u eth=%u fan=%u usb=%u wifi=%u pwr=%u\n",
                         stages.boot_init_ms, ms_mbox, ms_rtc, ms_sd, ms_nvme, ms_v3d, ms_disp, ms_eth, ms_fan,
                         ms_usb, ms_wifi, ms_pwr);
             ravyn::klog("[RAVYN-PI5] BCM2712 hardware bring-up complete -> entering IOFindBSDRoot\n");
         }
-#endif
     }
     const int status = kpi_IOFindBSDRoot(rootName, rootNameSize, rootDev, flags);
     if (s_pi5_active) {
-#ifndef TARGET_ALTRA
         if (rootName && rootNameSize) {
             const uint64_t root_id = ravyn::bootdev::root_resolved(rootName);
             if (status == 0) ravyn::bootdev::publish_boot_uuid(root_id);
         }
         ravyn::usb_stor::root_device_resolved();
         ravyn::sdhci::root_device_resolved();
-#endif
         ravyn::nvme::root_device_resolved();
     }
     return status;

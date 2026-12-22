@@ -12,6 +12,14 @@
  */
 #include "el0_translate.h"
 
+/* thread->translated bit 0 (vma2 26B131): set for Rosetta 2 (x86_64) threads; the EL0 vectors test it too. */
+#define VMA2_THREAD_TRANSLATED_OFF 0x120u
+static inline int current_thread_translated(void) {
+    uint64_t th;
+    __asm__ volatile("mrs %0, tpidr_el1" : "=r"(th));
+    return (*(const volatile uint64_t *)(th + VMA2_THREAD_TRANSLATED_OFF) & 1ULL) != 0ULL;
+}
+
 /* XNU vma2 (26B131) phystokv @ 0xfffffe000a09e740 */
 typedef uint64_t (*phystokv_fn_t)(uint64_t pa);
 #define VMA2_PHYSTOKV_VA 0xfffffe000a09e740ULL
@@ -162,15 +170,25 @@ static int el0_store(arm_saved_state64_t *ss, uint64_t va, uint32_t n, uint64_t 
  * The third word holds policy flags the kext sets from boot-args before userland starts.
  * TRAP_ABI_FLAG_CORECRYPTO_RW: rewrite libcorecrypto's pages too. Set only when fips_mode makes
  * cc_fips_test skip the HMAC over corecrypto's __text (or malum_pacrw=2 says the check is gone); without
- * it those 36 pages stay pristine and every PAC instruction in them is emulated. */
+ * it those 36 pages stay pristine and every PAC instruction in them is emulated.
+ * TRAP_ABI_FLAG_FLAGM_FAST and TRAP_ABI_FLAG_FLAGM_NOP: malum_flagm_patch bits 1 and 2. FAST is read only by
+ * flagm_fast.S in the EL0 vector; NOP makes flagm_site_rewrite() below replace dead FlagM instructions. The
+ * fourth word is then the kept-site table, TRAP_ABI_FLAGM_KEPT_SLOTS words that both of them read.
+ * Bits 15:8 (TRAP_ABI_ROSETTA_CPU_MASK): malum_rosetta_cpu + 1, the CPU bind_translated_thread() uses; 0 leaves
+ * TRANSLATED_CPU. */
 #define TRAP_ABI_VA 0xfffffe000ad1e000ULL
 #define TRAP_ABI_MAGIC 0x32534e4350415254ULL /* "TRAPCNS2" */
 #define TRAP_ABI_FLAG_CORECRYPTO_RW 1ULL
+#define TRAP_ABI_FLAG_FLAGM_FAST 2ULL
+#define TRAP_ABI_FLAG_FLAGM_NOP 4ULL
+#define TRAP_ABI_FLAGM_KEPT_SLOTS 16384u
+#define TRAP_ABI_ROSETTA_CPU_SHIFT 8u
+#define TRAP_ABI_ROSETTA_CPU_MASK 0xff00ULL
 #define TRAP_KEXT_RX_VA 0xfffffe0008d88000ULL
 #define TRAP_KEXT_RX_MAX 0x6f000ULL
 
 #define CENSUS_PAGE_REWRITE 0u /* Tier 1: whole page rewritten */
-#define CENSUS_WORD_REWRITE 1u /* Tier 1: one word of an execute-only page rewritten */
+#define CENSUS_WORD_REWRITE 1u /* one word rewritten: Tier 1 on an execute-only page, or a dead FlagM */
 #define CENSUS_EMUL_TIER1 2u   /* Tier 1 instruction emulated: the page may not be written */
 #define CENSUS_EMUL_TIER3 3u   /* emulated on every execution */
 #define CENSUS_RETRY 4u        /* already rewritten by another core */
@@ -205,6 +223,57 @@ static inline void census_record(uint64_t pc, const struct shim_note *note, int 
 static inline uint64_t abi_flags(void) {
     const volatile uint64_t *abi = (const volatile uint64_t *)TRAP_ABI_VA;
     return abi[0] == TRAP_ABI_MAGIC ? abi[2] : 0ULL;
+}
+
+/* FEAT_FlagM sites (malum_flagm_patch=2, TRAP_ABI_FLAG_FLAGM_NOP).
+ *
+ * Rosetta 2 follows most flag-setting x86 instructions with a CFINV (or RMIF / SETF8 / SETF16 / AXFLAG /
+ * XAFLAG) whose result is usually overwritten before anything reads it. flagm_sites.h decides that from the
+ * code page; such a site is replaced by a NOP through the direct map, like a Tier 1 word rewrite, and never
+ * traps again. The rewrite is a property of the code, not of the process, so it is also right for the other
+ * processes that map the same page (the x86 shared cache's AOT pages are shared by every x86 process). The
+ * direct-map write leaves the page clean: if it is evicted, the original comes back from the file and the
+ * site is rewritten again on its next trap.
+ *
+ * Sites the analysis keeps are recorded by physical address in the kext's kept table, so they are analysed
+ * once; flagm_fast.S emulates them in the EL0 vector after a hit there. A stale entry (the page was reused)
+ * only means a site is emulated instead of rewritten. Pages EL0 can write (a JIT's RWX region) are never
+ * rewritten: their code can change after the analysis. FS_OPT_CALLS assumes no flag is passed across a call
+ * or return (x86-64 psABI and AAPCS64); see flagm_sites.h. */
+#include "flagm_sites.h"
+
+static inline uint32_t flagm_kept_slot(uint64_t pa) {
+    return (uint32_t)((pa >> 2) ^ (pa >> 16)) & (TRAP_ABI_FLAGM_KEPT_SLOTS - 1u);
+}
+
+/* After the FlagM instruction w at user pc (physical pa, direct-map kva) was emulated: replace it by a NOP
+ * if its flags are dead, else remember it as kept. Returns 1 if the word was rewritten. */
+static int flagm_site_rewrite(uint64_t pc, uint64_t pa, uint64_t kva, uint32_t w) {
+    const volatile uint64_t *abi = (const volatile uint64_t *)TRAP_ABI_VA;
+    volatile uint64_t *kept = (volatile uint64_t *)abi[3];
+    if (kept == 0) return 0;
+    volatile uint64_t *slot = &kept[flagm_kept_slot(pa)];
+    if (*slot == (pa | 1ULL)) return 0;
+    int ok = (at_el0(pc, 1) & 1ULL) != 0ULL; /* not writable by EL0 */
+    if (ok)
+        ok = flagm_site_nop((const volatile uint32_t *)(kva & ~0x3fffULL), 0x1000u,
+                            (uint32_t)(kva & 0x3fffULL) >> 2, FS_OPT_CALLS, 0);
+    if (ok) {
+        uint64_t par_w = 1;
+        __asm__ volatile("at s1e1w, %1\nisb\nmrs %0, par_el1\n" : "=r"(par_w) : "r"(kva) : "memory");
+        ok = (par_w & 1ULL) == 0ULL;
+    }
+    if (!ok) {
+        *slot = pa | 1ULL;
+        return 0;
+    }
+    /* Only if the word is still the one that was analysed: another core or the page's owner may have
+     * changed it since. */
+    uint32_t old = w;
+    __asm__ volatile("cas %w0, %w2, [%1]" : "+r"(old) : "r"(kva), "r"(FS_INSN_NOP) : "memory");
+    if (old != w) return 0;
+    __asm__ volatile("dc cvau, %0\ndsb ish\nic ialluis\ndsb ish\nisb" ::"r"(kva) : "memory");
+    return 1;
 }
 
 static void flush_code_page(uint64_t kva_page, uint64_t uva_page) {
@@ -256,7 +325,14 @@ static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note
      * steady-state trap source, and disjoint from every encoding below. */
     note->disp = CENSUS_EMUL_TIER3;
     if (fp_fast_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
-    if (flagm_emulate(ss, w)) return SHIM_HANDLED; /* CFINV RMIF SETF8/16 AXFLAG XAFLAG (Rosetta 2) */
+    const uint32_t cpsr_before = ss->cpsr;
+    if (flagm_emulate(ss, w)) { /* CFINV RMIF SETF8/16 AXFLAG XAFLAG (Rosetta 2) */
+        /* x86 PF after ucomisd: V keeps "unordered" for the patched translator (nep_emulate.h). */
+        if (w == NEP_AXFLAG && current_thread_translated()) nep_axflag_keep_unordered(ss, cpsr_before);
+        if ((abi_flags() & TRAP_ABI_FLAG_FLAGM_NOP) != 0ULL && flagm_site_rewrite(pc, pa, kva, w))
+            note->disp = CENSUS_WORD_REWRITE;
+        return SHIM_HANDLED;
+    }
     /* Apple's AFPCR_EL0 (S3_6_C15_C2_5), which translated x86_64 code reads and writes to follow MXCSR.
      * The A76 has no such register and its EL0 accesses arrive here as undefined instructions. Read 0
      * and ignore writes, as the EL2 handler does for the kernel's accesses (perl died on the read). */
@@ -265,6 +341,9 @@ static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note
         ss->pc += 4;
         return SHIM_HANDLED;
     }
+    /* Scalar FP instructions a patched Rosetta translator marked (nep_emulate.h). The markers are
+     * UNALLOCATED encodings; native code that executes one still gets SIGILL. */
+    if (current_thread_translated() && nep_emulate(ss, w) == SHIM_HANDLED) return SHIM_HANDLED;
     note->disp = CENSUS_UNHANDLED;
 
     /* === TIER 1: 1-to-1 in-place rewrite of the entire 16 KiB code page === */
@@ -430,16 +509,20 @@ static int shim_translate(arm_saved_state64_t *ss, uint64_t pc, struct shim_note
  * instruction. (AST_PREEMPT alone goes through csw_check, which would keep it here.)
  * Offsets and addresses are vma2 26B131: thread_bind, thread->bound_processor, the translated flag tested by
  * the EL0 vectors, machine.CpuDatap, cpu_data.cpu_pending_ast and the packed CPU number.
+ *
+ * The CPU is TRANSLATED_CPU unless the boot-arg malum_rosetta_cpu names another (the kext passes it in the
+ * ABI flags). Machines that route a device's interrupt to CPU 3 can move x86 work off it. The kext caps it
+ * at the last CPU that exists: cpu_to_processor() does not check its index, and past the real CPUs
+ * CpuDataEntries can hold junk, so walking down from 63 on the Pi bound threads to a bad processor.
  */
 #define VMA2_THREAD_BIND_VA 0xfffffe0009f5fa5cULL
 #define VMA2_CPU_TO_PROCESSOR_VA 0xfffffe000a09b8d8ULL
-#define VMA2_THREAD_TRANSLATED_OFF 0x120u
 #define VMA2_THREAD_BOUND_PROCESSOR_OFF 0x270u
 #define VMA2_THREAD_CPU_NUMBER_OFF 0x190u
 #define VMA2_THREAD_CPUDATAP_OFF 0x198u
 #define VMA2_CPU_PENDING_AST_OFF 0x4cu
 #define VMA2_AST_PREEMPT_URGENT 0x5u
-#define TRANSLATED_CPU 3 /* highest CPU present at or below this one; CPU 0 takes most interrupts */
+#define TRANSLATED_CPU 3 /* default; highest CPU present at or below this one; CPU 0 takes most interrupts */
 
 typedef uint64_t (*thread_bind_fn_t)(uint64_t processor);
 typedef uint64_t (*cpu_to_processor_fn_t)(int cpu);
@@ -451,7 +534,8 @@ static void bind_translated_thread(void) {
     if (*(const volatile uint64_t *)(th + VMA2_THREAD_BOUND_PROCESSOR_OFF) != 0ULL) return;
 
     uint64_t proc = 0;
-    int cpu = TRANSLATED_CPU;
+    const uint64_t pick = (abi_flags() & TRAP_ABI_ROSETTA_CPU_MASK) >> TRAP_ABI_ROSETTA_CPU_SHIFT;
+    int cpu = pick != 0ULL ? (int)pick - 1 : TRANSLATED_CPU;
     for (; cpu >= 0; cpu--) {
         proc = ((cpu_to_processor_fn_t)VMA2_CPU_TO_PROCESSOR_VA)(cpu);
         if (proc != 0ULL) break;
@@ -488,6 +572,13 @@ __attribute__((section(".text.entry"))) int ravyn_arm64e_el1_shim(arm_saved_stat
     int rc = shim_translate(ss, pc, &note);
     census_record(pc, &note, rc);
     return rc;
+}
+
+/* flagm_fast.S calls this from the EL0 vector for FJCVTZS and FRINT<32|64><Z|X>, with v holding the live Vn
+ * (see fp_fast_regs). Integer-only like the rest of the shim, so it leaves the live V registers alone. */
+uint32_t flagm_fp_regs(uint32_t w, uint64_t v[2], uint32_t fpcr);
+uint32_t flagm_fp_regs(uint32_t w, uint64_t v[2], uint32_t fpcr) {
+    return fp_fast_regs(w, v, fpcr);
 }
 
 /*
