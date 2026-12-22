@@ -101,6 +101,17 @@ The same RX 580 on the owner's Pi 5, from [ai-benchmarks issue 58](https://githu
 | tg128 | 47.8 | 53.3 | **60.7** |
 | pp4096 + tg128 | 93.5 | **172.2** | card drops |
 
+The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-22, from the "macOS on Pi 5" project: Windfall ed6dccc, llama.cpp 0e66caddc, tokens per second. The charts use the last column:
+
+| Model | Test | Stock kernel, flash attention off | GCN kernel, flash attention off | GCN kernel, flash attention on |
+|---|---|---|---|---|
+| Llama 3.2 1B Q8_0 | pp512 | 308.95 | 499.80 | **506.54** |
+| | tg128 | 53.50 | 53.53 | **57.47** |
+| Llama 3.2 3B Instruct Q4_K_M | pp512 | 122.75 | 191.31 | **192.80** |
+| | tg128 | 27.92 | 27.89 | **29.99** |
+
+In a 24-token test the 3B model's text was sensible with either kernel but not identical; the cause isn't confirmed. The 1B text was identical.
+
 Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), at 110 W (`m15-17-20261222-024027`). The card can't hold it, so most experts stay in RAM:
 
 | Where | pp512 | tg128 |
