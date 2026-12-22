@@ -33,6 +33,7 @@ What could still differ from the RX 460, by card:
 - **Outputs.** pectin drives HDMI and DVI (single-link TMDS), read from the card's own VBIOS. DisplayPort needs link training and does not work yet, so a card needs an HDMI or DVI port.
 - **Power management needs the trained PCIe width.** pectin asks the SMC for the width the link trained at (x16 for the RX 580 here, x8 for the RX 460, x1 on the Pi). Before M14 it always asked for x8, and the RX 580 fell off the bus (Surprise Down) at its first clock change.
 - **2 GB cards.** radeonsi takes 1 GiB of VRAM per process (`AC_PECTIN_HEAP_MB`), so two renderers fill one.
+- **Power limit.** The RX 580 here falls off the PCIe bus under sustained compute without one (120–156 W, `m15-13` to `m15-15`). `GFX_INIT_ARGS="--power-limit 110"` with `astra-polaris boot` keeps it on (`m15-17`).
 - **Firmware.** Some RX 470/480/570/580 and RX 560 revisions run a different SMC image (`k_smc`, `k2_smc`), picked by revision as amdgpu does; the RX 460 and the RX 580 (`k_smc`) have run here.
 
 ## Not supported
