@@ -2,8 +2,70 @@
 
 Newest first. One row per hardware run.
 
+## Handoff, 2026-12-22 (M15, boot 12 of 50 used)
+
+Branches: `m15-llama` here and `m15-mul-mm` in `malum/windfall`. No PRs are open for either. Logs are git-ignored and exist only on astra-jump.
+
+### State of the machine
+
+- The Astra is in Linux and idle. The harness power-cycled it after boot 12, and the RX 580 came back: `amdgpu` bound, 8192 MiB, x16, 26 C. **No further power cycle is needed.**
+- Before the next macOS boot, unbind `amdgpu` (step 1). The owner plans to repaste the card, and to put a cable in the board's I210 port.
+- macOS runs the new `usb_ethernet` with the stall check. The payload in `build/efi` trusts it. macOS's `/var/root/llama.cpp` has the Windfall patch, plus `bench/llama/sentinel-diag.py` applied to its tests.
+
+### The card dropping off the bus (boot 12)
+
+- Seen: during `llama-bench` on the 3B model (`-p 512,4096 -n 128 -pg 4096,128 -r 3`, GCN kernel) all registers, `CONFIG_MEMSIZE` included, read `0xffffffff`. The kernel logged nothing about it. The hang was noticed about 17 minutes in; the drop itself was within roughly the first 8.
+- Not known: which test it was in. The output was buffered, so the 512-token test may have finished first; the stack sample only shows a prompt test.
+- The memory clock was pinned at 2100 MHz (`clocks --mclk-level max`), and the run started at 50 C. The run before it ended at 73 C, 749 MHz, 87 W.
+- Suspects, none tested: the pinned memory clock (this card also dropped off the bus on the Pi with memory held high, ROADMAP M14), heat (about 80 C at only 90-110 W), or the long prompt itself. Try them one at a time.
+
+### Results so far
+
+- **Speed:** table row for boot 12 above. CPU, 32 threads: 3B 377.1 / 29.1, 1B pp512 1439.6. So the card now beats the CPU at 3B prompts, but not at 1B prompts. Pi 5 with the same RX 580, 3B: pp512 133.52, pp4096 97.07, tg128 47.76, pp4096+tg128 93.53 ([ai-benchmarks issue 58](https://github.com/geerlingguy/ai-benchmarks/issues/58), 110 W limit; probably measured with the flash attention bug). docs/BENCHMARKS.md and METRICS.md are **not updated** yet.
+- **Why m15-9 generated more slowly than m15-7:** most likely a hotter card. Hot, 3B tg128 is 44-50; from a cool start 59-62. The clock also stays under 1000 MHz at about 110 W on a cool card, so there is a power limit too; its cause is not known (the PowerPlay table says TDP 145 W).
+- **"Sentinel mismatch":** very likely the card's HDP read cache, not invalidated when the driver polls the fence itself. `test-backend-ops -o CPY`: 2 of 22,200 cases failed with the fix off, 0 of 22,200 on. Not confirmed: the mechanism, and the fix on the Pi 5. The new check in `polaris-metal-test` doesn't reproduce the fault.
+- **`FLASH_ATTN_EXT`:** 5546 of 5546, then `test-backend-ops` crashes on a dk576 kernel that needs scratch memory our compiler lacks.
+- **USB network:** the AX88179's hub dies after 5-8 GB at 60 MB/s or more under macOS; 30 GB at line rate under Linux and 22 GB at 20 MB/s under macOS were fine. A reset doesn't bring it back. The new stall check is for the other fault (m15-8) and has **never fired**, so it is untested.
+- **Qwen4 35B A3B (UD-Q4_K_M):** no result yet, on CPU or GPU. On the CPU, llama.cpp was still repacking weights on one thread when it was stopped after 6 minutes. `--no-repack` should skip that; not tried.
+
+### Where things are
+
+- astra-jump: nothing of this session is running. Logs: `logs/m15-10-*`, `m15-11-*`, `m15-12-*`, `m15-linux-ax88179-*`. Built payload and GPU files: `build/efi`, `build/polaris` (same code as the commits).
+- macOS: models in `/var/root/models` (Qwen4, two files) and `/var/root/llama.cpp` (1B, 3B); scripts and outputs in `/var/root/m15`, including `usb_ethernet_stall`, the test build that drops frames, which this payload trusts.
+- Scripts in git: [bench/llama](../bench/llama/README.md).
+
+### Next steps
+
+1. Boot, with the card free of `amdgpu`. The first command returns only when the boot ends, so run it in the background:
+
+   ```bash
+   source harness/altra.env; H=$ASTRA_USER@$ASTRA_HOST
+   ssh $H 'echo 0004:01:00.0 | sudo -n tee /sys/bus/pci/drivers/amdgpu/unbind; sync'
+   harness/astra-cycle m15-13 build/efi 'ALL-DONE=42|panic\(cpu|not all free RAM' 28800
+   ```
+
+   After a code change, build first: `harness/astra-gpu && harness/astra-polaris build && harness/astra-pack --macos --desktop`, then, once macOS is up, `harness/astra-desktop && harness/astra-polaris install`. To end the boot: `harness/astra-console-send 'sync; echo ALL-DONE=$((6*7))'`.
+2. Find what drops the card: the same run with the memory clock left alone, then with the fan at 100%, then pinned. On macOS, in `/var/root/llama.cpp`:
+
+   ```bash
+   export GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 GGML_METAL_MUL_MM_GCN=1
+   ./build/bin/llama-bench -m Llama-3.2-3B-Instruct-Q4_K_M.gguf -ngl 99 -t 8 -p 512,4096 -n 128 -pg 4096,128 -r 3
+   /usr/local/malum-gpu/polaris/pectin-amdgpu clocks --fan 100          # stops the card's own fan control until the next boot
+   /usr/local/malum-gpu/polaris/pectin-amdgpu clocks --mclk-level max   # until the next boot
+   ```
+3. Confirm the sentinel mechanism with the diagnostic build already on macOS: `scp bench/llama/sentinel-loop.sh root@astra-macos:/var/root/m15/`, then there `N=100 OP=CPY bash /var/root/m15/sentinel-loop.sh`. "read again: right" means a bad read, as the fix assumes.
+4. Test the USB stall check, with the serial console at hand: on macOS copy `/var/root/m15/usb_ethernet_stall` over `/usr/local/libexec/usb_ethernet`, `launchctl kickstart -k system/local.malum.usb-ethernet`, and send more than 20,000 frames. `/var/log/usb_ethernet.log` should say `no answers`, then the reset. Put `/var/root/m15/usb_ethernet` back afterwards.
+5. Qwen4. CPU: `./build/bin/llama-bench -m /var/root/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf -ngl 0 -dev none -t 32 --repack 0 -p 512 -n 128`. GPU with the experts in RAM: the same with step 2's variables, `-ngl 99 -t 32 -ncmoe 99` and without `-dev none`; then lower `-ncmoe` until 8 GB is full. Compare the text with the CPU's.
+6. Update BENCHMARKS.md, METRICS.md and ROADMAP.md; open the Windfall PR from `m15-mul-mm`, then this repo's from `m15-llama`. The owner merges.
+7. The I210 driver (`0003:05:00.0`, `8086:1533`), its own PR once its cable is in: try Apple's `AppleEthernetE1000` dext first, then a polled driver in the kext.
+
+Keep downloads to macOS at 20 MB/s: `curl --limit-rate 20M`.
+
+## Boots
+
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-22 | `m15-12-20261222-003919` | m15-llama / windfall b7d5fc9 (committed after the boot, same code) | M15: benchmarks from a cool card (50 C or less); Qwen4 download | **3B prompts faster than the CPU; then the RX 580 fell off the PCIe bus.** Boot 12 of 50. GCN kernel, pp512 / tg128, memory clock left to DPM: 1B 1219.6 / 121.8, 3B 415.2 / 60.7; pinned: 1B 1307.1 / 121.0, 3B 406.1 / 59.0. Stock kernel: 1B 778.5 / 122.1, 3B 304.1 / 62.2. In the next run (3B, pinned, 512- and 4096-token prompts) every register read all ones. Back after the power cycle. Qwen4 downloaded at 20 MB/s, checksums match; on the CPU it was still loading after 6 minutes (`-tests.log`, `-qwen-cpu.log`) | See the handoff |
 | 2026-12-21 | `m15-11-20261221-231812` | m15-llama / m15-mul-mm (windfall), uncommitted at the time | M15: driver invalidates the card's HDP read cache before CPU reads of VRAM | **"Sentinel mismatch" very likely fixed; slow generation explained.** Boot 11 of 50. `test-backend-ops -o CPY`, 22,200 cases each way, interleaved: 2 mismatches with the fix off (`PECTIN_POLARIS_HDP=0`), 0 with it on; `FLASH_ATTN_EXT` 3 × 5546 OK with it on. After the last case the test crashes on `kernel_flash_attn_ext_vec_f16_dk576_dv512_q4_ne4`, which needs scratch memory the compiler doesn't support. 3B benchmark with clocks logged every 2 s: the card reaches about 80 °C and the core falls from 1200 to 650-950 MHz, so a hot card runs slower (pp512 390.7 first, 327.8 later). The AX88179's hub died again after 5.6 GB at 60 MB/s; results came over serial (`-tests.log`) | Benchmarks from a cool card; print the mismatching bytes |
 | 2026-12-21 | `m15-10-20261221-224958` | m15-llama / windfall 454eb65 | M15: rerun the checks; benchmarks pinned and not | **Metal checks pass; USB network lost.** Boot 10 of 50. `polaris-metal-test --system`: all pass. `FLASH_ATTN_EXT` to the end: 5545 OK, 1 FAIL, "sentinel mismatch" again but on another case, so not the attention kernel. 3B, GCN kernel, pp512 / tg128: 359.6 / 47.7, memory clock pinned 362.3 / 51.7 (`-tests.log`). The AX88179's hub stopped answering 7 GB into a full-speed download (HARDWARE.md question 13); results came over serial | Find the sentinel fault; log clocks during the benchmark |
 | 2026-12-21 | `m15-9-20261221-221313` | m15-llama / windfall 454eb65 except the test's order | M15: fills over 4 GiB in pieces | **Pass, text right at the full context.** Boot 9 of 50. Both models answer sensibly at `-c 131072` with flash attention, with either multiply kernel. pp512 / tg128, stock kernel: 1B 747.6 / 113.0, 3B 264.1 / 45.8; GCN kernel: 1B 1119.4 / 104.3, 3B 357.4 / 47.6 (`-tests.log`). `polaris-metal-test`: the new 4 GiB fill passes; the read-only buffer check failed only because the new test emptied its buffer list (moved since, not rerun) | Rerun that test, FLASH_ATTN_EXT; Windfall PR |
