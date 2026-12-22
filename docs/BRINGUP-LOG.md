@@ -10,7 +10,7 @@ The five steps of the earlier handoff are done (rows `m15-13` to `m15-18` below)
 
 - The Astra is in Linux, with the RX 580 back on `amdgpu`. Unbind it before the next macOS boot.
 - `build/efi` and macOS have Windfall 19ae058. `build/efi` is `shared-2`'s payload, with the I210 driver and Rosetta on; the one before it (`sync3-7`, Windfall 9a44558) is in `build/efi-prev-shared`, and M15's own in `build/efi-prev-m15`. Rosetta's runtime is parked in `/var/root/rosetta-off`. The payload and build with Windfall's `metal-textures` (62f1eb3) are in `build/efi-textures-62f1eb3` and `build/polaris-62f1eb3`; that payload trusts the 9a44558 plug-in too. Older rollback: `build/efi-prev-b7d5fc9` and `build/polaris-prev-b7d5fc9`.
-- **Power limit: decided to remove, not done yet.** macOS still starts the card at 110 W: `GFX_INIT_ARGS=--power-limit 110 --tiling gpu.rec` in `/usr/local/malum-gpu/polaris/boot.env`, read back after `m15-20`. The owner decided on 2026-12-22 to remove the limit; the next macOS boot is to change the line to `GFX_INIT_ARGS=--tiling gpu.rec`, keeping a backup of the file. It applies from the boot after. If the card drops again, the fallback is `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1 GFX_INIT_ARGS="--power-limit 110 --tiling gpu.rec"`. Editing `boot.env` at the first serial prompt is too late for that boot (`m15-19`).
+- **Power limit: removed** on 2026-12-22, on the owner's decision. `/usr/local/malum-gpu/polaris/boot.env` on macOS has `GFX_INIT_ARGS=--tiling gpu.rec`, and the card's start log in `shared-1-20261222-133018` has no `package power limit` line. If the card drops again, the fallback is `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1 GFX_INIT_ARGS="--power-limit 110 --tiling gpu.rec"`. Editing `boot.env` at the first serial prompt is too late for that boot (`m15-19`).
 - **Network:** Linux uses the onboard I210 (`ASTRA_HOST` in `harness/altra.env`) as well as the USB adapter; macOS has only the USB adapter (`astra-macos`).
 - After a UEFI crash the harness stops logging and power-cycles; if macOS then comes up, the harness cuts its power about 10 minutes later, when Linux hasn't answered. In `m15-18` that came just after the tests. Check `astra-cycle`'s output for `result: 1` before starting a long run.
 - macOS stamps the card's start log with the previous boot's time, because network time comes later.
@@ -23,7 +23,7 @@ The five steps of the earlier handoff are done (rows `m15-13` to `m15-18` below)
 
 ### Next steps
 
-1. Remove the limit (above), then rerun 1B (`cool-bench.sh`) and Qwen4 (`qwen-gpu.sh`) without it, from 50 C or less.
+1. Find why Qwen4's first `-nopo 1` run after the boot was 13% slower at pp512 than the same run later (`shared-1-20261222-133018`: 71.54 and 81.17).
 2. Windfall: `newBufferWithBytesNoCopy` hashes writable client memory before each commit, about 30% of a Qwen4 prompt when experts are copied to the card. It also needs as much free VRAM as the read is long, which stopped `llama-perplexity` at `-ncmoe 33`.
 3. The I210 driver, in its own PR.
 
