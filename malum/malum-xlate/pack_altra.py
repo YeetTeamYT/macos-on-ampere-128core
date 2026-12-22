@@ -132,11 +132,12 @@ HEADER_SIZE = HEADER.size + MAX_SEGMENTS * SEGMENT.size
 ALIGN = 4096
 
 # XNU programs TCR_EL1.IPS = 0b010 (40-bit physical addresses). Altra DRAM and MMIO need up to 46 bits, and
-# Neoverse N1 supports 48 (IPS = 0b101). The kernel compares TCR_EL1 with the two stored copies.
+# Neoverse N1 supports 48 (IPS = 0b101). The kernel compares TCR_EL1 with the stored copies.
 PA48_PATCHES = (
     (0xFFFFFE0009ED4290, "<I", 0xF2C00441, 0xF2C004A1),  # movk x1, #0x22 -> #0x25, lsl #32
     (0xFFFFFE00078A4700, "<Q", 0x000800226511A511, 0x000800256511A511),
     (0xFFFFFE00078A4778, "<Q", 0x000800226511A511, 0x000800256511A511),
+    (0xFFFFFE00078A4688, "<Q", 0x0008002265112511, 0x0008002565112511),  # 4 KB pages, for x86_64 processes
 )
 
 # Altra's console is an SBSA Generic UART (ACPI ARMH0011), which has no UARTCR or UARTLCR_H. XNU's PL011 init

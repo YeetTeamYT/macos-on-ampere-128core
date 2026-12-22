@@ -28,12 +28,53 @@ namespace ravyn::trap_census {
 inline constexpr uint64_t kAbiMagic = 0x32534e4350415254ULL; /* "TRAPCNS2" */
 /* flags: rewrite PAC instructions in libcorecrypto's pages too (pac_rewrite_policy()). */
 inline constexpr uint64_t kFlagCorecryptoRw = 1ULL;
+/* flags: emulate FlagM, FJCVTZS and FRINTTS traps in the EL0 vector, before XNU saves any state
+ * (flagm_policy()). */
+inline constexpr uint64_t kFlagFlagmFast = 2ULL;
+/* flags: replace FlagM instructions whose flags are dead by NOPs (flagm_policy()); needs flagm_kept. */
+inline constexpr uint64_t kFlagFlagmNop = 4ULL;
+/* flags bits 15:8: malum_rosetta_cpu + 1, the CPU the EL1 shim binds every x86_64 (Rosetta 2) thread to (it
+ * takes the highest CPU present at or below it); 0 keeps the shim's default, kRosettaCpuDefault. Capped at the
+ * last CPU (ncpu - 1, from ml_get_cpu_count()) and at kRosettaCpuMax: cpu_to_processor() does not check its
+ * index, and the entries past the real CPUs are not all null. With no CPU count the default stays. */
+inline constexpr uint64_t kRosettaCpuShift = 8u;
+inline constexpr uint64_t kRosettaCpuMask = 0xffULL << kRosettaCpuShift;
+inline constexpr uint32_t kRosettaCpuDefault = 3u;
+inline constexpr uint32_t kRosettaCpuMax = 63u;
+constexpr uint64_t rosetta_cpu_flags(bool has_arg, uint32_t arg, int ncpu) noexcept {
+    if (!has_arg || ncpu <= 0) return 0u;
+    uint32_t last = static_cast<uint32_t>(ncpu - 1);
+    if (last > kRosettaCpuMax) last = kRosettaCpuMax;
+    return static_cast<uint64_t>((arg > last ? last : arg) + 1u) << kRosettaCpuShift;
+}
+constexpr uint32_t rosetta_cpu(uint64_t flags) noexcept {
+    const uint64_t v = (flags & kRosettaCpuMask) >> kRosettaCpuShift;
+    return v != 0u ? static_cast<uint32_t>(v - 1u) : kRosettaCpuDefault;
+}
+/* Slots of the flagm_kept table: physical addresses (| 1) of FlagM sites the shim has seen and kept. */
+inline constexpr uint32_t kFlagmKeptSlots = 16384u;
 using RecordFn = void (*)(uint64_t pc, uint32_t insn, uint32_t disp, uint32_t detail);
 struct Abi {
     uint64_t magic;
     RecordFn record; /* nullptr until start() has enabled the census */
     uint64_t flags;  /* set once by configure_shim(), before userland runs */
+    uint64_t *flagm_kept; /* kFlagmKeptSlots words, or nullptr; set before kFlagFlagmNop */
 };
+
+/* Trap fast-path policy from malum_flagm_patch, a bit mask; absent = kFlagmPatchDefault, 0 = all off:
+ *   1  emulate in the EL0 vector (malum-xlate/flagm_fast.S) the traps it can do without XNU: CFINV RMIF SETF8
+ *      SETF16 AXFLAG XAFLAG (Rosetta 2) and FJCVTZS FRINT32Z/32X/64Z/64X (JavaScript JITs)
+ *   2  replace each FlagM instruction whose flags are dead by a NOP the first time it traps
+ *      (malum-xlate/flagm_sites.h)
+ * Other bits are ignored. */
+inline constexpr uint32_t kFlagmPatchDefault = 3u;
+constexpr uint32_t flagm_patch_arg(bool has_arg, uint32_t arg) noexcept {
+    return has_arg ? arg : kFlagmPatchDefault;
+}
+constexpr uint64_t flagm_policy(bool has_arg, uint32_t arg) noexcept {
+    const uint32_t v = flagm_patch_arg(has_arg, arg);
+    return ((v & 1u) != 0u ? kFlagFlagmFast : 0u) | ((v & 2u) != 0u ? kFlagFlagmNop : 0u);
+}
 
 /* Whether the shim may rewrite libcorecrypto's 36 __text pages.
  *
@@ -110,7 +151,7 @@ static_assert(sizeof(kInsnNames) / sizeof(kInsnNames[0]) == kInsnCount);
 /* What the shim did with the trap. The numbers are the CENSUS_* values in malum_el1_shim.c. */
 enum class Disp : uint8_t {
     kPageRewrite, /* Tier 1: the whole 16 KiB page was rewritten; detail = words replaced */
-    kWordRewrite, /* Tier 1 on an execute-only (JIT) page: only the trapping word was rewritten */
+    kWordRewrite, /* only the trapping word was rewritten: Tier 1 on an execute-only page, or a dead FlagM */
     kEmulTier1,   /* a Tier 1 instruction on a page that may not be written: emulated on every execution */
     kEmulTier3,   /* no ARMv8.2 equivalent: emulated on every execution */
     kRetry,       /* another core had already rewritten the word; re-executed */
@@ -535,9 +576,14 @@ constexpr uint32_t period_seconds(uint32_t arg) noexcept {
 /* Allocate the tables and switch the shim's reporting on if malum_trapstat is set. False when off. */
 bool start() noexcept;
 
-/* Publish the shim's policy flags from boot-args (malum_pacrw, fips_mode) and log the choice once.
+/* Publish the shim's policy flags from boot-args (malum_pacrw, fips_mode, malum_flagm_patch) and log them.
  * Must run before userland starts; returns the flags published. */
 uint64_t configure_shim() noexcept;
+
+/* Copy what configure_shim() decided to the "TrapShim" property of RavynPi5Status (ioreg -rn RavynPi5Status
+ * -w0), where it stays readable after the boot log has scrolled out of the message buffer. Call after
+ * status::publish(). False if the property could not be set. */
+bool publish_policy() noexcept;
 
 /* One reporting step: log the interval and refresh the ioreg copy. Called by the census thread. */
 void tick(uint32_t up_s, uint32_t dt_s) noexcept;

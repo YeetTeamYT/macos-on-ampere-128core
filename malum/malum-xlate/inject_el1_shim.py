@@ -35,6 +35,8 @@ TRAMP_STRIDE = 32
 TRAMP_COUNT = 4  # pe_fiq_init, sleh_fiq IAR0, sleh_fiq EOIR0, sleh_irq
 CACHE_SLOT = 0x400  # a76_cache.S, at the top of the shim region so --reinject never moves it
 CACHE_VA = SHIM_VA + SHIM_REGION - CACHE_SLOT
+FLAGM_FAST_SLOT = 0x1000  # flagm_fast.S, right below the cache slot, for the same reason
+FLAGM_FAST_VA = CACHE_VA - FLAGM_FAST_SLOT
 
 # arm_saved_state64 offsets (flavor/count header + x[29], fp, lr, sp, pc, cpsr, aspsr, far, esr)
 SS_FAR_OFF = 0x118
@@ -191,8 +193,10 @@ SECTIONS {{
     subprocess.run(["aarch64-linux-gnu-objcopy", "-O", "binary", str(elf), str(binf)], check=True)
     shim = binf.read_bytes()
     tramp_end = ((SHIM_VA + len(shim) + 63) & ~63) + TRAMP_COUNT * TRAMP_STRIDE
-    if not shim or tramp_end > CACHE_VA:
-        raise RuntimeError(f"shim ({len(shim)} B) plus trampolines does not fit below the cache slot at {CACHE_VA:#x}")
+    if not shim or tramp_end > FLAGM_FAST_VA:
+        raise RuntimeError(
+            f"shim ({len(shim)} B) plus trampolines does not fit below the FlagM slot at {FLAGM_FAST_VA:#x}"
+        )
     return shim, syms
 
 
@@ -445,6 +449,44 @@ def ensure_translated_impdef_inline(kc: bytearray, *, allow_already_patched: boo
     return n
 
 
+# SECURITY: AMFI supplementalVnodeCheckSignature (the check behind F_ADDFILESUPPL, which Rosetta uses to
+# attach an AOT translation to the x86_64 file it came from). When the x86_64 file is in a trust cache, a
+# policy word (read by the function at AMFI_SUPPL_POLICY_FN, set on 26B131) requires the AOT file's CDHash to be
+# in a trust cache too. Apple ships the CDHashes of its own AOT files in the static trust cache, so this only
+# holds for AOT made by Apple's unmodified libRosettaAot; the patched one (rosetta_nep_patch.py) makes other
+# bytes, and every x86_64 launch failed with "Attachment of code signature supplement failed: 1". The call
+# becomes "policy off", so such a supplement takes the path every non-platform x86_64 program already takes:
+# the AOT file must carry the AMFI signature that oahd-helper requests from the kernel (signer type LOCAL).
+# Supplements whose CDHash is in a trust cache still take the trust-cache path.
+AMFI_SUPPL_STRINGS = (b"supplementalVnodeCheckSignature\0", b"%s: entitlements present on supplemental signature")
+AMFI_SUPPL_FN_VA = 0xFFFFFE00086169FC
+AMFI_SUPPL_POLICY_CALL_VA = 0xFFFFFE0008616B38
+AMFI_SUPPL_POLICY_FN = 0xFFFFFE000861E0A4
+AMFI_SUPPL_POLICY_NEXT = 0x2A200348  # orn w8, w26, w0 (supplement in a trust cache, or policy off)
+MOV_W0_0 = 0x52800000
+
+
+def ensure_rosetta_aot_supplement(
+    kc: bytearray,
+    *,
+    text_off: int = TEXT_EXEC_OFF,
+    text_size: int = TEXT_EXEC_SIZE,
+    allow_already_patched: bool = False,
+) -> bool:
+    """Let trust-cached x86_64 files take AMFI-signed (non trust-cache) AOT supplements; True if patched now."""
+    fn = find_function_by_strings(bytes(kc), AMFI_SUPPL_STRINGS, text_off=text_off, text_size=text_size)
+    va = AMFI_SUPPL_POLICY_CALL_VA
+    if fn != AMFI_SUPPL_FN_VA or rd32(kc, va + 4) != AMFI_SUPPL_POLICY_NEXT:
+        raise RuntimeError(f"supplementalVnodeCheckSignature @ {fn:#x} is not the 26B131 function")
+    got = rd32(kc, va)
+    if got == MOV_W0_0 and allow_already_patched:
+        return False
+    if got != enc_bl(va, AMFI_SUPPL_POLICY_FN):
+        raise RuntimeError(f"unexpected instruction at {va:#x}: {got:#010x} != bl {AMFI_SUPPL_POLICY_FN:#x}")
+    wr32(kc, va, MOV_W0_0)
+    return True
+
+
 HW_CRYPT_VA = 0xFFFFFE00089A88E0
 HW_CRYPT_SIZE = 0x1E0
 HW_CRYPT_CALLS = {  # nop slot -> corecrypto AES-256 routine
@@ -517,25 +559,25 @@ CACHE_DEFSYMS: dict[str, int] = {
 }
 
 
-def link_cache_support(work: Path) -> tuple[bytes, dict[str, int]]:
-    """Assemble and link a76_cache.S at CACHE_VA; return its code and its global symbols."""
+def link_slot(work: Path, name: str, va: int, slot: int, defsyms: dict[str, int]) -> tuple[bytes, dict[str, int]]:
+    """Assemble and link <name>.S at va (at most slot bytes); return its code and its global symbols."""
     work.mkdir(parents=True, exist_ok=True)
-    lds, obj, elf, binf = (work / n for n in ("a76_cache.ld", "a76_cache.o", "a76_cache.elf", "a76_cache.bin"))
+    lds, obj, elf, binf = (work / f"{name}{ext}" for ext in (".ld", ".o", ".elf", ".bin"))
     lds.write_text(
         f"""
-MEMORY {{ slot (rx) : ORIGIN = {CACHE_VA:#x}, LENGTH = {CACHE_SLOT:#x} }}
+MEMORY {{ slot (rx) : ORIGIN = {va:#x}, LENGTH = {slot:#x} }}
 SECTIONS {{
   .text : {{ *(.text*) }} > slot
   .extra : {{ *(.data*) *(.bss*) *(.rodata*) *(COMMON) }} > slot
   /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) }}
 }}
-ASSERT(SIZEOF(.extra) == 0, "a76_cache.S must be pure .text")
+ASSERT(SIZEOF(.extra) == 0, "{name}.S must be pure .text")
 """
     )
-    subprocess.run(["aarch64-linux-gnu-as", "-march=armv8.2-a", str(SRC / "a76_cache.S"), "-o", str(obj)], check=True)
+    subprocess.run(["aarch64-linux-gnu-as", "-march=armv8.2-a", str(SRC / f"{name}.S"), "-o", str(obj)], check=True)
     subprocess.run(
         ["aarch64-linux-gnu-ld", "--build-id=none", "-T", str(lds),
-         *(f"--defsym={k}={v:#x}" for k, v in CACHE_DEFSYMS.items()), str(obj), "-o", str(elf)],
+         *(f"--defsym={k}={v:#x}" for k, v in defsyms.items()), str(obj), "-o", str(elf)],
         check=True,
     )
     subprocess.run(["aarch64-linux-gnu-objcopy", "-O", "binary", "-j", ".text", str(elf), str(binf)], check=True)
@@ -544,11 +586,16 @@ ASSERT(SIZEOF(.extra) == 0, "a76_cache.S must be pure .text")
     ).stdout
     syms = {p[2]: int(p[0], 16) for p in (line.split() for line in nm_out.splitlines()) if len(p) == 3 and p[1] == "T"}
     code = binf.read_bytes()
-    if not code or len(code) > CACHE_SLOT or len(code) % 4:
-        raise RuntimeError(f"a76_cache.S is {len(code)} B; the slot holds {CACHE_SLOT:#x} B")
-    if any(not CACHE_VA <= v < CACHE_VA + len(code) for v in syms.values()):
-        raise RuntimeError("a76_cache.S symbol outside its linked code")
+    if not code or len(code) > slot or len(code) % 4:
+        raise RuntimeError(f"{name}.S is {len(code)} B; the slot holds {slot:#x} B")
+    if any(not va <= v < va + len(code) for v in syms.values()):
+        raise RuntimeError(f"{name}.S symbol outside its linked code")
     return code, syms
+
+
+def link_cache_support(work: Path) -> tuple[bytes, dict[str, int]]:
+    """Assemble and link a76_cache.S at CACHE_VA; return its code and its global symbols."""
+    return link_slot(work, "a76_cache", CACHE_VA, CACHE_SLOT, CACHE_DEFSYMS)
 
 
 def ensure_cache_support(
@@ -585,6 +632,55 @@ def ensure_cache_support(
         wr32(kc, va, enc_b(va, target))
     for va, new in rewrites:
         struct.pack_into(f"<{len(new)}I", kc, off(va), *new)
+    return fresh
+
+
+# EL0 vector fast path for FlagM, FJCVTZS and FRINTTS (flagm_fast.S). The EL0 synchronous vector of the final
+# VBAR_EL1 (0xfffffe0009ec8000 + 0x400) is one branch to XNU's stub (stp x0, x1, [sp, #-16]!; SCTLR/ACTLR
+# switch; fleh_dispatch64); it is pointed at flagm_fast_entry, which branches on to the stub for everything it
+# does not handle. The fast path runs while the kext sets TRAP_ABI_FLAG_FLAGM_FAST (malum_flagm_patch bit 0, on
+# by default); otherwise it costs every EL0 synchronous exception one store pair, one load pair, an MRS and two
+# branches. The FP instructions are computed by the shim's flagm_fp_regs (fp_fast_regs).
+EL0_SYNC_VECTOR_VA = 0xFFFFFE0009EC8400
+XNU_EL0_SYNC_STUB_VA = 0xFFFFFE0009ECDADC
+XNU_EL0_SYNC_STUB_HEAD = 0xA9BF07E0  # stp x0, x1, [sp, #-16]!
+FLAGM_DEFSYMS: dict[str, int] = {
+    "flagm_xnu_el0_sync": XNU_EL0_SYNC_STUB_VA,
+    "flagm_trap_abi": 0xFFFFFE000AD1E000,  # TRAP_ABI_VA, the kext RW region
+    "flagm_ptov_table": CACHE_DEFSYMS["a76_ptov_table"],
+    "flagm_real_phys_size": CACHE_DEFSYMS["a76_real_phys_size"],
+    "flagm_gphys_base": CACHE_DEFSYMS["a76_gphys_base"],
+    "flagm_gvirt_base": CACHE_DEFSYMS["a76_gvirt_base"],
+}
+
+
+def link_flagm_fast(work: Path, shim_syms: dict[str, int]) -> tuple[bytes, dict[str, int]]:
+    """Assemble and link flagm_fast.S at FLAGM_FAST_VA against the shim's symbols (from compile_shim); return
+    its code and its global symbols."""
+    fp_regs = shim_syms.get("flagm_fp_regs")
+    if fp_regs is None or not SHIM_VA <= fp_regs < FLAGM_FAST_VA:
+        raise RuntimeError("the EL1 shim has no flagm_fp_regs for flagm_fast.S to call")
+    defsyms = {**FLAGM_DEFSYMS, "flagm_fp_regs": fp_regs}
+    return link_slot(work, "flagm_fast", FLAGM_FAST_VA, FLAGM_FAST_SLOT, defsyms)
+
+
+def ensure_flagm_fast(
+    kc: bytearray, code: bytes, syms: dict[str, int], *, allow_already_patched: bool = False
+) -> bool:
+    """Install flagm_fast.S at FLAGM_FAST_VA and point the EL0 synchronous vector at it.
+
+    Returns True if the vector was newly patched. With allow_already_patched (--reinject) a vector that already
+    branches into the slot is accepted and re-pointed at the current entry."""
+    lo, hi = FLAGM_FAST_VA, FLAGM_FAST_VA + FLAGM_FAST_SLOT
+    if rd32(kc, XNU_EL0_SYNC_STUB_VA) != XNU_EL0_SYNC_STUB_HEAD:
+        raise RuntimeError(f"unexpected XNU EL0 synchronous stub at {XNU_EL0_SYNC_STUB_VA:#x}")
+    got = rd32(kc, EL0_SYNC_VECTOR_VA)
+    tgt = branch_target(EL0_SYNC_VECTOR_VA, got)
+    fresh = got == enc_b(EL0_SYNC_VECTOR_VA, XNU_EL0_SYNC_STUB_VA)
+    if not fresh and not (allow_already_patched and tgt is not None and lo <= tgt < hi and (got >> 26) == 0x05):
+        raise RuntimeError(f"unexpected EL0 synchronous vector at {EL0_SYNC_VECTOR_VA:#x}: {got:#010x}")
+    kc[off(lo):off(hi)] = code + struct.pack("<I", NOP_INSN) * ((FLAGM_FAST_SLOT - len(code)) // 4)
+    wr32(kc, EL0_SYNC_VECTOR_VA, enc_b(EL0_SYNC_VECTOR_VA, syms["flagm_fast_entry"]))
     return fresh
 
 
@@ -731,6 +827,7 @@ def one_time_patches(
     # AppleFairplayTextCrypter::start -> false instead of a 30 s FairPlayIOKit wait per IOResources pass
     ensure_text_crypter_stub(kc)
     ensure_translated_impdef_inline(kc)
+    ensure_rosetta_aot_supplement(kc)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -773,6 +870,7 @@ def main(argv: list[str] | None = None) -> None:
 
     shim, syms = compile_shim(args.work_dir)
     cache_code, cache_syms = link_cache_support(args.work_dir)
+    flagm_code, flagm_syms = link_flagm_fast(args.work_dir, syms)
     kc = bytearray(args.kc_in.read_bytes())
     if args.reinject:
         old_end = check_injected(kc)
@@ -785,6 +883,9 @@ def main(argv: list[str] | None = None) -> None:
               f"{'patched' if tc_patched else 'already patched'} (return false)")
         n = ensure_translated_impdef_inline(kc, allow_already_patched=True)
         print(f"[EL1-SHIM] translated-thread IMPDEF accesses: {n} of {len(TRANSLATED_IMPDEF_SITES)} sites newly inlined")
+        aot_patched = ensure_rosetta_aot_supplement(kc, allow_already_patched=True)
+        print(f"[EL1-SHIM] AMFI AOT supplement policy @ {AMFI_SUPPL_POLICY_CALL_VA:#x}: "
+              f"{'patched' if aot_patched else 'already patched'} (AMFI-signed AOT for trust-cached files)")
         if csr_override is not None:
             patch_csr_config(kc, csr_override, reinject=True)
         active_csr = read_csr_config(kc)
@@ -801,6 +902,10 @@ def main(argv: list[str] | None = None) -> None:
     cache_new = ensure_cache_support(kc, cache_code, cache_syms, allow_already_patched=args.reinject)
     print(f"[EL1-SHIM] A76 cache maintenance: {len(cache_code)} B @ {CACHE_VA:#x}, "
           f"{cache_new} of {len(CACHE_HOOKS) + len(CACHE_PATCHES)} sites newly patched")
+    flagm_new = ensure_flagm_fast(kc, flagm_code, flagm_syms, allow_already_patched=args.reinject)
+    print(f"[EL1-SHIM] EL0 vector fast path (FlagM, FJCVTZS, FRINTTS): {len(flagm_code)} B @ {FLAGM_FAST_VA:#x}, "
+          f"EL0 sync vector {'newly patched' if flagm_new else 'already patched'} "
+          "(malum_flagm_patch=0 turns it off)")
 
     tmp = args.kc_out.with_name(args.kc_out.name + ".tmp")
     tmp.write_bytes(kc)
