@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # What could go upstream
 
-Our changes in [malum/](../malum/README.md), sorted into general fixes, Altra support and local-only (ROADMAP, "Upstream to Project Malum and pectin"). Nothing here has been offered to anyone, and sending any of it needs the owner's OK.
+Our changes in [malum/](../malum/README.md), sorted into general fixes, Altra support and local-only (ROADMAP, "Upstream to Project Malum and pectin"). Nothing in the "General" table has been offered yet, and sending any of it needs the owner's OK.
 
 Compared on 2026-12-22 by reading the code; nothing was built or booted for this list:
 
@@ -24,6 +24,8 @@ Compared on 2026-12-22 by reading the code; nothing was built or booted for this
 | Flush, don't wait, when a fragment shader samples an earlier pass | `lp_state_sampler.c`, same patch | Mesa (llvmpipe) | `main` still waits | As above; Mesa may want proof that scene order is guaranteed for shared resources |
 | Imageblock size separate from the threadgroup size | `air_intrinsics.c`, `air_metal.c`, `nir_air.h` in Windfall's `radeonsi/air.patch` | DarwinTV | It still uses the threadgroup size | Split out of `air.patch`, which mixes it with radeonsi support |
 | 16-bit image loads and stores on llvmpipe | `lp_image_16bit_instr()` in `air_metal.c`, same patch | DarwinTV | Halves stored to an image made invalid LLVM code | Same |
+
+No pull request in either repo has the NVMe or `VTTBR_EL2` change: the head of every one, open or closed, was checked on 2026-12-22. pectin #25 changes the same NVMe driver but not its failure path. pectin once set `VTTBR_EL2` in an optional stage-2 mode, which its #30 removed.
 
 The last four rows are in Windfall now, not in `malum/`; they are here because the roadmap listed them.
 
@@ -68,6 +70,17 @@ It would go as one series, not as small fixes. Each part builds only with `TARGE
 - `altra-gpu/`: the llvmpipe build and its launchd jobs.
 - The one-drive serial check in `nvme_bcm2712.cpp`: it protects this machine's Linux drive.
 - The Neoverse N1 tuning in `mesa.patch`.
+
+## Our open pectin pull requests
+
+Open on 2026-12-22, compared with pectin `main` at `fe76fc6`:
+
+| PR | State | Next step |
+|---|---|---|
+| #22 USB startup keystore | The main commit is on `main`; the second, "Show a failed keystore as persistent-readonly in PectinNVMode", was not found there as the same patch | Check whether it is still wanted; if so, a new small PR |
+| #24 Geekbench Browser | All on `main`, in separate commits | Close |
+| #25 63 NVMe commands in flight | `main` has its own version, driven by interrupts | Close, after a look for anything it still lacks |
+| #31 Slot for add-on drivers | Not on `main`; Windfall's Pi 5 package needs it. Malum's counterpart is its PR 46 | Wait for review |
 
 ## Suggested order
 
