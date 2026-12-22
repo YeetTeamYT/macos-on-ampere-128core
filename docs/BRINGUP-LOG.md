@@ -24,7 +24,17 @@ The five steps of the earlier handoff are done (rows `m15-13` to `m15-18` below)
 
 1. After the owner repastes the card and checks its power cable: `bench/llama/drop-test.sh` once without the limit, to see if it still drops.
 2. Windfall: `newBufferWithBytesNoCopy` hashes writable client memory before each commit, about 30% of a Qwen4 prompt when experts are copied to the card. It also needs as much free VRAM as the read is long, which stopped `llama-perplexity` at `-ncmoe 33`.
-3. The I210 driver, in its own PR.
+3. The I210 driver works since `i210-1` (next section). Left to test: pulling the cable, and `altra_i210=0`.
+
+## Built-in Intel I210 Ethernet port (since `i210-1`)
+
+macOS can use the motherboard's own gigabit port, without a USB adapter. The design is in [I210.md](I210.md); in short:
+
+- **Finding the card:** `harness/astra-machine` records the port in `machines/astra.conf` (`ETH_*`), and `astra-pack` puts it in the device tree. The kext starts only if the card's ID and BAR match. The BAR is the one UEFI sets (`0x11200000`), read from Linux's kernel log, because Linux moves it (`0x11500000`).
+- **Moving frames:** our kext drives the card, with a ring of 1024 frames each way. It polls, because no PCIe interrupt reaches XNU ([HARDWARE.md](HARDWARE.md), question 8): every 1 ms when idle, nonstop under traffic. That costs `kernel_task` about 12% of a CPU idle and 1.5 to 1.7 CPUs at full speed.
+- **In macOS:** the port is `igb0`. macOS doesn't list it as a network service, so `malum/altra-setup/igb0-dhcp.sh`, run once, installs a job that gets it an address at every boot.
+- **Speed:** 117.0 MB/s in and 114.3 MB/s out over 30 GB, checksums equal. The USB adapter's 20 MB/s limit doesn't apply to this port.
+- **Apple's own driver:** `AppleEthernetE1000.dext` supports the I210. It would need the card on the emulated PCI bridge, a memory window for its registers, and working or simulated interrupts.
 
 ## Boots
 

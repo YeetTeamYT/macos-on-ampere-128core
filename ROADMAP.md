@@ -241,7 +241,9 @@ Not scheduled.
 
 ### The board's own network port
 
-- [ ] Run the I210 driver on the Astra: the checks in [docs/I210.md](docs/I210.md#to-check-on-the-astra). It passes its tests on QEMU's emulated card.
+- [x] Run the I210 driver on the Astra. **Done in `i210-1`:** macOS gets an address and full gigabit speed on the built-in port, 30 GB each way with equal checksums ([how it works](docs/BRINGUP-LOG.md#built-in-intel-i210-ethernet-port-since-i210-1)).
+- [ ] The last checks in [docs/I210.md](docs/I210.md#to-check-on-the-astra): pull the cable and put it back, boot with `altra_i210=0`, and read the DevCtl line, which was garbled in `i210-1`.
+- [ ] Optional: Apple's `AppleEthernetE1000.dext`, which supports the I210 and should make the port a normal network service. It needs the card on the emulated PCI bridge and interrupts (HARDWARE.md question 8).
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
