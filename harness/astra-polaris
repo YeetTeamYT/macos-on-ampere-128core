@@ -60,7 +60,7 @@ case "${1:-}" in
     rec="$(ssh "$ASTRA" "set -e
       malum/altra-gpu/build.sh \$HOME/malum-gpu-si si >&2
       d=/sys/bus/pci/devices/$gpu; rec=\$(cut -c3- \$d/device)-\$(cut -c3- \$d/revision).rec
-      rm -f polaris-build/\$rec*
+      mkdir -p polaris-build && rm -f polaris-build/\$rec*
       sudo -n env AC_DRM_RECORD=\$HOME/polaris-build/\$rec \$HOME/malum-gpu-si/si_probe.linux /dev/dri/renderD128 >&2
       sudo -n chown \$(id -u) polaris-build/\$rec*
       echo \$rec")"

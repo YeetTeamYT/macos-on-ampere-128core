@@ -185,12 +185,12 @@ The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSe
 
 ## Setup guide without AI tools (docs, in parallel with the milestones)
 
-README's Setup describes how Claude Code works on this repo from a jump host. It should tell a person how to build, install and boot everything themselves.
+README's [Setup](README.md#setup) tells a person how to build, install and boot everything themselves. Claude Code's setup is in [docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md).
 
-- [ ] Say what is needed: the machine, a BMC or another serial console, a second NVMe drive or not, the USB network adapter, optional GPU, macOS restore image. Today the scripts need Linux on one NVMe and erase another for macOS; say whether one drive could do.
-- [ ] A numbered path from a fresh Linux install to the macOS desktop, with each script's command, what it does, how long it takes, and how to tell it worked.
-- [ ] No jump host required: list which `harness/` scripts can run on any Linux or macOS computer, and what the serial console needs. Keep astra-jump as one example.
-- [ ] Move the Claude Code setup (its install, accounts, `tmux` session) out of README's Setup, into a page for contributors who use it.
+- [x] Say what is needed: the machine, a BMC or another serial console, a second NVMe drive or not, the USB network adapter, optional GPU, macOS restore image. Today the scripts need Linux on one NVMe and erase another for macOS; say whether one drive could do. It can't, with today's scripts.
+- [x] A numbered path from a fresh Linux install to the macOS desktop, with each script's command, what it does, how long it takes, and how to tell it worked. The extraction and install steps still need times.
+- [x] No jump host required: list which `harness/` scripts can run on any Linux or macOS computer, and what the serial console needs. Keep astra-jump as one example.
+- [x] Move the Claude Code setup (its install, accounts, `tmux` session) out of README's Setup, into a page for contributors who use it.
 - [ ] Someone follows it from the start without help, or each step is checked against a fresh install, before it's called done.
 
 **Done when:** README's Setup needs no AI tool and no jump host, and every step in it has been run as written.
@@ -204,8 +204,9 @@ README's Setup describes how Claude Code works on this repo from a jump host. It
   - `/chosen` gets `effective-production-status-ap = 1`. The vmapple device tree says the chip is a dev-fused prototype, and Geekbench Browser silently drops results from those (`{"id":0}`). `certificate-production-status` and the SEP values stay as they are. Upstream keeps the old value behind `malum_devfused=1`.
   - On the Astra this also took the boot argument `-engineering_sample_hide_status`: `hw.engineering_sample` read 1 without it, and results were still dropped (docs/BENCHMARKS.md).
   - Upstream's results on a Pi 5 after the fix: 728 / 1777 at stock 2.4 GHz (https://browser.geekbench.com/v7/cpu/1140693), 936 / 2097 at 3.4 GHz (https://browser.geekbench.com/v7/cpu/1140590).
-- [ ] Geekbench 6 (or 7, if it's out): the CPU test, and the GPU compute test on Metal through the RX 460/580 driver. Report each result's browser link and its claim URL, if Geekbench gives one, so the owner can adopt the result.
-- [ ] Cinebench, the current build with Apple Silicon support, as a fallback or as well: its CPU test, and the GPU test if it runs. If scripting can't download or start it, use the JetKVM's screen, keyboard and mouse.
+- [x] Geekbench 7's CPU test: 1007 single-core, 23633 multi-core ([1141333](https://browser.geekbench.com/v7/cpu/1141333)). Tables in [BENCHMARKS.md](docs/BENCHMARKS.md).
+- [ ] Geekbench 7's Metal test: it crashed on the RX 460; see "Metal heaps and textures" below. Report the result's browser link and its claim URL, if Geekbench gives one, so the owner can adopt the result.
+- [x] Cinebench 2026's CPU test: 11298 multi-thread, 206 single-thread ([BENCHMARKS.md](docs/BENCHMARKS.md)). Its blank window is under "Metal heaps and textures" below.
 
 **Done when:** the tables are in `docs/` with the commands used, and the Geekbench and Cinebench results are linked or explained.
 
@@ -216,7 +217,7 @@ Not scheduled.
 ### From M7
 
 - [x] NVMe: several commands in flight (63), polled by the waiting threads; no cache maintenance with No Snoop off. One request at a time macOS beats Linux; 32-thread random reads reach 82% of Linux's.
-- [ ] NVMe interrupts instead of polling, or one reaper instead of every waiter, for the rest of the 32-thread random reads.
+- [ ] NVMe interrupts instead of polling, for the rest of the 32-thread random reads, once a PCIe interrupt reaches XNU (HARDWARE.md question 8). One reaper with the other waiters asleep was tried and is slower here (`nvme-sleep1-20261221-003414`), so `pack_altra.py` lets all 63 poll.
 - [ ] Persistent storage for the xART data Malum keeps in memory. pectin has one.
 
 ### GPU, after M13
@@ -237,9 +238,9 @@ Not scheduled.
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
-`PectinPolaris` is compute-only: no textures, samplers or heaps. Geekbench 7's Metal test asserts in MPSGraph during its first workload because of this, on the Astra's RX 460 and on the Pi 5's RX 580. Calls that come back unimplemented include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
+`PectinPolaris` is compute-only: no textures or samplers, and heaps only since Windfall. Geekbench 7's Metal test asserts in MPSGraph during its first workload because of this, on the Astra's RX 460 and on the Pi 5's RX 580. Calls that came back unimplemented then include `newHeapWithDescriptor:`, `heapBufferSizeAndAlignWithLength:options:` and `iosurface` on buffers.
 
-- [ ] Heaps: `newHeapWithDescriptor:` and buffers placed in a heap, with sizes and alignment that MPSGraph accepts.
+- [ ] Heaps: Windfall's `metal/device.m` now has `newHeapWithDescriptor:` and `heapBufferSizeAndAlignWithLength:options:`. Still to check that MPSGraph accepts their sizes and alignment.
 - [ ] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures.
 - [ ] Buffers backed by an IOSurface, if MPSGraph still asks for them once heaps work.
 - [ ] Geekbench 7's Metal test passes on the RX 580 (more room for kernel code than the RX 460's 4 GB). Record the score in docs/BENCHMARKS.md.
@@ -271,15 +272,16 @@ The first card after Polaris, for a few days of experiments: the owner has an RX
 
 The owner may make this repository public and let the Malum and pectin maintainers take what they want instead.
 
-- [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
-- [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
-- [ ] Offer [pectin](https://github.com/Cosmo/pectin) what it lacks, tested on a Pi 5 running pectin.
-- [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
-- [ ] Candidates so far, none tested on a Pi 5:
-  - ProjectMalum: `-ffixed-x18` for kernel code; the GPU daemon cuts manifest lines at 48 words; it skips pipelines without a label; compute kernels, mip levels and image block sizes.
-  - pectin: `-ffixed-x18` too, if its kernel code turns out to use x18. Its renderer is a separate design and already passes image block sizes on.
-  - DarwinTV: image block sizes and 16-bit images in the AIR front end.
-  - Mesa: llvmpipe changes the shader that variants share, so the disk cache misses; it waits before a fragment shader samples an earlier pass.
+- [x] Sort the changes in `malum/` into general fixes, Altra support and local-only: [docs/UPSTREAM.md](docs/UPSTREAM.md).
+Each step below is ready to pick up; the files, reasons and checks are in docs/UPSTREAM.md. The owner OKs each one before anything is sent.
+
+- [ ] NVMe: stop the controller before freeing its queues when setup fails. One small PR each for ProjectMalum and [pectin](https://github.com/Cosmo/pectin), after a boot on a Pi 5 with an NVMe drive.
+- [ ] `VTTBR_EL2` set to 0 on every CPU, for both, as a precaution. Boot on a Pi 5 first.
+- [ ] Mesa: the two llvmpipe changes, rebased on its `main`.
+- [ ] DarwinTV: imageblock size and 16-bit images, split out of Windfall's `air.patch`.
+- [ ] Tidy the owner's open pectin PRs (#22, #24, #25): most of their code is on pectin's `main` or replaced there.
+- [ ] Take in a newer Malum and drop the copies it now carries.
+- [ ] Ask Malum whether it wants the Altra target at all, before preparing that series.
 
 **Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
 
