@@ -151,10 +151,12 @@ The owner's 8 GB RX 580 (Polaris 20, `1002:67df`) moves from the Pi 5 rig into t
 
 ## M15 — llama.cpp on the GPU (on the RX 580, after M14)
 
-llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). It already beats the Altra's 32 cores at generation, but not at prompts: Llama 3.2 3B Q4_K_M at pp512 137 t/s and tg64 50, against 377 and 29 ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)). `kernel_mul_mm_*` is 97% of the prompt time.
+llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). From a cool card it beats the Altra's 32 cores on Llama 3.2 3B Q4_K_M: pp512 415 t/s and tg128 61, against 377 and 29 (tg64). On the 1B model the CPU still leads at prompts, 1440 against 1307 ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460)).
 
-- [ ] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers. Measured against the CPU (`m14-580-27-20261221-191054`); the Pi's numbers are still to add.
-- [ ] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B), as fast as possible. Pick the quantization when the model is chosen. If it doesn't fit in 8 GB of VRAM, keep the experts in system RAM (llama.cpp's `--n-cpu-moe`) and measure that split.
+- [ ] Llama 3.2 3B Instruct Q4_K_M, the model the owner ran on the Pi in [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks): `llama-bench` on the RX 580 against the Astra's CPU and the Pi's numbers. Measured against the CPU and the Pi (`m15-12-20261222-003919`), except the 4096-token prompts.
+- [ ] Find why the RX 580 fell off the PCIe bus in the run with 4096-token prompts (`m15-12`). Suspects: the pinned memory clock, heat, the long prompt.
+- [ ] Confirm what caused `test-backend-ops`' rare "sentinel mismatch". Windfall now invalidates the card's HDP read cache before the CPU reads VRAM: 0 of 22,200 cases fail, 2 without it (`m15-11`).
+- [ ] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B), as fast as possible. Pick the quantization when the model is chosen. If it doesn't fit in 8 GB of VRAM, keep the experts in system RAM (llama.cpp's `--n-cpu-moe`) and measure that split. Chosen: Qwen4 35B A3B, UD-Q4_K_M (35 GB), on the Astra's macOS drive; no result yet.
 - [ ] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level.
 - [ ] Profile per kernel (`PECTIN_POLARIS_PROFILE=1`) and fix the slowest: matrix-vector kernels for generation, simdgroup-matrix kernels for prompts.
 

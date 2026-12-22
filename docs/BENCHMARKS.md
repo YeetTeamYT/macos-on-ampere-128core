@@ -76,19 +76,30 @@ Both cards in the Astra under macOS, memory held at its top clock on both except
 
 The desktop doesn't gain, because both cards already present at the display's 60 Hz.
 
-llama.cpp on the RX 580 and the Astra's CPU (tokens per second, `llama-bench`, build 3e09b63, run `m14-580-27-20261221-191054`):
+llama.cpp on the RX 580 and the Astra's CPU (tokens per second, `llama-bench`, llama.cpp 3e09b63). Each GPU run started with the card at 50 °C or less, on Windfall b7d5fc9 (`m15-12-20261222-003919`):
 
-| Model | Test | RX 580, clock left to DPM | RX 580, memory pinned | CPU, 32 threads |
-|---|---|---|---|---|
-| Llama 3.2 1B Q8_0 | pp128 | 359.8 | 390.6 | **1392.2** |
-| | tg64 | 121.4 | **121.6** | 42.6 |
-| Llama 3.2 3B Instruct Q4_K_M | pp128 | 122.2 | 127.0 | **379.5** |
-| | pp512 | 136.5 | 140.4 | **377.1** |
-| | tg64 | 50.0 | **53.7** | 29.1 |
+| Model | Test | Stock kernel, clock left to DPM | GCN kernel, clock left to DPM | GCN kernel, memory pinned | CPU, 32 threads |
+|---|---|---|---|---|---|
+| Llama 3.2 1B Q8_0 | pp512 | 778.5 | 1219.6 | 1307.1 | **1439.6** |
+| | tg128 | **122.1** | 121.8 | 121.0 | 42.6 (tg64) |
+| Llama 3.2 3B Instruct Q4_K_M | pp512 | 304.1 | **415.2** | 406.1 | 377.1 |
+| | tg128 | **62.2** | 60.7 | 59.0 | 29.1 (tg64) |
 
-**Correction (M15):** the prompt speeds here were measured while flash attention gave wrong results on the card for prompts of about 20 tokens or more. It's fixed on the M15 branch; new numbers replace these when M15 is done.
+CPU runs: `m14-580-27-20261221-191054`, and `m15-2-20261221-201620` for the 1B prompt. "GCN kernel" is Windfall's own matrix multiply for prompts (`GGML_METAL_MUL_MM_GCN=1`).
 
-The card is 1.8 to 2.9 times as fast as the CPU at generation, and slower at prompts. Matrix multiplication takes 97% of the prompt time there (`kernel_mul_mm_q4_K_f32` 83.5%, `q6_K` 13.1%; `-llama-profile.log`). The 1B model gives the same 48 tokens as with `-ngl 0`. The 3B model gives the same text on every GPU run, and leaves the `-ngl 0` text near the end of 48 tokens, where it picks "computer science and programming" over "programming and computer science".
+- **Against the CPU:** the card is 2.1 times as fast at 3B generation and 10% faster at 3B prompts. At 1B prompts the CPU still leads. The CPU's generation runs are 64 tokens long, the card's 128.
+- **Heat:** after a couple of minutes under load the card reaches about 80 °C, its core drops from 1200 MHz to 650–950, and 3B generation falls to 44–52 t/s (`m15-9`, `m15-10`, `m15-11`). Let it cool before each run. Even cool, the core stays under 1000 MHz at about 110 W; why is not known (the card's PowerPlay table allows 145 W).
+- **Earlier prompt numbers were wrong.** Until M15, flash attention gave wrong results on the card for prompts of about 20 tokens or more, so M14's prompt speeds (3B pp512 136.5) don't compare, nor does the pp128 row in the table above. Both models now write sensible text at their full 131072-token context (`m15-9-20261221-221313`).
+- **Open:** in the run after these (3B, pinned, prompts of 512 and 4096 tokens), the RX 580 fell off the PCIe bus. Not explained yet, so there is no 4096-token result.
+
+The same RX 580 on the owner's Pi 5, from [ai-benchmarks issue 58](https://github.com/geerlingguy/ai-benchmarks/issues/58), against the Astra. The Pi's card had a 110 W limit, and its prompt speeds were probably measured with the flash attention bug:
+
+| Llama 3.2 3B Instruct Q4_K_M | Pi 5, RX 580 | Astra, RX 580 (GCN kernel, clock left to DPM) |
+|---|---|---|
+| pp512 | 133.5 | **415.2** |
+| pp4096 | 97.1 | not finished |
+| tg128 | 47.8 | **60.7** |
+| pp4096 + tg128 | 93.5 | not finished |
 
 ### Charts
 
@@ -119,12 +130,13 @@ launchctl asuser 501 sudo -H -u astra /Volumes/Cinebench/Cinebench.app/Contents/
 grep -a "CB " LOG
 ```
 
-llama.cpp, with Windfall's `metal/llama.cpp/ggml-metal-device.patch` applied, as root on macOS. For the CPU rows: `-ngl 0 -dev none -t 32`.
+llama.cpp, with Windfall's `metal/llama.cpp/ggml-metal-device.patch` applied and `mul_mm_gcn.metal` copied in ([README](../README.md)), as root on macOS. For the CPU rows: `-ngl 0 -dev none -t 32`. [bench/llama/cool-bench.sh](../bench/llama/cool-bench.sh) runs the whole table and waits for the card to cool.
 
 ```bash
 /usr/local/malum-gpu/polaris/pectin-amdgpu clocks --mclk-level max   # optional: hold memory at its top clock until the next boot
 GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 \
-  ./build/bin/llama-bench -m MODEL.gguf -ngl 99 -p 128 -n 64 -t 8
+GGML_METAL_MUL_MM_GCN=1 \
+  ./build/bin/llama-bench -m MODEL.gguf -ngl 99 -p 512 -n 128 -t 8 -r 3
 ```
 
 Memory and disk tools: `bench/io/build.sh OUT` builds `OUT/linux/{disk,mem}` and `OUT/macos/{disk,mem}` (cross-built here like `bench/hpl`; sign them with `codesign -s - -f` on the Mac). Check the device first: `disk-suite.sh` writes over it.

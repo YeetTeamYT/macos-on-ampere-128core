@@ -404,12 +404,14 @@ softwareupdate -i "Command Line Tools for Xcode 27.3-27.3"   # the label softwar
 python3 -m pip install --user cmake && export PATH=$HOME/Library/Python/3.9/bin:$PATH
 git clone https://github.com/ggml-org/llama.cpp && cd llama.cpp
 git apply /path/to/malum/windfall/metal/llama.cpp/ggml-metal-device.patch
+cp /path/to/malum/windfall/metal/llama.cpp/mul_mm_gcn.metal ggml/src/ggml-metal/kernels/
 cmake -B build -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF && cmake --build build -j32 --target llama-bench llama-simple
 GGML_METAL_DEVICE_NAME="RX 460" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 \
+GGML_METAL_MUL_MM_GCN=1 \
   ./build/bin/llama-bench -m MODEL.gguf -ngl 99
 ```
 
-`GGML_METAL_SIMDGROUP_MM=1` turns on the matrix-matrix kernels, about 5× faster on prompts. The card is slower than the Altra's CPU for now; [docs/METRICS.md](docs/METRICS.md) has the numbers.
+`GGML_METAL_SIMDGROUP_MM=1` turns on the matrix-matrix kernels, about 5× faster on prompts, and `GGML_METAL_MUL_MM_GCN=1` a faster multiply written for these cards. [docs/BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460) compares the RX 580 with the Altra's CPU.
 
 ## Test loop
 
