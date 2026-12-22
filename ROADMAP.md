@@ -271,15 +271,11 @@ The first card after Polaris, for a few days of experiments: the owner has an RX
 
 The owner may make this repository public and let the Malum and pectin maintainers take what they want instead.
 
-- [ ] Sort the changes in `malum/` into general fixes, Altra support and local-only.
+- [x] Sort the changes in `malum/` into general fixes, Altra support and local-only: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 - [ ] Offer the general ones to ProjectMalum as small PRs under its license, with the Pi 5 output unchanged or tested on a Pi 5.
 - [ ] Offer [pectin](https://github.com/Cosmo/pectin) what it lacks, tested on a Pi 5 running pectin.
 - [ ] Take in upstream changes, and reduce our copies to what upstream doesn't carry.
-- [ ] Candidates so far, none tested on a Pi 5:
-  - ProjectMalum: `-ffixed-x18` for kernel code; the GPU daemon cuts manifest lines at 48 words; it skips pipelines without a label; compute kernels, mip levels and image block sizes.
-  - pectin: `-ffixed-x18` too, if its kernel code turns out to use x18. Its renderer is a separate design and already passes image block sizes on.
-  - DarwinTV: image block sizes and 16-bit images in the AIR front end.
-  - Mesa: llvmpipe changes the shader that variants share, so the disk cache misses; it waits before a fragment shader samples an earlier pass.
+- [ ] Candidates, none tested on a Pi 5: the "General" table in [docs/UPSTREAM.md](docs/UPSTREAM.md).
 
 **Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
 
