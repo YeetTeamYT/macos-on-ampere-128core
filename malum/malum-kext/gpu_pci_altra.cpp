@@ -142,7 +142,7 @@ void start_driver(IOService *nub) {
     if ((copy[0] & 0xFFFFu) != 0xAA55u) return;
     windfall::publish({nub, vram, vramSize, regs, static_cast<uint32_t>(regsSize), 0u, static_cast<uint16_t>(g_real[0] >> 16),
                        static_cast<uint8_t>(g_real[2]), g_real[11], reinterpret_cast<IOMemoryDescriptor *>(buf),
-                       static_cast<uint32_t>(romSize), dma, dmaSize});
+                       static_cast<uint32_t>(romSize), dma, dmaSize, nullptr, 0u, false});
 }
 
 /* System Information lists only PCI devices with a slot name. IOPCIFamily did not take one from a DeviceTree node
