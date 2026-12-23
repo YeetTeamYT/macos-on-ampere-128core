@@ -1,17 +1,20 @@
 #pragma once
 #include <stdint.h>
+#include "edid_extension.hpp"
 
 // HDMI timing and firmware contracts from pectin b428f5c (platform/bcm2712/vc_mailbox.hpp).
-namespace ravyn::mbox {
+namespace malum::mbox {
 inline constexpr uint32_t kClkM2mc = 13u;     /* HDMI HSM clock */
 inline constexpr uint32_t kClkPixelBvb = 14u; /* HDMI Pixel BVB clock */
 inline constexpr uint32_t kClkDisp = 16u;     /* HVS DISP clock */
 
 inline constexpr uint32_t kEdidMaxTimings = 32u;
+inline constexpr uint32_t kEdidMaxBytes = ::edid::max_blocks * ::edid::block_size;
 inline constexpr uint8_t kEdidFlagPreferred = 1u << 0;
 inline constexpr uint8_t kEdidFlagHasDtd = 1u << 1;
 inline constexpr uint8_t kEdidFlagHPos = 1u << 2;
 inline constexpr uint8_t kEdidFlagVPos = 1u << 3;
+inline constexpr uint8_t kEdidFeatureSrgb = 1u << 2; /* sRGB is the default colour space */
 
 struct EdidTiming {
     uint16_t width;
@@ -33,6 +36,9 @@ struct EdidMode {
     bool valid;
     char manufacturer[4];
     char monitor_name[14];
+    char serial_text[14];
+    uint8_t features;            /* byte 24: power states and default colour space */
+    uint16_t native_w, native_h; /* the panel from DisplayID, else 0; no mode may have that size */
     uint16_t product_id;
     uint32_t serial_number;
     uint8_t week_of_manufacture;
@@ -64,6 +70,42 @@ struct DisplaySettings {
 };
 bool query_display_count(uint32_t &count) noexcept;
 bool get_display_settings(uint32_t index, DisplaySettings &settings) noexcept;
+
+/* The primaries and the white point are all there and can be right. */
+inline bool edid_colors_ok(const EdidMode &m) noexcept {
+    return m.red_x > m.green_x && m.green_y > m.blue_y && m.green_x && m.red_y && m.blue_x && m.blue_y &&
+           m.white_x && m.white_y;
+}
+
+/* What macOS is told about the colours: x and y (16.16) of red, green, blue and white. sRGB unless the display's
+ * own are wanted, and it reports some that can be right. */
+struct PublishedColors {
+    uint32_t xy[8];
+    bool srgb; /* the default colour space */
+};
+inline PublishedColors published_colors(const EdidMode *m, bool own) noexcept {
+    if (!own || !m || !edid_colors_ok(*m))
+        return {{41943u, 21627u, 19661u, 39322u, 9830u, 3932u, 20493u, 21561u}, true};
+    return {{m->red_x, m->red_y, m->green_x, m->green_y, m->blue_x, m->blue_y, m->white_x, m->white_y},
+            (m->features & kEdidFeatureSrgb) != 0u};
+}
+
+/* A 128-byte EDID block adds up to 0. */
+inline bool edid_sum_ok(const uint8_t *b) noexcept {
+    uint8_t sum = 0u;
+    for (uint32_t i = 0; i < 128u; ++i)
+        sum = static_cast<uint8_t>(sum + b[i]);
+    return sum == 0u;
+}
+
+/* Block 0: the fixed header, and the sum. */
+inline bool edid_header_ok(const uint8_t *b) noexcept {
+    static constexpr uint8_t kHeader[8] = {0x00u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x00u};
+    for (uint32_t i = 0; i < 8u; ++i)
+        if (b[i] != kHeader[i]) return false;
+    return edid_sum_ok(b);
+}
+
 /* Write one HDMI 2.0 SCDC register (7-bit I2C slave 0x54) on HDMI port 0/1 DDC bus. */
 bool scdc_write(uint32_t port, uint8_t reg, uint8_t val) noexcept;
 /* Synthesize a VESA CVT Reduced Blanking timing for (w, h, hz). */
@@ -81,4 +123,4 @@ bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out) noex
 
 bool blank_screen_on_display(uint32_t index, bool blank) noexcept;
 uint32_t restore_v3d_clock() noexcept;
-} // namespace ravyn::mbox
+} // namespace malum::mbox

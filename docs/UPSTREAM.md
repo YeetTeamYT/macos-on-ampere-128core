@@ -8,7 +8,7 @@ Compared on 2026-12-22 by reading the code; nothing was built or booted for this
 | Tree | Commit |
 |---|---|
 | This repo | `8b0510a` |
-| [Project Malum](https://github.com/Cam396/ProjectMalum) `main` | `f67b762` (our copies are from `4c51467`, some from `e7290ca`) |
+| [Project Malum](https://github.com/Cam396/ProjectMalum) `main` | `f67b762`; the NVMe row was checked again at `0befe54`, where our copies are from now (some from `e7290ca`) |
 | [pectin](https://github.com/Cosmo/pectin) | `fe76fc6` |
 | [DarwinTV](https://github.com/elkir0/darwintv) | `be9fb79` (`tools/gpu/air` unchanged since our pin, `14c2b48`) |
 | [Windfall](https://github.com/geerlingguy/windfall) `master` | `6200219` |
@@ -18,14 +18,14 @@ Compared on 2026-12-22 by reading the code; nothing was built or booted for this
 
 | Change | Ours | Offer to | Why | Before sending |
 |---|---|---|---|---|
-| Stop the NVMe controller before freeing its queues when setup fails | `register_nvme()` in `nvme_bcm2712.cpp`: clear `CC`, wait for `CSTS.RDY` = 0, then `cleanup_driver()` | Malum, pectin | Both free the queues with the controller possibly still enabled, so a late completion can be written to freed memory. Malum: the "init/Identify failed" path. pectin: the same path | Make it unconditional (ours is under `TARGET_ALTRA`), boot a Pi 5 with an NVMe drive. The failure path itself has not been tested, here or there |
+| Stop the NVMe controller before freeing its queues when setup fails | Malum has its own since `b29dace` | pectin | It frees the queues with the controller possibly still enabled, so a late completion can be written to freed memory | Point to Malum's version, which also takes Bus Master away; ours is gone. The failure path has not been tested on hardware |
 | Set `VTTBR_EL2` to 0 on every CPU and clear stale EL1 TLB entries | `el2_setup_cpu()` in `malum_el2.c` | Malum, pectin | Neither sets it. Its VMID tags EL1 TLB entries even without stage 2, is unknown after reset, and broadcast invalidations only reach CPUs with the same value ([KERNEL.md](KERNEL.md)) | Correct by the architecture, but no known Pi 5 failure: it may always reset to 0 there. On the Astra it was not the only cause of the M6 hang (`m6-smp8`). Boot a Pi 5 |
 | Compile from a copy of the shader, so the disk cache finds every variant | `lp_bld_nir_soa.c` in Windfall's `radeonsi/mesa.patch` | Mesa (llvmpipe) | `main` still changes the shader that variants share | Rebase on `main`, run Mesa's own tests |
 | Flush, don't wait, when a fragment shader samples an earlier pass | `lp_state_sampler.c`, same patch | Mesa (llvmpipe) | `main` still waits | As above; Mesa may want proof that scene order is guaranteed for shared resources |
 | Imageblock size separate from the threadgroup size | `air_intrinsics.c`, `air_metal.c`, `nir_air.h` in Windfall's `radeonsi/air.patch` | DarwinTV | It still uses the threadgroup size | Split out of `air.patch`, which mixes it with radeonsi support |
 | 16-bit image loads and stores on llvmpipe | `lp_image_16bit_instr()` in `air_metal.c`, same patch | DarwinTV | Halves stored to an image made invalid LLVM code | Same |
 
-No pull request in either repo has the NVMe or `VTTBR_EL2` change: the head of every one, open or closed, was checked on 2026-12-22. pectin #25 changes the same NVMe driver but not its failure path. pectin once set `VTTBR_EL2` in an optional stage-2 mode, which its #30 removed.
+On 2026-12-22, before `b29dace`, no pull request in either repo has the NVMe or `VTTBR_EL2` change: the head of every one, open or closed, was checked. pectin #25 changes the same NVMe driver but not its failure path. pectin once set `VTTBR_EL2` in an optional stage-2 mode, which its #30 removed.
 
 The last four rows are in Windfall now, not in `malum/`; they are here because the roadmap listed them.
 
@@ -84,7 +84,7 @@ Open on 2026-12-22, compared with pectin `main` at `fe76fc6`:
 
 ## Suggested order
 
-1. The NVMe teardown fix to Malum, then pectin: smallest, and the reason is plain from the code.
+1. The NVMe teardown fix to pectin: smallest, and the reason is plain from the code.
 2. `VTTBR_EL2` to both, described as a precaution.
 3. The two llvmpipe changes to Mesa, and the two DarwinTV ones.
 4. Altra support: ask Malum first whether it wants the target.

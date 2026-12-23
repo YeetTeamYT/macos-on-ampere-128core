@@ -11,10 +11,10 @@
 #include "vma2_kpi.hpp"
 
 #ifdef TARGET_ALTRA
-namespace ravyn::mbox { /* no such firmware: frames are paced by the clock */
+namespace malum::mbox { /* no such firmware: frames are paced by the clock */
 static inline bool wait_vsync() noexcept { return false; }
 static inline bool blank_screen(bool) noexcept { return true; }
-} // namespace ravyn::mbox
+} // namespace malum::mbox
 namespace altra::display { /* graphics_altra.cpp: the card's own cursor, while its screen is the renderer's */
 void cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t x, int32_t y) noexcept;
 bool cursor_stale() noexcept; /* the card's cursor needs the current one, which may not move for a while */
@@ -22,7 +22,7 @@ void flip(uint32_t slot) noexcept; /* with the copy off: show this framebuffer's
 }
 #endif
 
-namespace ravyn::display::iomfb {
+namespace malum::display::iomfb {
 
 namespace {
 
@@ -1319,4 +1319,4 @@ IOService *start(IOService *provider, const Scanout &scanout) noexcept {
     return svc;
 }
 
-} // namespace ravyn::display::iomfb
+} // namespace malum::display::iomfb

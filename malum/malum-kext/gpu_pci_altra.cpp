@@ -17,7 +17,7 @@
 #include "windfall_accel.hpp"
 #include "vma2_kpi.hpp"
 
-using namespace ravyn;
+using namespace malum;
 
 namespace {
 
@@ -208,7 +208,7 @@ bool prepare() {
 
 } // namespace
 
-namespace ravyn::gpu_pci {
+namespace malum::gpu_pci {
 
 uint32_t read_dword(uint32_t reg) {
     if (!prepare()) return 0xFFFFFFFFu;
@@ -230,4 +230,4 @@ void write(uint32_t reg, uint32_t width, uint32_t value) {
     g_cfg[reg / 4u] = (g_cfg[reg / 4u] & ~writable) | ((value << shift) & writable);
 }
 
-} // namespace ravyn::gpu_pci
+} // namespace malum::gpu_pci
