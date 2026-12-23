@@ -2,18 +2,18 @@
 
 The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo builds, plus the Altra target. What went upstream, and what still could, is in [docs/UPSTREAM.md](../docs/UPSTREAM.md).
 
-- **Source:** `f67b762` on Malum's `main` (2026-12-21), imported byte for byte in its own commit, at the same relative paths. Files Malum has since replaced or deleted, which the Altra still uses, stay at `e7290ca` (2026-12-15), as the table says.
+- **Source:** `0befe54` on Malum's `main` (2026-12-22), imported byte for byte in its own commit, at the same relative paths. Files Malum has since replaced or deleted, which the Altra still uses, stay at `e7290ca` (2026-12-15), as the table says.
 - **License:** MIT, © 2026 cam396 ([LICENSE](LICENSE)). Our additions here are MIT too.
 
 | File | Status |
 |---|---|
-| `malum-xlate/malum_el2.c`, `malum-xlate/malum_el2.S` | Modified: `TARGET_ALTRA` added; Pi 5 and QEMU builds stay byte-identical |
+| `malum-xlate/malum_el2.c`, `malum-xlate/malum_el2.S` | Modified: `TARGET_ALTRA` added; Pi 5 and QEMU builds stay byte-identical. The Altra also gets Malum's page-sized TLB flushes (`tlb_pages.h`, off with boot-arg `malum_tlb_pages=0`) |
 | `tests/test_el1_simd.py`, `tests/el0_simd_probe.c` | New: Malum's emulation of FJCVTZS, SHA-3 and FRINT32/64 on the saved registers (`el0_translate.h`, which the Altra uses unmodified) against exact models of the Arm pseudocode, on the host (natively, or under `qemu-aarch64`) and on macOS. Since Malum's `de956bf` nothing is skipped |
 | `malum-xlate/malum_handoff.h`, `malum-xlate/pack_altra.py`, `malum-xlate/xnu_cpus.py`, `tests/test_pack_altra.py` | New |
 | `malum-xlate/malum_el1_shim.c`, `malum-xlate/inject_el1_shim.py` | Modified: `--rosetta-timebase` added, which fits Rosetta 2's runtime to the Altra's 25 MHz counter as its pages are read in ([docs/ROSETTA.md](../docs/ROSETTA.md)). Without it the shim stays byte-identical |
 | `malum-xlate/rosetta_timebase.h`, `tests/test_rosetta_timebase.c`, `tests/test_rosetta_timebase.py` | New |
-| `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver. Malum's driver has our command slots and `malum_nvme_pollers` since its #38 and #39; what is ours is finding the drive through ECAM, the SMMU and serial checks, No Snoop off instead of cache maintenance, and stopping the controller before its queues are freed. The entry also sets the trap census' shim flags, which Malum's EL1 shim reads. Pi 5 objects stay byte-identical |
-| `malum-kext/build_malum_kext.py` | Modified: `--altra` added, which builds the Altra's sources plus Malum's NVMe SMART, boot device, OSMetaClass lock, trap census and status ones, and skips the Pi 5 Bluetooth's `sysctl_hv_vmm_present` hook |
+| `malum-kext/nvme_bcm2712.cpp`, `malum-kext/malum_pi5_entry.cpp`, `malum-kext/malum_platform.hpp` | Modified: `TARGET_ALTRA` added. It builds only the NVMe driver. Malum's driver has our command slots and `malum_nvme_pollers` since its #38 and #39; what is ours is finding the drive through ECAM, the SMMU and serial checks, No Snoop off instead of cache maintenance, no mapping of a request's buffer while the DMA is coherent, and the serial check before the drive gets any memory. The entry also answers `boot_device.cpp`'s question about a network disk (no), and sets the trap census' shim flags, which Malum's EL1 shim reads. Pi 5 objects stay byte-identical |
+| `malum-kext/build_malum_kext.py` | Modified: `--altra` added, which builds the Altra's sources plus Malum's NVMe SMART, boot device, OSMetaClass lock, trap census and status ones, and skips the Pi 5's `sysctl_hv_vmm_present` (Bluetooth) and `halt_all_cpus` hooks |
 | `malum-kext/apple_usb_patches.py` | Modified: `altra` option, which skips the Pi 5's DMA and cache hooks |
 | `malum-kext/iomfb_pi5.cpp` | At `e7290ca`; Malum replaced it with `display_bcm2712.cpp` in `d8c6711`. Modified: no Pi firmware calls with `TARGET_ALTRA`, and a swap of the same surface with the same unlock seed and cursor is skipped, and a frame the RX 460 page-flips is not composed for VGA |
 | `malum-kext/graphics_altra.cpp` | New: RAM screen copied to the VGA, and the accelerator for the Metal plug-in. Follows Malum's `display_bcm2712.cpp` and `malum_v3d_service.cpp` |
@@ -29,10 +29,11 @@ The parts of [Project Malum](https://github.com/Cam396/ProjectMalum) this repo b
 | `malum-metal/` | Removed: the Metal plug-in, its build script and the renderer's source live in Windfall (`windfall/renderer/metal/`, MIT, with their origin in `windfall/renderer/PROVENANCE.md`). `altra-setup/build-tools.sh` builds the plug-in from there |
 | `altra-gpu/` | New: builds Windfall's renderer source on llvmpipe for macOS, with patched Mesa and HakiOS's AIR front end (MIT), and `si_probe.linux` for `astra-polaris record`; the launchd jobs. `build.sh` re-applies Windfall's patches when they change. `local.malum-polaris.plist` and `altra-setup/polaris-boot.sh` (MIT) start the card and its renderer at boot |
 | `altra-setup/` | New: setup of the full system on the NVMe, and `usb_ethernet.c`, a user-space driver for the AX88179 (register facts from FreeBSD's `if_axge.c`, BSD-2-Clause). The steps follow Malum's `build_nvme_image.py`; `desktop.sh` makes an account that logs in automatically and turns off WebKit's JIT for it; `iconwarm.sh` draws every app icon once per renderer build, so icon services doesn't keep placeholders; `warm-shaders.sh` compiles the desktop's shaders before a new renderer is installed; setting the xART role from Linux is [pectin](https://github.com/Cosmo/pectin)'s idea (MIT) |
-| `tests/` for Malum's own code (FlagM, FP, NEP, NVMe slots, AOT supplement), `tests/pi/`, `malum-xlate/insncheck/flagmscan.c` | Unmodified; see [docs/ROSETTA.md](../docs/ROSETTA.md) for `tests/pi/` |
+| `tests/test_nvme_request_memory.py` | New: the NVMe half of Malum's `test_request_memory.py`, which also needs its SD driver, run for the Pi 5 and for the Altra's coherent DMA |
+| `tests/` for Malum's own code (FlagM, FP, NEP, LSE2, PAC keys, TLB, AppleImage4, NVMe, AOT supplement), `tests/pi/`, `malum-xlate/insncheck/flagmscan.c` | Unmodified; see [docs/ROSETTA.md](../docs/ROSETTA.md) for `tests/pi/` |
 | Everything else except this README | Unmodified |
 
-To see our changes to Malum's files, with the submodule checked out at the source commit above (it is still pinned at `4c51467`, because the fork it points to doesn't have `f67b762` yet; `git -C third_party/ProjectMalum fetch https://github.com/Cam396/ProjectMalum main` gets it):
+To see our changes to Malum's files, with the submodule checked out at the source commit above (it is still pinned at `4c51467`, because the fork it points to doesn't have `0befe54` yet; `git -C third_party/ProjectMalum fetch https://github.com/Cam396/ProjectMalum main` gets it):
 
 ```bash
 for d in malum-xlate malum-kext; do

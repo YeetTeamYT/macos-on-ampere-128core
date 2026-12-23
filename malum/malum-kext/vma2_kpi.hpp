@@ -246,6 +246,10 @@ malum::IOReturn kpi_IOService_registerInterrupt(malum::IOService *self, int sour
 malum::IOReturn kpi_IOService_enableInterrupt(malum::IOService *self, int source);
 malum::IOReturn kpi_IOService_disableInterrupt(malum::IOService *self, int source);
 malum::IOReturn kpi_IOService_unregisterInterrupt(malum::IOService *self, int source);
+/* The boot device tree: 0 is success; a null search point is the root (xnu pexpert/device_tree.h) */
+int kpi_SecureDTLookupEntry(const void *search_point, const char *path, const void **entry);
+int kpi_SecureDTGetProperty(const void *entry, const char *name, const void **value, unsigned int *size);
+const malum::OSObject *kpi_IORegistryEntry_getProperty(const void *self, const char *key);
 char *kpi_PE_boot_args(void);
 int kpi_PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_len);
 void kpi_clock_get_uptime(uint64_t *result);
@@ -449,6 +453,7 @@ uint32_t kpi_IOSurface_getHeight(const malum::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerRow(const malum::IOSurface *surf);
 uint32_t kpi_IOSurface_getBytesPerElement(const malum::IOSurface *surf);
 uint32_t kpi_IOSurface_getPixelFormat(const malum::IOSurface *surf);
+uint32_t kpi_IOSurface_getUnlockSeed(const malum::IOSurface *surf);
 /* Returns a retained object (caller releases) or null. */
 malum::OSObject *kpi_IOSurface_copyValue(const malum::IOSurface *surf, const char *key, uint32_t *err);
 /* Fills an IOSurfaceColorAndSpatialKeysStruct (private layout); *size is in/out. */

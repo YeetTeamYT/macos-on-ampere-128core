@@ -5,7 +5,7 @@
 
 #include "vma2_kpi.hpp"
 
-namespace ravyn::machine {
+namespace malum::machine {
 
 /* SecureDT's failure for the last read (step 1 lookup, 2 property; * 1000 + its return), 0 if none */
 inline int g_failure;
@@ -19,12 +19,12 @@ inline unsigned int property(const char *name, uint8_t *out, unsigned int room) 
     const int found = kpi_SecureDTLookupEntry(nullptr, "/chosen", &entry);
     const int got = found == 0 && entry ? kpi_SecureDTGetProperty(entry, name, &value, &size) : 0;
     g_failure = found != 0 || !entry ? 1000 + found : got != 0 ? 2000 + got : 0;
-    ravyn::OSObject *reg = nullptr;
+    malum::OSObject *reg = nullptr;
     if (g_failure) {
         /* IODeviceTreeAlloc makes every DT property an OSData */
-        reg = reinterpret_cast<ravyn::OSObject *>(
+        reg = reinterpret_cast<malum::OSObject *>(
             kpi_IORegistryEntry_fromPath("IODeviceTree:/chosen", nullptr, nullptr, nullptr, nullptr));
-        const ravyn::OSObject *data = reg ? kpi_IORegistryEntry_getProperty(reg, name) : nullptr;
+        const malum::OSObject *data = reg ? kpi_IORegistryEntry_getProperty(reg, name) : nullptr;
         value = data ? kpi_OSData_getBytesNoCopy(data) : nullptr;
         size = data ? kpi_OSData_getLength(data) : 0u;
         g_registry = g_registry || value;
@@ -56,4 +56,4 @@ inline bool text(const char *name, char *out, unsigned int room) {
     return true;
 }
 
-} // namespace ravyn::machine
+} // namespace malum::machine

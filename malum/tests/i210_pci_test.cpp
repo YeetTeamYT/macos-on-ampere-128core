@@ -48,7 +48,7 @@ struct Card {
 
 int main() {
     Card card;
-    ravyn::i210_pci::Function<Card> f;
+    malum::i210_pci::Function<Card> f;
     CHECK(!f.load(card, 0x11300000u));
     CHECK(f.load(card, 0x11200000u));
     CHECK(card.command() == 0x402u); /* INTx off, memory on, bus master off */
