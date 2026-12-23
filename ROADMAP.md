@@ -204,19 +204,21 @@ The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Ast
 
 **Done** in `m17-4` (4 of 100 boots): both checks below pass. **Done when:** a Metal compute kernel runs on the RX 6700 XT under macOS as a normal user, and its results are right. The CPU-drawn desktop has the right colors from boot on VGA, also on the first boot after a rebuild. The desktop on the card and its HDMI port come after M17.
 
-## M18 — Build BetterSystemSettings on the Astra
+## M18 — Build BetterSystemSettings on the Astra (done 2026-12-22)
 
 The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSettings), a Swift package for macOS 26 or later, builds and runs on the Thelio Astra under macOS.
 
-- [ ] On the command line: `./scripts/build-app.sh` with the Command Line Tools, then with Xcode selected (`xcode-select`). Record the build times and any step that fails.
-  - With the Command Line Tools (27.3), done in `m18-1`: 93 s for a clean build, 3 s for a repeated one, and the app starts. It took [BetterSystemSettings PR 34](https://github.com/geerlingguy/BetterSystemSettings/pull/34) (merged): without it the build fails, because SwiftUI's `@State` is a macro in the macOS 27 SDK and its plugin comes only with Xcode.
-  - With Xcode, still to do: `harness/astra-app-build m18-xcode /Applications/Xcode.app/Contents/Developer`, with macOS at the desktop. On GitHub's macOS 27 runner, the app built with Xcode 27.3 even before PR 34.
-- [ ] Install Xcode. Downloading it needs an Apple Account, so the owner provides the download or signs in.
-- [ ] In Xcode's window, if it runs: open `Package.swift`, build and run from there. Note what breaks (Metal, SwiftUI previews, indexing).
-- [ ] The app opens and its panes draw right on HDMI, checked with a JetKVM screenshot.
-  - Checked on VGA instead (`m18-1`), because the RX 6700 XT has no HDMI output under macOS yet: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right. Desktop's thumbnails took 30 to 51 s to appear; cause unknown.
+- [x] On the command line, with `harness/astra-app-build`, clean and then repeated:
+  - Command Line Tools 27.3: 93 s and 3 s (`m18-1`). It took [BetterSystemSettings PR 34](https://github.com/geerlingguy/BetterSystemSettings/pull/34) (merged): without it the build fails, because SwiftUI's `@State` is a macro in the macOS 27 SDK and its plugin comes only with Xcode.
+  - Xcode 27.3: 44 s and 3 s (`m18-xcode-20261222-205214`), a later commit of the app.
+- [x] Install Xcode, from the owner's download: 39 s to copy, 2 min 27 s to unpack. Once it is in `/Applications`, macOS uses its tools by default; `DEVELOPER_DIR=/Library/Developer/CommandLineTools` picks the old ones.
+- [x] In Xcode's window, with the desktop on radeonsi: `Package.swift` opens, the code index works, and Build takes 15.1 s (debug). Run starts the app with "Debug executable" off. What doesn't work:
+  - Run with the debugger: macOS asks for the password under "Developer Tools Access", which was canceled, so the debugger itself is untested.
+  - SwiftUI previews: `XCPreviewAgent` crashes with "Timed out waiting for Previews JIT executor", in a small test library too (2 of 2). Cause unknown. For an executable target such as this app, Xcode also wants `ENABLE_DEBUG_DYLIB=YES`.
+  - `SWBBuildService` uses 350 to 610% CPU while Xcode is idle, looping in a cache cleanup timer, until Xcode quits. Cause unknown.
+- [ ] The app opens and its panes draw right on HDMI, checked with a JetKVM screenshot. Checked on VGA instead, because the RX 6700 XT has no HDMI output under macOS yet: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right (`m18-1`). Desktop's thumbnails, slow there, appear in 1.9 s since [BetterSystemSettings PR 35](https://github.com/geerlingguy/BetterSystemSettings/pull/35) (`bss-fixes-20261222-194851`).
 
-**Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down.
+**Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down. Met: both build it and the app runs. The HDMI check waits for a display output on the RX 6700 XT.
 
 ## Setup guide without AI tools (docs, in parallel with the milestones)
 
