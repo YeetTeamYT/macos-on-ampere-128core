@@ -46,12 +46,12 @@ What could still differ from the RX 460, by card:
 
 ## RX 6700 XT (Navi 22): bring-up
 
-In the Astra since 2026-12-22 ([M17](../ROADMAP.md)). Under macOS it runs Metal kernels for any user (`m17-1`, `m17-4`). `polaris-metal-test` passes all its buffer, compute, SIMD-group and large-memory checks and stops at textures, which `pectin-aco` can't compile for this card yet. It also draws the desktop with radeonsi, copied to VGA: Safari scrolls at 60 fps and window moves run at 58 (`navi-si-9`). What is missing:
+In the Astra since 2026-12-22 ([M17](../ROADMAP.md)). Under macOS it runs Metal kernels for any user (`m17-1`, `m17-4`). `polaris-metal-test` passes all its buffer, compute, SIMD-group and large-memory checks and stops at textures, which `pectin-aco` can't compile for this card yet. It also draws the desktop with radeonsi, straight to its HDMI port or copied to VGA: Safari scrolls at 60 fps and window moves run at 57 to 59 (`navi-si-9`, `navi-si-12`). What is missing:
 
-- **No display output:** starting the card ends the picture UEFI put on its HDMI port. The loader therefore gives macOS the BMC's VGA screen, at 1920x1080, when UEFI has one besides the card's.
+- **No mode setting:** HDMI keeps the mode UEFI set (1920x1080 at 60 Hz here), so the monitor must be connected at power-on. Starting the card's security processor switches that mode off, and `pectin-amdgpu modeset` switches it on again (`navi-si-10`). The loader still gives macOS the BMC's VGA screen, at 1920x1080, when UEFI has one besides the card's; without HDMI the desktop is copied there.
 - **No power management:** it stays at its boot clocks, so speeds are not final (64 MiB copies in VRAM: about 71 GB/s). A 35B llama.cpp model with 33 layers' experts on the CPU gave no result in 4.5 minutes; the card was fine afterwards.
 
-The desktop on the card: `harness/astra-polaris build`, `install`, then `harness/astra-polaris boot` and a reboot of macOS; `boot-off` goes back to the CPU. Don't switch renderers under a running desktop on this card: WindowServer and the renderer then wait for each other.
+The desktop on the card: `harness/astra-polaris build`, `install`, then `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1` (HDMI only; VGA stops changing) or `harness/astra-polaris boot` (VGA only), and a reboot of macOS; `boot-off` goes back to the CPU. Don't switch renderers under a running desktop on this card: WindowServer and the renderer then wait for each other.
 
 With `machines/astra.conf` as committed and `astra-polaris build` run, on macOS: `harness/astra-polaris install`, `harness/astra-polaris start`, then `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test`. No recording is needed.
 
