@@ -385,8 +385,8 @@ inline uint32_t average(uint32_t a, uint32_t b) noexcept {
     return (a & b) + (((a ^ b) & 0xfefefefeu) >> 1);
 }
 
-/* The desktop's pixel at x, y, with the cursor: rows come from layer 0. */
-inline uint32_t pixel(const Mapped &l0, uint32_t x, uint32_t y) noexcept {
+/* The desktop's pixel at x, y, with the cursor: rows come from layer 0, or from the card's copy of it. */
+inline uint32_t pixel(const Mapped &l0, const Cursor &c, uint32_t x, uint32_t y) noexcept {
     if (x >= l0.width || y >= l0.height) return 0xff000000u;
     const uint8_t *row = l0.va + static_cast<size_t>(y) * l0.stride;
     uint32_t v;
@@ -395,7 +395,6 @@ inline uint32_t pixel(const Mapped &l0, uint32_t x, uint32_t y) noexcept {
     } else {
         v = reinterpret_cast<const uint32_t *>(row)[x] | 0xff000000u;
     }
-    const Cursor &c = g_cur;
     if (c.visible && c.m && x >= c.screen.x0 && x < c.screen.x1 && y >= c.screen.y0 && y < c.screen.y1) {
         const auto *glyph = reinterpret_cast<const uint32_t *>(c.m->va + static_cast<size_t>(c.src_y + y - c.screen.y0) * c.m->stride);
         v = blend_premul(glyph[c.src_x + x - c.screen.x0], v);
@@ -403,17 +402,27 @@ inline uint32_t pixel(const Mapped &l0, uint32_t x, uint32_t y) noexcept {
     return v;
 }
 
-/* VGA rows [y0, y1) when the card runs another mode: the whole desktop, scaled to fit between black bars. Each pixel is
- * the mean of four, which is exact at half the size. */
+/* Where a frame of another size goes on the VGA: scaled to fit between black bars. */
+struct Fit {
+    uint32_t w, h, left, top, step;
+    Fit(uint32_t sw, uint32_t sh) noexcept {
+        const uint32_t vw = g_out.width, vh = g_out.height;
+        const bool wide = static_cast<uint64_t>(sw) * vh >= static_cast<uint64_t>(sh) * vw;
+        w = wide ? vw : umax(static_cast<uint32_t>(static_cast<uint64_t>(sw) * vh / sh), 1u);
+        h = wide ? umax(static_cast<uint32_t>(static_cast<uint64_t>(sh) * vw / sw), 1u) : vh;
+        left = (vw - w) / 2u;
+        top = (vh - h) / 2u;
+        step = static_cast<uint32_t>((static_cast<uint64_t>(sw) << 16) / w);
+    }
+};
+
+/* VGA rows [y0, y1) when the card runs another mode: the whole desktop, scaled. Each pixel is the mean of four, which is
+ * exact at half the size. */
 void compose_scaled(uint8_t *fb, uint32_t y0, uint32_t y1) noexcept {
     const Mapped *l0 = g_l0;
-    const uint32_t sw = g_frame_w, sh = g_frame_h, vw = g_out.width, vh = g_out.height;
+    const uint32_t sw = g_frame_w, sh = g_frame_h, vw = g_out.width;
     if (!sw || !sh) return;
-    const bool wide = static_cast<uint64_t>(sw) * vh >= static_cast<uint64_t>(sh) * vw;
-    const uint32_t w = wide ? vw : umax(static_cast<uint32_t>(static_cast<uint64_t>(sw) * vh / sh), 1u);
-    const uint32_t h = wide ? umax(static_cast<uint32_t>(static_cast<uint64_t>(sh) * vw / sw), 1u) : vh;
-    const uint32_t left = (vw - w) / 2u, top = (vh - h) / 2u;
-    const uint32_t step = static_cast<uint32_t>((static_cast<uint64_t>(sw) << 16) / w);
+    const auto [w, h, left, top, step] = Fit(sw, sh);
     for (uint32_t y = y0; y < y1; ++y) {
         auto *out = reinterpret_cast<uint32_t *>(fb + static_cast<size_t>(y) * g_out.stride);
         if (!l0 || y < top || y >= top + h) {
@@ -431,8 +440,8 @@ void compose_scaled(uint8_t *fb, uint32_t y0, uint32_t y1) noexcept {
         for (uint32_t x = 0u; x < w; ++x) {
             const uint64_t at = static_cast<uint64_t>(x) * step;
             const uint32_t p = static_cast<uint32_t>(at >> 16), q = static_cast<uint32_t>((at + step / 2u) >> 16);
-            const uint32_t v = average(pixel(*l0, p, a), pixel(*l0, q, b));
-            out[left + x] = p == q && a == b ? v : average(v, average(pixel(*l0, q, a), pixel(*l0, p, b)));
+            const uint32_t v = average(pixel(*l0, g_cur, p, a), pixel(*l0, g_cur, q, b));
+            out[left + x] = p == q && a == b ? v : average(v, average(pixel(*l0, g_cur, q, a), pixel(*l0, g_cur, p, b)));
         }
         fill_black(out + left + w, vw - left - w);
     }
@@ -503,6 +512,7 @@ bool g_direct = false;
  * MALUM_GPU_SCANOUT_ONLY): then the VGA's copy thread composes, so no swap waits for it. */
 bool g_vga = false;
 volatile bool g_vga_stale = false;
+volatile uint32_t g_cursor_changes = 0u;
 
 /* The plug-in tags each display framebuffer with the RX 460 scanout buffer the renderer copies it to. */
 void scanout_flip(const IOSurface *s) noexcept {
@@ -648,6 +658,7 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     if (g_cur.m && g_cur.m->fourcc == kFourccRGhA) g_cur.m = nullptr; // the cursor blend handles BGRA only
     g_cur.screen = Rect{};
 #if TARGET_ALTRA
+    g_cursor_changes = g_cursor_changes + 1u;
     to_frame(x, y);
     if (!g_cur.m) altra::display::cursor(nullptr, 0u, 0u, 0u, 0, 0);
 #endif
@@ -1418,6 +1429,78 @@ void compose_vga() noexcept {
         kpi_IOLockLock(g_out.lock);
         if (g_direct) compose(g_out.pixels, Rect{0u, y, g_out.width, umin(y + kRows, g_out.height)});
         kpi_IOLockUnlock(g_out.lock);
+    }
+}
+
+bool card_shows() noexcept { return g_direct; }
+
+uint32_t cursor_changes() noexcept { return g_cursor_changes; }
+
+namespace {
+Mapped g_card_glyph{};
+Cursor g_card_cur{};
+} // namespace
+
+void card_cursor() noexcept {
+    constexpr uint32_t kMax = 256u;
+    static uint32_t *glyph = static_cast<uint32_t *>(kpi_IOMallocData(kMax * kMax * 4u));
+    kpi_IOLockLock(g_out.lock);
+    g_card_cur = g_cur;
+    if (glyph && g_cur.visible && g_cur.m && !g_cur.screen.empty()) {
+        Rect &r = g_card_cur.screen;
+        r.x1 = umin(r.x1, r.x0 + kMax);
+        r.y1 = umin(r.y1, r.y0 + kMax);
+        for (uint32_t y = r.y0; y < r.y1; ++y) {
+            const auto *in = reinterpret_cast<const uint32_t *>(g_cur.m->va + static_cast<size_t>(g_cur.src_y + y - r.y0) * g_cur.m->stride) + g_cur.src_x;
+            for (uint32_t x = r.x0; x < r.x1; ++x)
+                glyph[(y - r.y0) * kMax + x - r.x0] = in[x - r.x0];
+        }
+        g_card_glyph.va = reinterpret_cast<const uint8_t *>(glyph);
+        g_card_glyph.stride = kMax * 4u;
+        g_card_cur.m = &g_card_glyph;
+        g_card_cur.src_x = g_card_cur.src_y = 0u;
+    } else {
+        g_card_cur.m = nullptr;
+    }
+    kpi_IOLockUnlock(g_out.lock);
+}
+
+void card_row(uint32_t *out, const CardFrame &f, uint32_t y) noexcept {
+    const uint32_t vw = g_out.width, vh = g_out.height;
+    const Cursor &c = g_card_cur;
+    Mapped l0{};
+    l0.va = f.va;
+    l0.width = f.width, l0.height = f.height, l0.stride = f.stride;
+    l0.fourcc = kFourccBGRA;
+    const auto row = [&f](uint32_t n) { return reinterpret_cast<const uint32_t *>(f.va + static_cast<size_t>(n) * f.stride); };
+    const auto on_cursor = [](uint32_t n) { return g_card_cur.visible && g_card_cur.m && n >= g_card_cur.screen.y0 && n < g_card_cur.screen.y1; };
+    if (f.width == vw && f.height == vh) {
+        copy_opaque(out, row(y), vw);
+        if (on_cursor(y))
+            for (uint32_t x = c.screen.x0; x < c.screen.x1 && x < vw; ++x)
+                out[x] = pixel(l0, c, x, y);
+        return;
+    }
+    const auto [w, h, left, top, step] = Fit(f.width, f.height);
+    if (y < top || y >= top + h) return fill_black(out, vw);
+    const uint32_t a = static_cast<uint32_t>(static_cast<uint64_t>(y - top) * f.height / h);
+    const uint32_t b = static_cast<uint32_t>((2ULL * (y - top) + 1u) * f.height / (2ULL * h));
+    fill_black(out, left);
+    fill_black(out + left + w, vw - left - w);
+    out += left;
+    if (on_cursor(a) || on_cursor(b)) {
+        for (uint32_t x = 0u; x < w; ++x) {
+            const uint64_t at = static_cast<uint64_t>(x) * step;
+            const uint32_t p = static_cast<uint32_t>(at >> 16), q = static_cast<uint32_t>((at + step / 2u) >> 16);
+            out[x] = average(average(pixel(l0, c, p, a), pixel(l0, c, q, b)), average(pixel(l0, c, q, a), pixel(l0, c, p, b)));
+        }
+        return;
+    }
+    const uint32_t *ra = row(a), *rb = row(b);
+    for (uint32_t x = 0u; x < w; ++x) {
+        const uint64_t at = static_cast<uint64_t>(x) * step;
+        const uint32_t p = static_cast<uint32_t>(at >> 16), q = static_cast<uint32_t>((at + step / 2u) >> 16);
+        out[x] = average(average(ra[p], rb[q]), average(ra[q], rb[p])) | 0xff000000u;
     }
 }
 
