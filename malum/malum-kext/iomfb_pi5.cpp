@@ -414,10 +414,14 @@ void compose(uint8_t *fb, const Rect &r) noexcept {
 /* Whether the last layer 0 went to the screen by the card's page flip: then VGA's compose is skipped (it would read
  * WindowServer's stale pixels, 3.5 ms a 1080p frame, before the vblank WindowServer waits for). */
 bool g_direct = false;
+/* The renderer also writes each frame into WindowServer's surface (MalumScanoutCopied, without
+ * MALUM_GPU_SCANOUT_ONLY): then the VGA's copy thread composes, so no swap waits for it. */
+bool g_vga = false;
+volatile bool g_vga_stale = false;
 
 /* The plug-in tags each display framebuffer with the RX 460 scanout buffer the renderer copies it to. */
 void scanout_flip(const IOSurface *s) noexcept {
-    g_direct = false;
+    g_direct = g_vga = false;
     if (!s) return;
     uint32_t err = 0u;
     OSObject *v = kpi_IOSurface_copyValue(s, "MalumScanoutSlot", &err);
@@ -429,6 +433,10 @@ void scanout_flip(const IOSurface *s) noexcept {
         if (t && t[0] >= '0' && t[0] <= '2' && !t[1]) {
             altra::display::flip(uint32_t(t[0] - '0'));
             g_direct = true;
+            if (OSObject *copied = kpi_IOSurface_copyValue(s, "MalumScanoutCopied", &err)) {
+                g_vga = true;
+                release(copied);
+            }
         }
     }
     release(v);
@@ -632,6 +640,9 @@ void program_swap(void *self, void *req) noexcept {
     const uint8_t updates = at<uint8_t>(req, off::kLayerUpdates);
     bool full = false;
     bool cursor = false;
+#if TARGET_ALTRA
+    if (g_out.lock) kpi_IOLockLock(g_out.lock); /* the copy thread may be reading the surfaces this replaces */
+#endif
     if (updates & 1u) {
         if (IOSurface *s = at<IOSurface *>(req, off::kLayer0Surface)) {
             set_layer0(s);
@@ -646,6 +657,7 @@ void program_swap(void *self, void *req) noexcept {
 #if TARGET_ALTRA
     if (!cursor && g_cur.surf && altra::display::cursor_stale()) set_cursor(g_cur.surf, g_cur.x, g_cur.y);
     if (updates & 1u) scanout_flip(at<IOSurface *>(req, off::kLayer0Surface));
+    if (g_out.lock) kpi_IOLockUnlock(g_out.lock);
 #endif
 
 #if TARGET_ALTRA
@@ -677,6 +689,9 @@ void program_swap(void *self, void *req) noexcept {
              read_s32(req, off::kCursorX), read_s32(req, off::kCursorY), g_powered ? 1u : 0u);
     }
     ++g_swaps;
+#if TARGET_ALTRA
+    if (g_direct && g_vga && (full || cursor)) g_vga_stale = true;
+#endif
 
     if (g_out.lock) kpi_IOLockLock(g_out.lock);
     const uint64_t t0 = now_usec();
@@ -1196,6 +1211,20 @@ void start_thread(void *) noexcept {
 }
 
 } // namespace
+
+#if TARGET_ALTRA
+/* The copy thread, before each pass over the VGA: a few rows per hold of the lock, so a swap waits 0.2 ms at most. */
+void compose_vga() noexcept {
+    if (!g_vga_stale) return;
+    g_vga_stale = false;
+    constexpr uint32_t kRows = 64u;
+    for (uint32_t y = 0u; y < g_out.height; y += kRows) {
+        kpi_IOLockLock(g_out.lock);
+        if (g_direct) compose(g_out.pixels, Rect{0u, y, g_out.width, umin(y + kRows, g_out.height)});
+        kpi_IOLockUnlock(g_out.lock);
+    }
+}
+#endif
 
 IOService *start(IOService *provider, const Scanout &scanout) noexcept {
     if (g_self || !provider || !scanout.pixels || !scanout.width || !scanout.height) return nullptr;

@@ -80,7 +80,8 @@ bool copy_changed(volatile uint64_t *dst, uint64_t *shown, uint32_t rows, uint32
 void copy_to_screen(void *) noexcept {
     const uint32_t words = static_cast<uint32_t>(g_video.row_bytes / 8u);
     const Mirror *last = nullptr;
-    for (;;) {
+    for (bool odd = false;; odd = !odd) {
+        if (odd) display::iomfb::compose_vga(); /* 30 times a second is plenty for a second screen */
         copy_changed(g_vram, g_shown, static_cast<uint32_t>(g_video.height), words, words);
         const Mirror *m = g_mirror;
         /* a new target gets every word once: no fixed 'unlike anything' value exists (~0 is white) */

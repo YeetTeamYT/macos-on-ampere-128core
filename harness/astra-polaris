@@ -51,7 +51,7 @@ case "${1:-}" in
       for c in polaris10 polaris11; do for f in rlc pfp ce me mec smc smc_sk k_smc k2_smc; do
         zstd -q -d -f /lib/firmware/amdgpu/\${c}_\$f.bin.zst -o fw/\${c}_\$f.bin
       done; done
-      for f in sos smc sdma ce pfp me mec mec2 rlc; do
+      for f in sos smc sdma ce pfp me mec mec2 rlc dmcub; do
         zstd -q -d -f /lib/firmware/amdgpu/navy_flounder_\$f.bin.zst -o fw/navy_flounder_\$f.bin
       done"
     mkdir -p "$out"
