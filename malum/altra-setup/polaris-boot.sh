@@ -67,7 +67,7 @@ read -ra gfx_args < <(sed -n "s/^$key=//p" $dir/boot.env 2>/dev/null)
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
 hdmi=1
-./pectin-amdgpu modeset --hdmi > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
+./pectin-amdgpu modeset --hdmi --fw fw > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
 grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
 ./pectin-amdgpu mirror-off | tail -1
 # KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
