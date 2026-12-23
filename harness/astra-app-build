@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Usage: astra-app-build NAME [DEVELOPER_DIR] [BRANCH]
+# M18: builds BetterSystemSettings on the installed macOS, booted to the desktop, as the user logged in there.
+# Times a clean build and one with nothing to do, opens the app and saves the VGA picture. Log: logs/NAME-DATE.log.
+# DEVELOPER_DIR picks the tools: the Command Line Tools by default, or /Applications/Xcode.app/Contents/Developer.
+source "$(dirname "$0")/lib.sh"
+name="${1:?usage: $0 NAME [DEVELOPER_DIR] [BRANCH]}"
+tools="${2:-/Library/Developer/CommandLineTools}"
+branch="${3:-main}"
+[[ "$tools" =~ ^/[A-Za-z0-9._/-]+$ && "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "bad DEVELOPER_DIR or BRANCH" >&2; exit 2; }
+mac="${MACOS_HOST:-root@astra-macos}"
+mkdir -p "$LOG_DIR"
+log="$LOG_DIR/$name-$(date +%Y%m%d-%H%M%S).log"
+
+# shellcheck disable=SC2029  # tools and branch expand locally on purpose.
+ssh "$mac" "bash -s -- $tools $branch" <<'REMOTE' 2>&1 | tee "$log"
+set -euo pipefail
+{ # Read whole before it runs: the commands below would eat the rest of the script from stdin.
+tools=$1 branch=$2
+[ -d "$tools" ] || { echo "no $tools: install it first (README, llama.cpp, has the Command Line Tools' commands)"; exit 1; }
+uid=$(stat -f %u /dev/console)
+[ "$uid" -ge 501 ] || { echo "nobody is logged in at the screen"; exit 1; }
+user=$(id -un "$uid")
+as() { launchctl asuser "$uid" sudo -H -u "$user" env DEVELOPER_DIR="$tools" "$@"; }
+dir=/Users/$user/bench/BetterSystemSettings
+cd /tmp
+[ -d "$dir" ] || as git clone -q https://github.com/geerlingguy/BetterSystemSettings "$dir"
+as git -C "$dir" fetch -q origin "$branch"
+as git -C "$dir" checkout -q --detach FETCH_HEAD
+sw_vers
+echo "cpus $(sysctl -n hw.activecpu), $(as git -C "$dir" log -1 --format='commit %h %s')"
+echo "tools $tools"
+as swift --version 2>&1
+as killall BetterSystemSettings 2>/dev/null || true
+as rm -rf "$dir/.build" "$dir/build"
+for pass in clean again; do
+  start=$(date +%s)
+  r=0; as "$dir/scripts/build-app.sh" || r=$?
+  echo "build-app.sh, $pass: $(( $(date +%s) - start )) s, exit $r"
+  [ $r = 0 ] || exit $r
+done
+as open "$dir/build/BetterSystemSettings.app"
+sleep 15
+pid=$(pgrep -u "$uid" -x BetterSystemSettings) || { echo "the app is not running"; exit 1; }
+echo "the app runs, pid $pid"
+exit
+}
+REMOTE
+"$HARNESS_DIR/astra-screenshot" "${log%.log}.png"
+echo "$log"

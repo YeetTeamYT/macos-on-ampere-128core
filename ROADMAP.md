@@ -206,9 +206,12 @@ The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Ast
 The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSettings), a Swift package for macOS 26 or later, builds and runs on the Thelio Astra under macOS.
 
 - [ ] On the command line: `./scripts/build-app.sh` with the Command Line Tools, then with Xcode selected (`xcode-select`). Record the build times and any step that fails.
+  - With the Command Line Tools (27.3), done in `m18-1`: 93 s for a clean build, 3 s for a repeated one, and the app starts. It took [BetterSystemSettings PR 34](https://github.com/geerlingguy/BetterSystemSettings/pull/34) (merged): without it the build fails, because SwiftUI's `@State` is a macro in the macOS 27 SDK and its plugin comes only with Xcode.
+  - With Xcode, still to do: `harness/astra-app-build m18-xcode /Applications/Xcode.app/Contents/Developer`, with macOS at the desktop. On GitHub's macOS 27 runner, the app built with Xcode 27.3 even before PR 34.
 - [ ] Install Xcode. Downloading it needs an Apple Account, so the owner provides the download or signs in.
 - [ ] In Xcode's window, if it runs: open `Package.swift`, build and run from there. Note what breaks (Metal, SwiftUI previews, indexing).
 - [ ] The app opens and its panes draw right on HDMI, checked with a JetKVM screenshot.
+  - Checked on VGA instead (`m18-1`), because the RX 6700 XT has no HDMI output under macOS yet: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right. Desktop's thumbnails took 30 to 51 s to appear; cause unknown.
 
 **Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down.
 
