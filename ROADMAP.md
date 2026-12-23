@@ -159,8 +159,8 @@ llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4
 - [x] Remove the 110 W limit from macOS's `boot.env` (the owner's decision, 2026-12-22), then rerun 1B and Qwen4 without it: the card stayed on the bus, and both models run at about the same speed as before (`shared-1-20261222-133018`). If the card drops again, the limit goes back.
 - [x] Confirm what caused `test-backend-ops`' rare "sentinel mismatch": stale reads from the card's HDP cache; a second read is right. Windfall invalidates it now (`m15-11`, `m15-16`).
 - [x] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B): Qwen4 35B A3B, UD-Q4_K_M, with 33 of 40 layers' experts in RAM: pp512 79.1 t/s and tg128 14.6, against the CPU's 5.0 and 8.3 (`m15-17-20261222-024027`).
-- [ ] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level.
-- [ ] Profile per kernel (`PECTIN_POLARIS_PROFILE=1`) and fix the slowest: matrix-vector kernels for generation, simdgroup-matrix kernels for prompts.
+- [x] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level. Most was in Windfall already; the polling never switched on for the RX 6700 XT. Waiting on a word in host memory instead gives 7 to 11% more tokens/s, and 30% on Qwen4 35B (`navi-si-24`, `navi-si-25`).
+- [ ] Profile per kernel (`PECTIN_POLARIS_PROFILE=gpu`) and fix the slowest. Done for generation on the RX 6700 XT: the matrix-vector kernels read about 320 of the memory's 384 GB/s. Left: the matrix kernels for prompts, 83% of the time there.
 
 **Done when:** both models run on the RX 580 with the same output as the CPU, and the table in METRICS.md shows the GPU and CPU side by side.
 
