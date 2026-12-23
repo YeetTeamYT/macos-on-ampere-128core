@@ -79,7 +79,7 @@ What the runs of 2026-12-22 showed:
 - A reset of the bus above the card stops the PSP and clears the VBIOS's "posted" flag. Linux survived every one.
 - **Linux's amdgpu (7.0.0-48) can't start this card here**: `ring kiq_0.2.1.0 test failed (-110)`. The likely cause is lost CPU writes. amdgpu fills a queue descriptor in write-combined VRAM, reads it back and copies it to registers. The trace shows it writing 0 to `CP_HQD_PERSISTENT_STATE`, which it had just computed as `0x0be05300`. `harness/vram-write-test.c` shows the same without amdgpu: 52,098 of 262,144 dwords wrong after scattered writes through a write-combined mapping, none through a plain one. Not proven by a patched amdgpu. So there is no radeonsi or RADV baseline from Linux for this card.
 - macOS loses writes the same way if it asks for a write-combined mapping (`navi-si-7`, [HARDWARE.md](HARDWARE.md)). radeonsi did; it now uses the plain mapping, like Metal and `pectin-amdgpu`.
-- The kext keeps bus mastering off until it takes over the ring, then turns it on for the 256 MiB DMA window. The card moves 11.6 GB/s each way (`navi-si-3`).
+- The kext keeps bus mastering off until it takes over the ring, then turns it on for the DMA window (`GPU_DMA_SIZE`). The card moves 11.6 GB/s each way (`navi-si-3`).
 - Power management without memory clock control leaves the memory at a low clock: copies fell from 60 to 12 GB/s until it was turned on and held at 1000 MHz.
 
 ## After a swap

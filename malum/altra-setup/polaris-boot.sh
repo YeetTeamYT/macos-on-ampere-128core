@@ -66,8 +66,10 @@ read -ra gfx_args < <(sed -n "s/^$key=//p" $dir/boot.env 2>/dev/null)
 ./pectin-amdgpu gfx-init --fw fw --card gpu.card ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
-hdmi=1
-./pectin-amdgpu modeset --hdmi --fw fw > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
+hdmi=1 own=()
+# UEFI may stretch a smaller picture to the monitor's 1080p; the desktop needs one at 1080p
+[ $navi = 0 ] || grep -q 'DCSURF_PRI_VIEWPORT_DIMENSION *04380780' /var/log/malum_polaris_display.log || own=(--own-mode)
+./pectin-amdgpu ${own[@]+"${own[@]}"} modeset --hdmi --fw fw > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
 grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
 ./pectin-amdgpu mirror-off | tail -1
 # KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
