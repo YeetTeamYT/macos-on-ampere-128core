@@ -2,6 +2,14 @@
 
 Each milestone lands as one or more PRs. A milestone is done when its acceptance criterion is met on the Astra and the serial log is linked from [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
 
+## Where we are (2026-12-23)
+
+M0 to M18 are done, except M15's last speedup for prompts (M12 became [Upstream](#upstream-to-project-malum-and-pectin-was-m12)). macOS runs on 64 cores with an RX 6700 XT, which draws the desktop and apps' windows on its own HDMI port and copies the desktop to VGA. llama.cpp and Geekbench 7 Metal run on the card.
+
+- **In progress:** more [display modes](#gpu-after-m13) than 1080p60.
+- **Open:** [VGA at 60 Hz](#gpu-after-m13), the RX 580's [Geekbench Metal rerun](#later--benchmarks-owners-request-once-things-are-stable), and [SwiftUI previews and TextEdit's pause](#apps).
+- **For later:** [sending changes upstream](#upstream-to-project-malum-and-pectin-was-m12).
+
 ## M0 — Harness
 
 - [x] Answer the Phase 0 questions in [docs/HARDWARE.md](docs/HARDWARE.md) (console port, baud, UEFI on SOL).
@@ -192,7 +200,8 @@ The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Ast
 - [x] After M17: textures in Metal (`navi-si-15`), and Geekbench 7 Metal to the end (`navi-si-17`).
 - [x] After M17: power management, on from boot (`navi-si-14`): 5 times the shader speed of the boot clocks.
 - [x] After M17: radeonsi on macOS, from a description of the card that `gfx-init` writes instead of a recording: `si_probe.mac` passes, and the card draws the desktop, copied to VGA (`navi-si-9`).
-- [x] After M17: the card's own HDMI port (DCN 3.0), then the desktop straight to it (`navi-si-12`). Since `navi-si-15` it can set 1920x1080 without UEFI, for a monitor connected later, and since `navi-si-18` the VGA shows the desktop too. Other modes: [Windfall issue 54](https://github.com/geerlingguy/windfall/issues/54).
+- [x] After M17: the card's own HDMI port (DCN 3.0), then the desktop straight to it (`navi-si-12`). Since `navi-si-15` it can set 1920x1080 without UEFI, for a monitor connected later, and since `navi-si-18` the VGA shows the desktop too. A monitor plugged in while macOS runs works too (`navi-si-30`). Other modes are under [Future work](#gpu-after-m13).
+- [x] After M17: apps' windows drawn by the card, with the CPU renderer as the fallback ([Windfall PR 78](https://github.com/geerlingguy/windfall/pull/78), [#116](https://github.com/geerlingguy/macos-on-ampere/pull/116)). Ten apps run on it at once, and a window moves 181 to 198 times a second (`navi-si-38`).
 - [x] Metal: ACO for gfx1031 in `pectin-aco`, 64 lanes wide for now as on Polaris. Later: RDNA runs wave32 natively, matching Metal's 32-lane SIMD-groups, so PectinPolaris's 64-wide emulation of them isn't needed.
 - [x] Watch for: a 12 GiB VRAM window on the Ampere (works, UEFI gives it 16 GiB), more arm64 alignment faults (`vram_fixup.c`), and newer firmware the license rules keep out of git.
 - [x] Last step, after the card works (`m17-4`): a right CPU-drawn (llvmpipe) desktop, above all at boot, on the VGA output too. The green and magenta patches keep coming back. Two causes are known: WindowServer had no renderer running (`m14-580-9`), and with a cold shader cache some shaders took 5-6 s each to compile, so WindowServer gave up on the renderer and left unrendered pixels on screen (`m14-580-25`; right on the next boot, `m14-580-26`).
@@ -217,7 +226,7 @@ The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSe
   - Run with the debugger: macOS asks for the password under "Developer Tools Access", which was canceled, so the debugger itself is untested.
   - SwiftUI previews: `XCPreviewAgent` crashes with "Timed out waiting for Previews JIT executor", in a small test library too (2 of 2). Cause unknown. For an executable target such as this app, Xcode also wants `ENABLE_DEBUG_DYLIB=YES`.
   - `SWBBuildService` uses 350 to 610% CPU while Xcode is idle, looping in a cache cleanup timer, until Xcode quits. Cause unknown.
-- [x] The app opens and its panes draw right, checked on VGA instead of HDMI (the owner is fine with that), because the RX 6700 XT has no HDMI output under macOS yet: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right (`m18-1`). Desktop's thumbnails, slow there, appear in 1.9 s since [BetterSystemSettings PR 35](https://github.com/geerlingguy/BetterSystemSettings/pull/35) (`bss-fixes-20261222-194851`).
+- [x] The app opens and its panes draw right, checked on VGA instead of HDMI (the owner is fine with that), because the RX 6700 XT had no HDMI output under macOS at the time: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right (`m18-1`). Desktop's thumbnails, slow there, appear in 1.9 s since [BetterSystemSettings PR 35](https://github.com/geerlingguy/BetterSystemSettings/pull/35) (`bss-fixes-20261222-194851`).
 
 **Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down. Met: both build it and the app runs.
 
@@ -243,6 +252,7 @@ README's [Setup](README.md#setup) tells a person how to build, install and boot 
   - Upstream's results on a Pi 5 after the fix: 728 / 1777 at stock 2.4 GHz (https://browser.geekbench.com/v7/cpu/1140693), 936 / 2097 at 3.4 GHz (https://browser.geekbench.com/v7/cpu/1140590).
 - [x] Geekbench 7's CPU test: 1007 single-core, 23633 multi-core ([1141333](https://browser.geekbench.com/v7/cpu/1141333)). Tables in [BENCHMARKS.md](docs/BENCHMARKS.md).
 - [x] Geekbench 7's Metal test: 4682 on the RX 580, all 11 workloads valid ([533753](https://browser.geekbench.com/v7/gpu/533753)). The owner has the claim URL.
+- [ ] Rerun it when the RX 580 is back in the Astra: 4682 is from before Windfall's faster plug-in, which scores 25463 with the Pi 5's RX 580. The RX 6700 XT scores 119074 (`navi-si-29`).
 - [x] Cinebench 2026's CPU test: 11298 multi-thread, 206 single-thread ([BENCHMARKS.md](docs/BENCHMARKS.md)). Its blank window is under "Metal heaps and textures" below.
 
 **Done when:** the tables are in `docs/` with the commands used, and the Geekbench and Cinebench results are linked or explained.
@@ -260,7 +270,14 @@ Not scheduled.
 ### GPU, after M13
 
 - [ ] GPU interrupts: fence and vertical-blank interrupts instead of polling, once a PCIe interrupt reaches XNU (HARDWARE.md question 8). Swap completion at the card's own vblank would remove the last two-refresh frames.
-- [ ] A real display driver for the card's outputs: EDID, mode list, hotplug, and the card as WindowServer's own display instead of a page-flip target behind the VGA display.
+- [ ] Display modes on the RX 6700 XT, from the monitor's own list and switched while macOS runs: [Windfall issue 54](https://github.com/geerlingguy/windfall/issues/54), in draft as [Windfall PR 76](https://github.com/geerlingguy/windfall/pull/76) and [#119](https://github.com/geerlingguy/macos-on-ampere/pull/119). Hot-plug at 1080p already works (`navi-si-30`).
+- [ ] The card as WindowServer's own display, instead of a page-flip target behind the VGA display.
+- [ ] The desktop on VGA at 60 Hz while the card drives HDMI; today it gets fewer than 30 updates a second ([#117](https://github.com/geerlingguy/macos-on-ampere/issues/117)).
+
+### Apps
+
+- [ ] SwiftUI previews crash in Xcode, cause unknown ([M18](#m18--build-bettersystemsettings-on-the-astra-done-2026-12-22)).
+- [ ] TextEdit pauses for about half a second when it opens, while its shaders compile (`navi-si-34`).
 
 ### Safari
 
@@ -276,7 +293,7 @@ Not scheduled.
 ### The board's own network port
 
 - [x] The built-in Intel I210 port ([docs/I210.md](docs/I210.md)). **Done in `i210-apple-2`** with Apple's `AppleEthernetE1000` driver, the owner's choice: 30 GB received at 117 MB/s, and macOS lists the port as a normal network service. It recovers from a pulled cable (`i210-apple-3`). Our own driver (`i210-1`) is dropped.
-- [ ] Still to check: a second clean boot; pull the cable and put it back while macOS runs.
+- [x] A second clean boot, and pulling the cable and putting it back while macOS runs (`i210-apple-3`).
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
@@ -306,7 +323,8 @@ Each step below is ready to pick up; the files, reasons and checks are in docs/U
 - [ ] Mesa: the two llvmpipe changes, rebased on its `main`.
 - [ ] DarwinTV: imageblock size and 16-bit images, split out of Windfall's `air.patch`.
 - [ ] Tidy the owner's open pectin PRs (#22, #24, #25): most of their code is on pectin's `main` or replaced there.
-- [ ] Take in a newer Malum and drop the copies it now carries.
+- [x] Take in a newer Malum: `0befe54` ([#99](https://github.com/geerlingguy/macos-on-ampere/pull/99)), running since `navi-si-29`.
+- [ ] Drop the copies Malum now carries.
 - [ ] Ask Malum whether it wants the Altra target at all, before preparing that series.
 
 **Done when:** each useful general change is merged in Project Malum, pectin, DarwinTV or Mesa, or the reason it isn't is recorded.
