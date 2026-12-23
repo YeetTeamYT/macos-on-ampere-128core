@@ -81,7 +81,7 @@ case "${1:-}" in
     rec="$(ssh "$mac" "ioreg -rc IOPCIDevice -d1 -w0" | awk -F'[<>]' '
       /\+-o/ { v = "" } /"vendor-id"/ { v = $2 } /"device-id"/ { d = substr($2, 3, 2) substr($2, 1, 2) }
       /"revision-id"/ && v == "02100000" { print d "-" substr($2, 1, 2) ".rec"; exit }')"
-    # No renderer runs on Navi 22 (RX 6700 XT) yet, so it needs no recording.
+    # Navi 22 (RX 6700 XT) needs no recording: gfx-init --card describes it.
     if [[ "$rec" == 73df-* ]]; then rm -f "$out/gpu.rec"
     elif [[ -f "$out/$rec" ]]; then cp "$out/$rec" "$out/gpu.rec"
     else echo "no $out/$rec for this card: run astra-polaris record under Linux first" >&2; exit 1; fi
