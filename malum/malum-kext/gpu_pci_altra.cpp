@@ -150,8 +150,7 @@ void start_driver(IOService *nub) {
     windfall::publish({nub, vram, vramSize, regs, static_cast<uint32_t>(regsSize), 0u, static_cast<uint16_t>(g_real[0] >> 16),
                        static_cast<uint8_t>(g_real[2]), g_real[11], reinterpret_cast<IOMemoryDescriptor *>(buf),
                        static_cast<uint32_t>(romSize), dma, dmaSize, nullptr,
-                       /* Navi: Windfall drives no display on it */
-                       (navi ? WF_CAP_MIRROR | WF_CAP_CURSOR_FLIP : 0u) | (dmaSize ? 0u : WF_CAP_HOST_WINDOW), false,
+                       dmaSize ? 0u : WF_CAP_HOST_WINDOW, false,
                        navi && dmaSize ? start_dma : nullptr});
 }
 

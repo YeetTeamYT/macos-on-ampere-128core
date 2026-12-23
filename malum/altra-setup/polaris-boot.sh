@@ -64,15 +64,14 @@ ioreg -rc PectinPolarisAccelerator -d1 | grep -q 'RX 6700 XT' && navi=1
 ./pectin-amdgpu gfx-init --fw fw --card gpu.card ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
-if [ $navi = 0 ]; then # Windfall drives no display on Navi 22: its desktop is copied to VGA
-  ./pectin-amdgpu modeset --hdmi > /var/log/malum_polaris_modeset.log 2>&1
-  grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
-  ./pectin-amdgpu mirror-off | tail -1
-fi
+hdmi=1
+./pectin-amdgpu modeset --hdmi > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
+grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
+./pectin-amdgpu mirror-off | tail -1
 # KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
 env=()
 while read -r kv; do
-  [[ $navi = 1 && $kv = MALUM_GPU_SCANOUT=* ]] || env+=("$kv") # needs a display engine
+  [[ $hdmi = 0 && $kv = MALUM_GPU_SCANOUT* ]] || env+=("$kv") # without a mode, WindowServer's own copy is all there is
 done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null | grep -v '^GFX_INIT_ARGS=')
 renderer ${env[@]+"${env[@]}"} || fallback "the card's renderer did not start"
 log "WindowServer's renderer runs on the card: ${env[*]-}"
