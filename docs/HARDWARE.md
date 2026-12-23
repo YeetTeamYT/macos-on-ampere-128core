@@ -86,7 +86,7 @@ Another system needs Linux on its own drive, a second NVMe for macOS, and a USB 
 | Each PCI segment's ECAM starts at bus 0 | `machine_conf.py` | Yes |
 | The NVMe's and USB controller's DMA passes their SMMUv3 untranslated | NVMe and USB drivers | Yes, at start |
 | The GPU's DMA passes its segment's SMMUv3 untranslated; else the kext leaves bus mastering off | `gpu_pci_altra.cpp` | Yes, at start |
-| The GPU's DMA window (`GPU_DMA_PA`, 256 MiB below 4 GiB, which the card's 40-bit addresses reach) is free RAM when UEFI exits | `loader/boot.c` | Yes, at boot |
+| The GPU's DMA window (`GPU_DMA_PA`, 768 MiB below 4 GiB, which the card's 40-bit addresses reach) is free RAM when UEFI exits | `loader/boot.c` | Yes, at boot |
 | USB BAR 1 MiB aligned | `pack_altra.py`, `usb_altra.cpp` | Yes |
 | Console is an SBSA Generic UART set up by firmware | `UART_PATCHES` | No |
 | A UEFI GOP framebuffer in 32-bit BGRX, for the screen | `loader/boot.c` | At boot |

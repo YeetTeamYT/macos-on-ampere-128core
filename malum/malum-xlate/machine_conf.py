@@ -98,7 +98,7 @@ def largest_ram() -> tuple[int, int]:
     return best[1], best[0]
 
 
-GPU_DMA_SIZE = 256 << 20
+GPU_DMA_SIZE = 768 << 20  # the desktop takes 128 MiB, each app with Metal up to 128 as it needs it
 
 
 def gpu_dma_window() -> tuple[int, int]:
