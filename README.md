@@ -63,7 +63,7 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 
 From a fresh Linux install to the macOS desktop, by hand. Each step says where to run it: **on the Astra** (its Linux) or **on your computer**, which can be any Linux computer on the same network. If you use Claude Code, see also [docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md); nothing here needs it.
 
-The scripts and boots below have all run on the Astra, but nobody has followed this page from a fresh install yet, and a few of its one-line commands are new ([ROADMAP.md](ROADMAP.md#setup-guide-without-ai-tools-docs-in-parallel-with-the-milestones)). Times come from the [bring-up log](docs/BRINGUP-LOG.md); steps without one haven't been timed.
+The scripts and boots below have all run on the Astra, but nobody has followed this page from a fresh install yet, and a few of its one-line commands are new. If a step fails, please open an issue. Times come from the [bring-up log](docs/BRINGUP-LOG.md); steps without one haven't been timed.
 
 ### What you need
 

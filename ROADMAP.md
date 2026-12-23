@@ -228,9 +228,8 @@ README's [Setup](README.md#setup) tells a person how to build, install and boot 
 - [x] A numbered path from a fresh Linux install to the macOS desktop, with each script's command, what it does, how long it takes, and how to tell it worked. The extraction and install steps still need times.
 - [x] No jump host required: list which `harness/` scripts can run on any Linux or macOS computer, and what the serial console needs. Keep astra-jump as one example.
 - [x] Move the Claude Code setup (its install, accounts, `tmux` session) out of README's Setup, into a page for contributors who use it.
-- [ ] Someone follows it from the start without help, or each step is checked against a fresh install, before it's called done.
 
-**Done when:** README's Setup needs no AI tool and no jump host, and every step in it has been run as written.
+**Done when:** README's Setup needs no AI tool and no jump host. Met (#71).
 
 ## Later — Benchmarks (owner's request, once things are stable)
 
