@@ -22,7 +22,7 @@
 #   boot     From the next boot on: start the card at boot (local.malum-polaris, after install), its HDMI mode, then
 #            WindowServer's renderer on it, before WindowServer meets any other; llvmpipe's if the card fails. KEY=VALUE
 #            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1; GFX_INIT_ARGS="--power-limit 110"
-#            goes to pectin-amdgpu gfx-init instead. boot-off: llvmpipe at boot again.
+#            goes to pectin-amdgpu gfx-init instead (a Navi card reads GFX10_INIT_ARGS). boot-off: llvmpipe at boot again.
 source "$(dirname "$0")/lib.sh"
 mac="${MACOS_HOST:-root@astra-macos}"
 out="$REPO_DIR/build/polaris"
@@ -51,7 +51,7 @@ case "${1:-}" in
       for c in polaris10 polaris11; do for f in rlc pfp ce me mec smc smc_sk k_smc k2_smc; do
         zstd -q -d -f /lib/firmware/amdgpu/\${c}_\$f.bin.zst -o fw/\${c}_\$f.bin
       done; done
-      for f in sos smc sdma ce pfp me mec mec2 rlc; do
+      for f in sos smc sdma ce pfp me mec mec2 rlc dmcub; do
         zstd -q -d -f /lib/firmware/amdgpu/navy_flounder_\$f.bin.zst -o fw/navy_flounder_\$f.bin
       done"
     mkdir -p "$out"

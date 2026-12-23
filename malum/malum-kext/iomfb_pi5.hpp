@@ -37,4 +37,9 @@ struct Scanout {
  * IOSurfaceRoot). Returns the service, or null if it could not be created. */
 IOService *start(IOService *provider, const Scanout &scanout) noexcept;
 
+#if TARGET_ALTRA
+/* While the graphics card shows WindowServer's frames itself: draws the latest one into scanout.pixels too. */
+void compose_vga() noexcept;
+#endif
+
 } // namespace malum::display::iomfb

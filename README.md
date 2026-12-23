@@ -16,7 +16,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
 4. **More than 32 cores**: 64, the most this kernel can address. Done (M11).
-5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does the same without textures in Metal or power management yet (M17).
+5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16) and the RX 6700 XT (M17).
 
 ## Why 64 cores?
 
@@ -383,7 +383,7 @@ Mesa's radeonsi, the GL and Gallium driver Linux uses for this card, also runs o
 
 After `install` and `start`, `cd /usr/local/malum-gpu/polaris && ./si_probe.mac /dev/null` clears and copies buffers and textures on the card, checks them from the CPU, and times a GPU copy. It runs as root, because it sets the card's tiling tables as amdgpu does. DCC compression and 2D tiling are off for now, since both still go wrong here; `AC_PECTIN_DCC=1` and `AC_PECTIN_2D=1` turn them back on. radeonsi's GTT buffers live in the host window (128 MiB per process, `AC_PECTIN_GTT_MB`), so reading the GPU's results back runs at about 10 GB/s, against 78 MB/s from VRAM.
 
-After `astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, the boot job `local.malum-polaris` starts the card, sets the HDMI mode and starts WindowServer's renderer on radeonsi, drawing straight into the card's display buffers (GPU direct). It falls back to llvmpipe if the card doesn't start, and `start` then does nothing. Without `MALUM_GPU_SCANOUT_ONLY=1` the VGA output shows the desktop too, at a lower frame rate. `boot-off` goes back to llvmpipe at boot. The job's log is `/var/log/malum_polaris.log`.
+After `astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, the boot job `local.malum-polaris` starts the card, sets the HDMI mode and starts WindowServer's renderer on radeonsi, drawing straight into the card's display buffers (GPU direct). It falls back to llvmpipe if the card doesn't start, and `start` then does nothing. Without `MALUM_GPU_SCANOUT_ONLY=1` the VGA output shows the desktop too, 30 times a second. `boot-off` goes back to llvmpipe at boot. The job's log is `/var/log/malum_polaris.log`.
 
 `harness/astra-polaris desktop`, after `start`, switches the running renderer to radeonsi, and `desktop-off` switches it back to llvmpipe. Use these for tests only: after a switch, whatever the old renderer drew and WindowServer keeps (icons, glyphs, blurred backgrounds) comes up blank or garbled until it is drawn again. The boot job avoids this, because the card's renderer is the first one WindowServer meets.
 
@@ -400,7 +400,7 @@ harness/astra-pack --macos --desktop
 
 Then boot, `install` (which refuses if the card has no recording) and `start` as above.
 
-The RX 6700 XT needs no recording: skip `record` for it. It runs Metal compute, without textures, and draws the desktop: on its HDMI port with `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, or copied to the VGA port with `harness/astra-polaris boot` alone, from macOS's next boot on. The HDMI monitor must be connected at power-on. See [docs/GPUS.md](docs/GPUS.md#rx-6700-xt-navi-22-bring-up).
+The RX 6700 XT needs no recording: skip `record` for it. From macOS's next boot on it draws the desktop: on its HDMI port and the VGA with `harness/astra-polaris boot MALUM_GPU_SCANOUT=16`, or on the VGA only with `harness/astra-polaris boot` alone. HDMI is always 1920x1080. See [docs/GPUS.md](docs/GPUS.md#rx-6700-xt-navi-22-bring-up).
 
 llama.cpp runs on the card through `PectinPolaris.bundle` (as root on macOS, after `start`). Building it needs Apple's Command Line Tools, which `softwareupdate` installs without an Apple ID, and cmake:
 

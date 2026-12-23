@@ -31,6 +31,18 @@ options="-Dbuildtype=release -Dgallium-drivers=llvmpipe,softpipe -Dvulkan-driver
 -Dvideo-codecs= -Dzstd=disabled -Dzlib=enabled -Dshader-cache=enabled -Dvalgrind=disabled -Dlibunwind=disabled"
 
 cd "$W"
+# Each patched tree keeps a sum of what it was made from, written last: without it, the tree isn't done
+air_sum() { { echo "$air_commit"; cat "$wf"/radeonsi/air{,-textures}.patch; } | sha256sum; }
+mesa_sum() { { echo "$mesa_commit"; cat "$wf/radeonsi/mesa.patch"; } | sha256sum; }
+# patch_mesa DIR: Mesa's own files as at mesa_commit, with mesa.patch applied. Rewrites only the files that change,
+# so ninja rebuilds only those
+patch_mesa() {
+  rm -f "$1/.mesa.patch.sha"
+  git -C "$1" checkout -q -f "$mesa_commit"
+  git -C "$1" clean -fdq -e /src/compiler/air # files that the old patch added
+  git -C "$1" apply "$wf/radeonsi/mesa.patch"
+  mesa_sum > "$1/.mesa.patch.sha"
+}
 # fetch_air DIR: DarwinTV's AIR front end into DIR, with air.patch and air-textures.patch applied
 fetch_air() {
   mkdir -p "$1"
@@ -39,16 +51,21 @@ fetch_air() {
     curl -fsS -o "$1/$f" "https://raw.githubusercontent.com/elkir0/darwintv/$air_commit/tools/gpu/air/$f"
   done
   (cd "$1" && patch -s -p1 < "$wf/radeonsi/air.patch" && patch -s -p1 < "$wf/radeonsi/air-textures.patch")
-  cat "$wf"/radeonsi/air{,-textures}.patch | sha256sum > "$1/.air.patch.sha"
+  air_sum > "$1/.air.patch.sha"
 }
 if [ ! -d mesa ]; then
+  rm -rf mesa.new # from a run that was interrupted
   git clone -q --filter=blob:none --no-checkout https://gitlab.freedesktop.org/mesa/mesa.git mesa.new
-  git -C mesa.new checkout -q $mesa_commit
-  git -C mesa.new apply "$wf/radeonsi/mesa.patch"
+  patch_mesa mesa.new
   fetch_air mesa.new/src/compiler/air
   mv mesa.new mesa
-elif ! cat "$wf"/radeonsi/air{,-textures}.patch | sha256sum | cmp -s - mesa/src/compiler/air/.air.patch.sha; then
-  # A patch changed (or this tree predates the check): the front end again, from its pristine files
+fi
+# A patch or commit changed, a run was interrupted, or the tree predates the check: from the pristine files again
+if ! mesa_sum | cmp -s - mesa/.mesa.patch.sha; then
+  git -C mesa diff --quiet HEAD || git -C mesa diff HEAD > mesa.before.diff # in case it was edited by hand
+  patch_mesa mesa
+fi
+if ! air_sum | cmp -s - mesa/src/compiler/air/.air.patch.sha; then
   rm -rf mesa/src/compiler/air.new && fetch_air mesa/src/compiler/air.new
   rm -rf mesa/src/compiler/air && mv mesa/src/compiler/air.new mesa/src/compiler/air
 fi
