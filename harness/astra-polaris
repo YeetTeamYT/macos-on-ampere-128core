@@ -22,7 +22,7 @@
 #   boot     From the next boot on: start the card at boot (local.malum-polaris, after install), its HDMI mode, then
 #            WindowServer's renderer on it, before WindowServer meets any other; llvmpipe's if the card fails. KEY=VALUE
 #            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1; GFX_INIT_ARGS="--power-limit 110"
-#            goes to pectin-amdgpu gfx-init instead. boot-off: llvmpipe at boot again.
+#            goes to pectin-amdgpu gfx-init instead (a Navi card reads GFX10_INIT_ARGS). boot-off: llvmpipe at boot again.
 source "$(dirname "$0")/lib.sh"
 mac="${MACOS_HOST:-root@astra-macos}"
 out="$REPO_DIR/build/polaris"

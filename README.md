@@ -16,7 +16,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
 4. **More than 32 cores**: 64, the most this kernel can address. Done (M11).
-5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does the same without textures in Metal or power management yet (M17).
+5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does the same without textures in Metal yet (M17).
 
 ## Why 64 cores?
 

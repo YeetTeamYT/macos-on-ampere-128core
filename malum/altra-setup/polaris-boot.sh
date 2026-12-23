@@ -56,10 +56,12 @@ log "starting the card"
 ./pectin-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
 # DPM picks the memory clock; modeset's urgency watermarks keep HDMI fed at the lowest one
 # gpu.card: what radeonsi has to know about a Navi card, in place of a recording from Linux
-# GFX_INIT_ARGS in boot.env: options for this card, e.g. --power-limit 110
+# GFX_INIT_ARGS (Navi: GFX10_INIT_ARGS) in boot.env: options for this card, e.g. --power-limit 110
 gfx_args=() navi=0
 ioreg -rc PectinPolarisAccelerator -d1 | grep -q 'RX 6700 XT' && navi=1
-[ $navi = 1 ] || read -ra gfx_args < <(sed -n 's/^GFX_INIT_ARGS=//p' $dir/boot.env 2>/dev/null)
+key=GFX_INIT_ARGS
+[ $navi = 0 ] || key=GFX10_INIT_ARGS # its own, so that no Polaris option reaches a Navi card
+read -ra gfx_args < <(sed -n "s/^$key=//p" $dir/boot.env 2>/dev/null)
 [ $navi = 0 ] || ./pectin-amdgpu display-status > /var/log/malum_polaris_display.log 2>&1 # UEFI's mode, before our start
 ./pectin-amdgpu gfx-init --fw fw --card gpu.card ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
@@ -72,6 +74,6 @@ grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode s
 env=()
 while read -r kv; do
   [[ $hdmi = 0 && $kv = MALUM_GPU_SCANOUT* ]] || env+=("$kv") # without a mode, WindowServer's own copy is all there is
-done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null | grep -v '^GFX_INIT_ARGS=')
+done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null | grep -Ev '^GFX(10)?_INIT_ARGS=')
 renderer ${env[@]+"${env[@]}"} || fallback "the card's renderer did not start"
 log "WindowServer's renderer runs on the card: ${env[*]-}"
