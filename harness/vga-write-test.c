@@ -5,6 +5,7 @@
 #include <arm_neon.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -45,6 +46,53 @@ static void sparse(uint8_t *d, const uint8_t *s) {
     for (size_t i = 0; i < LEN; i += 64)
         __asm__ volatile("ldr x9, [%1]\n str x9, [%0]" ::"r"(d + i), "r"(s + i) : "x9", "memory");
 }
+static void pin(int cpu) {
+    cpu_set_t one;
+    CPU_ZERO(&one);
+    CPU_SET(cpu, &one);
+    sched_setaffinity(0, sizeof one, &one);
+}
+/* Each write waits about as long as the last, so do several cores write more at once? */
+struct part { uint8_t *d; const uint8_t *s; size_t at, end; int cpu; pthread_barrier_t *go; };
+static void *write_part(void *arg) {
+    struct part *p = arg;
+    pin(p->cpu);
+    pthread_barrier_wait(p->go);
+    for (size_t i = p->at; i < p->end; i += 16)
+        __asm__ volatile("ldp x9, x10, [%1]\n stp x9, x10, [%0]" ::"r"(p->d + i), "r"(p->s + i) : "x9", "x10", "memory");
+    __asm__ volatile("dsb sy" ::: "memory");
+    return NULL;
+}
+static void cores(const char *path) {
+    int fd = open(path, O_RDWR | O_SYNC);
+    uint8_t *d = fd < 0 ? MAP_FAILED : mmap(0, LEN, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (d == MAP_FAILED) return;
+    uint32_t *want = aligned_alloc(64, LEN);
+    for (int n = 1; n <= 16; n *= 2) {
+        double best = 1e9;
+        for (unsigned r = 0; r < 5; r++) {
+            for (size_t i = 0; i < LEN / 4; i++) want[i] = (uint32_t)(i * 2654435761u) + r * 77 + n;
+            pthread_barrier_t go;
+            pthread_barrier_init(&go, NULL, n + 1);
+            pthread_t t[16];
+            struct part p[16];
+            for (int k = 0; k < n; k++) {
+                p[k] = (struct part){d, (uint8_t *)want, LEN / 64 * k / n * 64, LEN / 64 * (k + 1) / n * 64, 16 + k, &go};
+                pthread_create(&t[k], NULL, write_part, &p[k]);
+            }
+            pthread_barrier_wait(&go);
+            double a = now();
+            for (int k = 0; k < n; k++) pthread_join(t[k], NULL);
+            (void)*(volatile uint32_t *)d;
+            a = now() - a;
+            best = a < best ? a : best;
+        }
+        size_t bad = 0;
+        for (size_t i = 0; i < LEN / 8; i++) bad += ((volatile uint64_t *)d)[i] != ((uint64_t *)want)[i];
+        printf("8-byte pairs from %2d cores: best %6.2f ms, %6.1f MB/s, %zu words wrong\n", n, best, LEN / best / 1e3, bad);
+        fflush(stdout);
+    }
+}
 static void run(const char *map, const char *path, off_t at) {
     int fd = open(path, O_RDWR | O_SYNC);
     uint8_t *d = fd < 0 ? MAP_FAILED : mmap(0, LEN, PROT_READ | PROT_WRITE, MAP_SHARED, fd, at);
@@ -80,11 +128,11 @@ static void run(const char *map, const char *path, off_t at) {
 }
 int main(int c, char **v) {
     if (c < 2) return fprintf(stderr, "usage: vga-write-test DEVICE_DIR [BASE]\n"), 2;
-    cpu_set_t one;
-    CPU_ZERO(&one), CPU_SET(8, &one), sched_setaffinity(0, sizeof one, &one);
+    pin(8);
     char p[256];
     snprintf(p, sizeof p, "%s/resource0", v[1]);
     run("nGnRE", p, 0);
+    cores(p);
     if (c > 2) run("nGnRnE", "/dev/mem", (off_t)strtoull(v[2], NULL, 0));
     snprintf(p, sizeof p, "%s/resource0_wc", v[1]);
     run("write-combined", p, 0);
