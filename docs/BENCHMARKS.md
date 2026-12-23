@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D), 1951 (RX 580, 110 W, [534265](https://browser.geekbench.com/v7/gpu/534265)) | crashed (RX 460) | **4682** (RX 580, no power limit), **6520** (RX 6700 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-17` ([534963](https://browser.geekbench.com/v7/gpu/534963)) |
+| Geekbench 7.1.2 Metal | 219 (V3D), 1951 (RX 580, 110 W, [534265](https://browser.geekbench.com/v7/gpu/534265)) | crashed (RX 460) | **4682** (RX 580, no power limit), **69429** (RX 6700 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-25` ([535451](https://browser.geekbench.com/v7/gpu/535451)) |
 
 ### Same machine under Linux
 
@@ -170,7 +170,7 @@ The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-23, run `bench
 | Same, tg128 | **14.37 ± 0.00** | 14.14 ± 0.02 | none |
 | VRAM copy, radeonsi (`si_probe.mac`, read + written) | 202.4 GB/s | **370.3 GB/s** | 1.8× |
 | VRAM copy, Metal (`polaris-metal-test --system`) | 108.6 GB/s | **154.6 GB/s** | 1.4× |
-| Geekbench 7.1.2 Metal | 4682 | **6520** | 1.4× |
+| Geekbench 7.1.2 Metal (see the note) | 4682 | **69429** | – |
 | Desktop: window moves in 20 s (`move.js`), HDMI only | 5805 | 5532 | none, both at 60 Hz |
 
 - **Settings:** the RX 580's flags and repetitions, llama.cpp 3e09b63, [bench/llama/card-bench.sh](../bench/llama/card-bench.sh). The RX 580's `si_probe.mac`, `polaris-metal-test` and `move.js` rows had its memory pinned. Runs started at 53–55 °C, not at 50 °C or less, because this card idles at 53–56 °C.
@@ -179,7 +179,8 @@ The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-23, run `bench
 - **Qwen4** has the second of two runs in the table, like the RX 580; the first gave 99.23 ± 0.13 and 13.54 ± 0.00. The CPU does most of the work there.
 - **More of Qwen4 on the card:** 12 GB hold 15 of 40 layers' experts (`-ncmoe 25`; 24 fails to allocate). That gives 130.68 ± 0.49 at pp512 and 16.23 ± 0.06 at tg128.
 - **Before the burst profile** (`bench-6700xt-20261222-2233`, power management's defaults), the engine sat at its idle 500 MHz while Qwen4 generated: 104.70 ± 0.16 and 9.76 ± 0.14 at `-ncmoe 33`. The other llama.cpp numbers were within 1% of these.
-- **Geekbench Metal:** 6520 is from `navi-si-17`; this run gave 6438 ([535017](https://browser.geekbench.com/v7/gpu/535017)). All 11 workloads ran, and its result page shows no validation errors.
+- **Geekbench Metal's two scores don't compare.** The RX 580's is from before [Windfall PR 48](https://github.com/geerlingguy/windfall/pull/48), when the plug-in hashed and copied every buffer an app shared with the card. This card then scored 6520 ([534963](https://browser.geekbench.com/v7/gpu/534963), `navi-si-17`) and 6438. With PR 48 it scores 69429 (one run, `navi-si-25`, by a later plug-in with its newer wait and command list paths switched off, which matches PR 58). With PR 48's change switched off in that later plug-in it falls to 9840 ([535481](https://browser.geekbench.com/v7/gpu/535481)): one run then read back 287 GiB and hashed 808 GiB. The RX 580 was probably held back the same way and needs a rerun.
+- **Against Geekbench's own numbers:** its [Metal chart](https://browser.geekbench.com/metal-benchmarks) lists 136,715 for the RX 6700 XT and 44,087 for the RX 580 (2026-12-22). No result here shows a validation error.
 - **Window moves:** 5532 is from `bench-6700xt-20261222-2233`, with the picture on HDMI only. Copied to the VGA as well, as is the default now, it was 3280 here.
 - **Known problem:** late in this run the desktop slowed to about one frame per 0.8 s (33 moves in 20 s), after the renderer logged `ac_pectin: GTT is full`. What filled it isn't known yet.
 - **Peaks in the 3B run, by the card's own sensors:** 214 W, 75 °C, 99 °C at the hotspot. `pectin-amdgpu clocks` reports `held back by its limit: power (13)` there, mostly at 97–99%.
