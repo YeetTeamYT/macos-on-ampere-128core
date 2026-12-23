@@ -10,7 +10,7 @@
 #include "windfall_accel.hpp"
 #include "vma2_kpi.hpp"
 
-using namespace ravyn;
+using namespace malum;
 
 namespace {
 

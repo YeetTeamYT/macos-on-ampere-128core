@@ -3,9 +3,10 @@
 #include "eth_rp1_macb.hpp"
 #include "led_bcm2712.hpp"
 #include "pmic_rails.hpp"
+#include "sdhci_bcm2712.hpp"
 #include "vma2_kpi.hpp"
 
-namespace ravyn::status {
+namespace malum::status {
 
 namespace {
 
@@ -57,10 +58,10 @@ bool publish(const Stages &s) noexcept {
         kpi_OSObject_release(reinterpret_cast<OSObject *>(svc));
         return false;
     }
-    kpi_IORegistryEntry_setName(svc, "RavynPi5Status", nullptr);
+    kpi_IORegistryEntry_setName(svc, "MalumPi5Status", nullptr);
     auto put = [svc](const char *key, uint32_t value) {
         if (!kpi_IORegistryEntry_setPropU64(svc, key, value, 64u))
-            klog("[RAVYN-STATUS] could not publish %s\n", key);
+            klog("[MALUM-STATUS] could not publish %s\n", key);
     };
     put("Mailbox", s.mailbox);
     put("RTC", s.rtc);
@@ -109,6 +110,12 @@ void update(bool temp_ok, uint32_t millic, bool throttle_ok, const board::Thrott
 
     static Property pulses{"LedPulses"};
     pulses.set(svc, led::pulses());
+    static Property sd_irq{"SdInterruptDriven"};
+    static Property64 sd_sleeps{"SdSleeps"}, sd_spun{"SdWaitsPolled"};
+    const WaitStats sd = sdhci::wait_stats();
+    sd_irq.set(svc, sd.interrupts);
+    sd_sleeps.set(svc, sd.sleeps);
+    sd_spun.set(svc, sd.spun);
     if (temp_ok) temp.set(svc, millic);
     temp_valid.set(svc, temp_ok);
     if (fan.ready) {
@@ -194,4 +201,4 @@ bool set_object(const char *key, OSObject *value) noexcept {
     return svc && kpi_IORegistryEntry_setPropObj(svc, key, value);
 }
 
-} // namespace ravyn::status
+} // namespace malum::status
