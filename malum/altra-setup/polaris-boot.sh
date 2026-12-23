@@ -60,6 +60,7 @@ log "starting the card"
 gfx_args=() navi=0
 ioreg -rc PectinPolarisAccelerator -d1 | grep -q 'RX 6700 XT' && navi=1
 [ $navi = 1 ] || read -ra gfx_args < <(sed -n 's/^GFX_INIT_ARGS=//p' $dir/boot.env 2>/dev/null)
+[ $navi = 0 ] || ./pectin-amdgpu display-status > /var/log/malum_polaris_display.log 2>&1 # UEFI's mode, before our start
 ./pectin-amdgpu gfx-init --fw fw --card gpu.card ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
