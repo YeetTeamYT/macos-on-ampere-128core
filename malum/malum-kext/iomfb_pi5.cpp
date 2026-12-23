@@ -123,6 +123,26 @@ SwapInfoBlob g_blobs[kBlobRing]{};
 uint32_t g_blob_head = 0u;
 uint32_t g_blob_tail = 0u;
 
+#if TARGET_ALTRA
+/* What the card's monitor lists, once pectin-amdgpu has read it. g_out stays the VGA's; g_screen is the mode macOS picked,
+ * and g_frame the size it draws, which is smaller when it wants the display to enlarge it. */
+constexpr uint32_t kMaxModes = 32u;
+Mode g_modes[kMaxModes]{};
+uint32_t g_mode_count = 0u;
+uint32_t g_screen_w = 0u, g_screen_h = 0u, g_frame_w = 0u, g_frame_h = 0u;
+char g_monitor_name[14]{};
+volatile uint32_t g_wanted = 0u, g_wanted_serial = 0u;
+#define SCREEN_W g_screen_w
+#define SCREEN_H g_screen_h
+#define FRAME_W g_frame_w
+#define FRAME_H g_frame_h
+#else
+#define SCREEN_W g_out.width
+#define SCREEN_H g_out.height
+#define FRAME_W g_out.width
+#define FRAME_H g_out.height
+#endif
+
 uint8_t *g_half_lut =
     nullptr; // half float -> 8-bit table, 64 KiB from IOMallocData (too big for the kext RW segment)
 
@@ -358,10 +378,75 @@ inline uint32_t blend_premul(uint32_t src, uint32_t dst) noexcept {
     return out;
 }
 
+#if TARGET_ALTRA
+inline bool scaled() noexcept { return g_frame_w != g_out.width || g_frame_h != g_out.height; }
+
+inline uint32_t average(uint32_t a, uint32_t b) noexcept {
+    return (a & b) + (((a ^ b) & 0xfefefefeu) >> 1);
+}
+
+/* The desktop's pixel at x, y, with the cursor: rows come from layer 0. */
+inline uint32_t pixel(const Mapped &l0, uint32_t x, uint32_t y) noexcept {
+    if (x >= l0.width || y >= l0.height) return 0xff000000u;
+    const uint8_t *row = l0.va + static_cast<size_t>(y) * l0.stride;
+    uint32_t v;
+    if (l0.fourcc == kFourccRGhA) {
+        convert_half_row(&v, reinterpret_cast<const uint64_t *>(row) + x, 1u);
+    } else {
+        v = reinterpret_cast<const uint32_t *>(row)[x] | 0xff000000u;
+    }
+    const Cursor &c = g_cur;
+    if (c.visible && c.m && x >= c.screen.x0 && x < c.screen.x1 && y >= c.screen.y0 && y < c.screen.y1) {
+        const auto *glyph = reinterpret_cast<const uint32_t *>(c.m->va + static_cast<size_t>(c.src_y + y - c.screen.y0) * c.m->stride);
+        v = blend_premul(glyph[c.src_x + x - c.screen.x0], v);
+    }
+    return v;
+}
+
+/* VGA rows [y0, y1) when the card runs another mode: the whole desktop, scaled to fit between black bars. Each pixel is
+ * the mean of four, which is exact at half the size. */
+void compose_scaled(uint8_t *fb, uint32_t y0, uint32_t y1) noexcept {
+    const Mapped *l0 = g_l0;
+    const uint32_t sw = g_frame_w, sh = g_frame_h, vw = g_out.width, vh = g_out.height;
+    if (!sw || !sh) return;
+    const bool wide = static_cast<uint64_t>(sw) * vh >= static_cast<uint64_t>(sh) * vw;
+    const uint32_t w = wide ? vw : umax(static_cast<uint32_t>(static_cast<uint64_t>(sw) * vh / sh), 1u);
+    const uint32_t h = wide ? umax(static_cast<uint32_t>(static_cast<uint64_t>(sh) * vw / sw), 1u) : vh;
+    const uint32_t left = (vw - w) / 2u, top = (vh - h) / 2u;
+    const uint32_t step = static_cast<uint32_t>((static_cast<uint64_t>(sw) << 16) / w);
+    for (uint32_t y = y0; y < y1; ++y) {
+        auto *out = reinterpret_cast<uint32_t *>(fb + static_cast<size_t>(y) * g_out.stride);
+        if (!l0 || y < top || y >= top + h) {
+            fill_black(out, vw);
+            continue;
+        }
+        const uint32_t a = static_cast<uint32_t>(static_cast<uint64_t>(y - top) * sh / h);
+        const uint32_t b = static_cast<uint32_t>((2ULL * (y - top) + 1u) * sh / (2ULL * h));
+        for (uint32_t row = a;; row = b) { /* as compose(): our mapping may hold stale lines */
+            if (row < l0->height) clean_nodsb(l0->va + static_cast<size_t>(row) * l0->stride, l0->stride);
+            if (row == b) break;
+        }
+        dsb();
+        fill_black(out, left);
+        for (uint32_t x = 0u; x < w; ++x) {
+            const uint64_t at = static_cast<uint64_t>(x) * step;
+            const uint32_t p = static_cast<uint32_t>(at >> 16), q = static_cast<uint32_t>((at + step / 2u) >> 16);
+            const uint32_t v = average(pixel(*l0, p, a), pixel(*l0, q, b));
+            out[left + x] = p == q && a == b ? v : average(v, average(pixel(*l0, q, a), pixel(*l0, p, b)));
+        }
+        fill_black(out + left + w, vw - left - w);
+    }
+    dsb();
+}
+#endif
+
 /* Recompose screen rows [r.y0, r.y1), columns [r.x0, r.x1): layer 0, then the cursor, then push the lines out
  * of the CPU cache in bands so the scanout engine reads finished pixels ahead of the beam. */
 void compose(uint8_t *fb, const Rect &r) noexcept {
     if (r.empty()) return;
+#if TARGET_ALTRA
+    if (scaled()) return compose_scaled(fb, r.y0, r.y1);
+#endif
     const uint32_t stride = g_out.stride;
     const uint32_t n = r.x1 - r.x0;
     const Mapped *l0 = g_l0;
@@ -533,6 +618,23 @@ void set_layer0(IOSurface *s) noexcept {
     }
 }
 
+#if TARGET_ALTRA
+/* The cursor's place comes in the mode's pixels, but the card enlarges it with the frame: to the frame's pixels. The
+ * enlarged size and its bars are those of set_frame in Windfall's gfx10_display.inc. */
+void to_frame(int32_t &x, int32_t &y) noexcept {
+    const int64_t w = g_frame_w, h = g_frame_h, mw = g_screen_w, mh = g_screen_h;
+    if (!w || !h || w > mw || h > mh || (w == mw && h == mh)) return;
+    const bool wide = w * mh >= h * mw;
+    const int64_t ow = wide ? mw : (w * mh / h) & ~1LL, oh = wide ? (h * mw / w) & ~1LL : mh;
+    const auto map = [](int64_t v, int64_t bar, int64_t from, int64_t to) {
+        const int64_t n = 2 * (v - bar) * to + from; /* rounded; the pointer may lie left of or above the picture */
+        return static_cast<int32_t>(n >= 0 ? n / (2 * from) : -((-n + 2 * from - 1) / (2 * from)));
+    };
+    x = map(x, (mw - ow) / 2, ow, w);
+    y = map(y, (mh - oh) / 2, oh, h);
+}
+#endif
+
 void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     if (s != g_cur.surf) {
         retain(s);
@@ -546,6 +648,7 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     if (g_cur.m && g_cur.m->fourcc == kFourccRGhA) g_cur.m = nullptr; // the cursor blend handles BGRA only
     g_cur.screen = Rect{};
 #if TARGET_ALTRA
+    to_frame(x, y);
     if (!g_cur.m) altra::display::cursor(nullptr, 0u, 0u, 0u, 0, 0);
 #endif
     if (!g_cur.m) return;
@@ -571,8 +674,8 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     const int64_t sx0 = static_cast<int64_t>(x) + ox, sy0 = static_cast<int64_t>(y) + oy;
     const int64_t sx1 = sx0 + w, sy1 = sy0 + h;
     const int64_t cx0 = sx0 < 0 ? 0 : sx0, cy0 = sy0 < 0 ? 0 : sy0;
-    const int64_t cx1 = sx1 > g_out.width ? g_out.width : sx1;
-    const int64_t cy1 = sy1 > g_out.height ? g_out.height : sy1;
+    const int64_t cx1 = sx1 > FRAME_W ? FRAME_W : sx1;
+    const int64_t cy1 = sy1 > FRAME_H ? FRAME_H : sy1;
     if (cx0 >= cx1 || cy0 >= cy1) return;
     g_cur.screen = Rect{static_cast<uint32_t>(cx0), static_cast<uint32_t>(cy0), static_cast<uint32_t>(cx1),
                         static_cast<uint32_t>(cy1)};
@@ -647,6 +750,12 @@ void program_swap(void *self, void *req) noexcept {
         if (IOSurface *s = at<IOSurface *>(req, off::kLayer0Surface)) {
             set_layer0(s);
             full = true;
+#if TARGET_ALTRA
+            if (g_mode_count && g_l0) {
+                g_frame_w = g_l0->width;
+                g_frame_h = g_l0->height;
+            }
+#endif
         }
     }
     if (updates & 2u) {
@@ -721,7 +830,11 @@ void program_swap(void *self, void *req) noexcept {
             if (g_out.flip) g_out.flip(g_back);
             g_back ^= 1u;
             ++g_window_full;
+#if TARGET_ALTRA
+        } else if (full || scaled()) {
+#else
         } else if (full) {
+#endif
             compose(g_out.pixels, Rect{0u, 0u, g_out.width, g_out.height});
             ++g_window_full;
         } else {
@@ -782,14 +895,14 @@ const OSMetaClass *mfb_getMetaClass(const void *) noexcept {
 }
 void dtor_noop(void *) noexcept {}
 uint32_t mfb_display_width(const void *) noexcept {
-    return g_out.width;
+    return SCREEN_W;
 }
 uint32_t mfb_display_height(const void *) noexcept {
-    return g_out.height;
+    return SCREEN_H;
 }
 void mfb_get_display_size(const void *, uint32_t *w, uint32_t *h) noexcept {
-    if (w) *w = g_out.width;
-    if (h) *h = g_out.height;
+    if (w) *w = SCREEN_W;
+    if (h) *h = SCREEN_H;
 }
 
 /* AppleParavirtDisplay::start_hardware, once its host link is up: the base class's power/online words and its
@@ -801,16 +914,46 @@ bool mfb_start_hardware(void *self) noexcept {
     return true;
 }
 
+#if TARGET_ALTRA
+inline uint32_t mode_mhz(const Mode &m) noexcept {
+    const uint64_t pixels = static_cast<uint64_t>(m.width + m.h_front + m.h_sync + m.h_back) *
+                            (m.height + m.v_front + m.v_sync + m.v_back);
+    return pixels ? static_cast<uint32_t>(m.clock_khz * 1000000ULL / pixels) : 0u;
+}
+void set_refresh(uint32_t mhz) noexcept {
+    if (mhz < 23000u || mhz > 240000u) return;
+    g_period_ns = static_cast<uint32_t>(1000000000000ULL / mhz);
+    g_period_us = g_period_ns / 1000u;
+}
+#endif
+
 /* WindowServer (and start, below) select the output mode by element IDs, colour first: AppleParavirtDisplay matches
  * the timing element against the second argument and the colour element against the first. Only our one
  * timing/colour pair exists. */
 IOReturn mfb_set_digital_out_mode(void *self, uint32_t color_id, uint32_t timing_id) noexcept {
     klog("[MALUM-IOMFB] set_digital_out_mode(color %u, timing %u)\n", color_id, timing_id);
+#if TARGET_ALTRA
+    if (g_mode_count) { /* pectin-amdgpu asks for the pick, and sets it on the card a moment later */
+        const uint32_t index = timing_id - kTimingId;
+        if (index >= g_mode_count || color_id != kColorId) return kIOReturnUnsupported;
+        const Mode &m = g_modes[index];
+        kpi_IOLockLock(g_out.lock); /* against the VGA's copy */
+        g_screen_w = g_frame_w = m.width;
+        g_screen_h = g_frame_h = m.height;
+        g_cur.screen = Rect{};
+        g_vga_stale = true;
+        kpi_IOLockUnlock(g_out.lock);
+        set_refresh(mode_mhz(m));
+        g_wanted = index;
+        __asm__ volatile("dmb ish" ::: "memory");
+        g_wanted_serial = g_wanted_serial + 1u;
+    } else
+#endif
     if (timing_id != kTimingId || color_id != kColorId) return kIOReturnUnsupported;
-    at<uint32_t>(self, off::kDisplayWidth) = g_out.width;
-    at<uint32_t>(self, off::kDisplayHeight) = g_out.height;
-    kpi_IORegistryEntry_setPropU64(self, "DisplayWidth", g_out.width, 32u);
-    kpi_IORegistryEntry_setPropU64(self, "DisplayHeight", g_out.height, 32u);
+    at<uint32_t>(self, off::kDisplayWidth) = SCREEN_W;
+    at<uint32_t>(self, off::kDisplayHeight) = SCREEN_H;
+    kpi_IORegistryEntry_setPropU64(self, "DisplayWidth", SCREEN_W, 32u);
+    kpi_IORegistryEntry_setPropU64(self, "DisplayHeight", SCREEN_H, 32u);
     kpi_IORegistryEntry_setPropU64(self, "DPTimingModeId", timing_id, 64u);
     return kIOReturnSuccess; // the base class's version is a stub that returns kIOReturnUnsupported
 }
@@ -1059,11 +1202,32 @@ void publish_attributes(void *self) noexcept {
     EdidTiming t{};
     const bool have_timing = g_has_edid && edid_preferred_timing(g_edid, t) && t.h_active == g_out.width &&
                              t.v_active == g_out.height && !t.interlaced;
+#if TARGET_ALTRA
+    const uint32_t native_w = g_mode_count ? g_modes[0].width : g_out.width;
+    const uint32_t native_h = g_mode_count ? g_modes[0].height : g_out.height;
+    if (g_mode_count) { /* the size is in every detailed timing; the general one is in cm */
+        g_out.width_cm = g_edid[21];
+        g_out.height_cm = g_edid[22];
+    }
+#define NATIVE_W native_w
+#define NATIVE_H native_h
+#else
+#define NATIVE_W g_out.width
+#define NATIVE_H g_out.height
+#endif
     const uint32_t h_mm = (have_timing && t.h_mm) ? t.h_mm : g_out.width_cm * 10u;
     const uint32_t v_mm = (have_timing && t.v_mm) ? t.v_mm : g_out.height_cm * 10u;
 
     OSObject *attrs = kpi_OSDictionary_withCapacity(16u);
     OSObject *product = kpi_OSDictionary_withCapacity(6u);
+#if TARGET_ALTRA
+    if (g_mode_count) { /* three letters of five bits */
+        const uint32_t id = static_cast<uint32_t>(g_edid[8]) << 8 | g_edid[9];
+        const char maker[4] = {static_cast<char>('@' + (id >> 10 & 31u)), static_cast<char>('@' + (id >> 5 & 31u)),
+                               static_cast<char>('@' + (id & 31u)), 0};
+        dstr(product, "ManufacturerID", maker);
+    } else
+#endif
     dstr(product, "ManufacturerID",
          (g_out.manufacturer && g_out.manufacturer[0]) ? g_out.manufacturer : "MLM");
     dnum(product, "ProductID", g_has_edid ? (g_edid[10] | (g_edid[11] << 8)) : 0u);
@@ -1071,6 +1235,11 @@ void publish_attributes(void *self) noexcept {
          g_has_edid ? (g_edid[12] | (g_edid[13] << 8) | (g_edid[14] << 16) |
                        (static_cast<uint32_t>(g_edid[15]) << 24))
                     : 0u);
+#if TARGET_ALTRA
+    if (g_monitor_name[0]) {
+        dstr(product, "ProductName", g_monitor_name);
+    } else
+#endif
     dstr(product, "ProductName",
          (g_out.product_name && g_out.product_name[0]) ? g_out.product_name : "HDMI Display");
     dnum(product, "WeekOfManufacture", g_has_edid ? g_edid[16] : 0u);
@@ -1102,10 +1271,10 @@ void publish_attributes(void *self) noexcept {
     dnum(attrs, "ContinuousFrequencySupport", 3u);
     dnum(attrs, "MaxHorizontalImageSize", h_mm);
     dnum(attrs, "MaxVerticalImageSize", v_mm);
-    dnum(attrs, "NativeFormatHorizontalPixels", g_out.width);
-    dnum(attrs, "NativeFormatVerticalPixels", g_out.height);
+    dnum(attrs, "NativeFormatHorizontalPixels", NATIVE_W);
+    dnum(attrs, "NativeFormatVerticalPixels", NATIVE_H);
     dnum(attrs, "PreciseAspectRatio",
-         (static_cast<uint64_t>(g_out.width) << 16) / (g_out.height ? g_out.height : 1u));
+         (static_cast<uint64_t>(NATIVE_W) << 16) / (NATIVE_H ? NATIVE_H : 1u));
     prop(self, "DisplayAttributes", attrs);
 
     OSObject *transport = kpi_OSDictionary_withCapacity(2u);
@@ -1119,6 +1288,30 @@ void publish_attributes(void *self) noexcept {
         if (colors && color) kpi_OSArray_setObject(colors, color);
         release(color);
 
+#if TARGET_ALTRA
+        if (g_mode_count) {
+            OSObject *timings = kpi_OSArray_withCapacity(g_mode_count);
+            for (uint32_t i = 0u; timings && i < g_mode_count; ++i) {
+                const Mode &m = g_modes[i];
+                const uint32_t h_total = m.width + m.h_front + m.h_sync + m.h_back;
+                AvTiming t2{};
+                t2.h = AvAxis{h_total, m.width, m.h_sync, m.h_back, m.h_front,
+                              static_cast<int32_t>((static_cast<uint64_t>(m.clock_khz) << 16) / h_total), m.h_positive, 0u};
+                t2.v = AvAxis{m.height + m.v_front + m.v_sync + m.v_back, m.height, m.v_sync, m.v_back, m.v_front,
+                              static_cast<int32_t>((static_cast<uint64_t>(mode_mhz(m)) << 16) / 1000u), m.v_positive, 0u};
+                OSObject *timing = kpi_IOAVVideoTimingElement_withData(&t2, 2u, 4u);
+                if (!timing) continue;
+                at<uint64_t>(timing, 16) = kTimingId + i; // element ID
+                at<uint32_t>(timing, 24) = kTimingId - i; // score
+                if (colors) vcall<bool>(timing, kpi::kSlotAvTimingSetColorElements, colors);
+                kpi_OSArray_setObject(timings, timing);
+                release(timing);
+                klog("[MALUM-IOMFB] timing %u: %ux%u at %u mHz\n", kTimingId + i, m.width, m.height, mode_mhz(m));
+            }
+            prop(self, "ColorElements", colors);
+            prop(self, "TimingElements", timings);
+        } else {
+#endif
         AvTiming td{};
         const uint64_t refresh_mhz = g_out.refresh_mhz ? g_out.refresh_mhz : 60000u;
         td.h.active = g_out.width;
@@ -1164,6 +1357,9 @@ void publish_attributes(void *self) noexcept {
              td.h.active, td.v.active, td.h.total, td.h.sync_width, td.h.back_porch, td.h.front_porch,
              static_cast<uint32_t>(td.h.sync_rate), td.v.total, td.v.sync_width, td.v.back_porch,
              td.v.front_porch, static_cast<uint32_t>(td.v.sync_rate), have_timing ? "EDID" : "scanout mode");
+#if TARGET_ALTRA
+        }
+#endif
     } else {
         klog("[MALUM-IOMFB] IOAVFamily not loadable: no TimingElements/ColorElements\n");
     }
@@ -1224,11 +1420,52 @@ void compose_vga() noexcept {
         kpi_IOLockUnlock(g_out.lock);
     }
 }
+
+void set_modes(const uint8_t *edid, const Mode *modes, uint32_t count) noexcept {
+    if (!g_self || !count || count > kMaxModes) return;
+    /* As when a cable is pulled and another monitor plugged in: WindowServer reads the attributes again */
+    vcall<void>(g_self, kpi::kSlotMfbHotPlugNotify, static_cast<uint64_t>(0u));
+    kpi_IOSleep(500u);
+    for (uint32_t i = 0u; i < 128u; ++i)
+        g_edid[i] = edid[i];
+    g_has_edid = true;
+    g_monitor_name[0] = 0;
+    for (uint32_t d = 54u; d < 126u; d += 18u) {
+        if (g_edid[d] || g_edid[d + 1u] || g_edid[d + 3u] != 0xfcu) continue;
+        uint32_t n = 0u;
+        for (; n < 13u && g_edid[d + 5u + n] >= 0x20u && g_edid[d + 5u + n] < 0x7fu; ++n)
+            g_monitor_name[n] = static_cast<char>(g_edid[d + 5u + n]);
+        while (n && g_monitor_name[n - 1u] == ' ')
+            --n;
+        g_monitor_name[n] = 0;
+    }
+    for (uint32_t i = 0u; i < count; ++i)
+        g_modes[i] = modes[i];
+    g_mode_count = count;
+    publish_attributes(g_self);
+    const IOReturn mode = vcall<IOReturn>(g_self, kpi::kSlotMfbSetDigitalOutMode, kColorId, kTimingId);
+    vcall<void>(g_self, kpi::kSlotMfbHotPlugNotify, static_cast<uint64_t>(1u));
+    klog("[MALUM-IOMFB] the card's monitor '%s' has %u modes; first set: 0x%x\n", g_monitor_name, count,
+         static_cast<uint32_t>(mode));
+}
+
+uint32_t wanted_mode(uint32_t &index, uint32_t &w, uint32_t &h) noexcept {
+    const uint32_t serial = g_wanted_serial;
+    __asm__ volatile("dmb ish" ::: "memory");
+    index = g_wanted;
+    w = g_frame_w;
+    h = g_frame_h;
+    return serial;
+}
 #endif
 
 IOService *start(IOService *provider, const Scanout &scanout) noexcept {
     if (g_self || !provider || !scanout.pixels || !scanout.width || !scanout.height) return nullptr;
     g_out = scanout;
+#if TARGET_ALTRA
+    g_screen_w = g_frame_w = g_out.width;
+    g_screen_h = g_frame_h = g_out.height;
+#endif
     g_provider = provider;
     g_has_edid = scanout.edid != nullptr;
     if (g_has_edid) {

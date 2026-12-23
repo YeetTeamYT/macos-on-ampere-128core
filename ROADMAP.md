@@ -6,8 +6,7 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 M0 to M18 are done, except M15's last speedup for prompts (M12 became [Upstream](#upstream-to-project-malum-and-pectin-was-m12)). macOS runs on 64 cores with an RX 6700 XT, which draws the desktop and apps' windows on its own HDMI port and copies the desktop to VGA. llama.cpp and Geekbench 7 Metal run on the card.
 
-- **In progress:** more [display modes](#gpu-after-m13) than 1080p60.
-- **Open:** [VGA at 60 Hz](#gpu-after-m13), the RX 580's [Geekbench Metal rerun](#later--benchmarks-owners-request-once-things-are-stable), and [SwiftUI previews and TextEdit's pause](#apps).
+- **Open:** [VGA at 60 Hz and window dragging above 1080p60](#gpu-after-m13), the RX 580's [Geekbench Metal rerun](#later--benchmarks-owners-request-once-things-are-stable), and [SwiftUI previews and TextEdit's pause](#apps).
 - **For later:** [sending changes upstream](#upstream-to-project-malum-and-pectin-was-m12).
 
 ## M0 — Harness
@@ -270,7 +269,7 @@ Not scheduled.
 ### GPU, after M13
 
 - [ ] GPU interrupts: fence and vertical-blank interrupts instead of polling, once a PCIe interrupt reaches XNU (HARDWARE.md question 8). Swap completion at the card's own vblank would remove the last two-refresh frames.
-- [ ] Display modes on the RX 6700 XT, from the monitor's own list and switched while macOS runs: [Windfall issue 54](https://github.com/geerlingguy/windfall/issues/54), in draft as [Windfall PR 76](https://github.com/geerlingguy/windfall/pull/76) and [#119](https://github.com/geerlingguy/macos-on-ampere/pull/119). Hot-plug at 1080p already works (`navi-si-30`).
+- [x] Display modes on the RX 6700 XT, from the monitor's own list and switched while macOS runs ([Windfall issue 54](https://github.com/geerlingguy/windfall/issues/54)). **Done in `navi-si-43`**, up to 3840x2160 at 30 Hz. 4K at 60 Hz is untested: it needs an HDMI 2.0 monitor. Dragging windows is slow above 1080p60 ([Windfall issue 84](https://github.com/geerlingguy/windfall/issues/84)).
 - [ ] The card as WindowServer's own display, instead of a page-flip target behind the VGA display.
 - [ ] The desktop on VGA at 60 Hz while the card drives HDMI; today it gets fewer than 30 updates a second ([#117](https://github.com/geerlingguy/macos-on-ampere/issues/117)).
 
