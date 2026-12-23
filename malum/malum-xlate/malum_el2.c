@@ -2,56 +2,51 @@
  *
  * Design invariants:
  *   - HCR_EL2.VM = 0 ALWAYS (zero Stage-2 overhead; native EL1 16 KiB hardware MMU).
- *   - On BCM2712 (TARGET_PI5), GIC-400 occasionally stops asserting physical nIRQ after early
- *     boot even while PPI 27 (ARM Virtual Timer) or an SGI is pending in GICC_HPPIR.
- *     We trap EL1 WFI (HCR_EL2.TWI; WFE is not trapped) per-CPU and, when EL1 IRQs are unmasked and
- *     ISR_EL1.I == 0 with a real pending PPI 27 or SGI in GIC-400, pulse HCR_EL2.IMO|VI
- *     so EL1 enters its native sleh_irq handler. EL1 clears IMO|VI via HVC 0x77770007 on
- *     sleh_irq entry (or EL2 clears it immediately if a physical IRQ arrives first).
+ *   - On BCM2712 (TARGET_PI5), EL1 takes GIC-400 interrupts itself and WFI is not trapped. Each CPU
+ *     first proves in el2_irq_check() that a pending timer, SGI and SPI raises its nIRQ.
+ *   - Relay (a CPU that fails the check, or every CPU with malum_native_irq=0): trap EL1 WFI
+ *     (HCR_EL2.TWI; WFE is never trapped) and, when ISR_EL1.I == 0 with a real pending PPI 27, SGI or
+ *     registered SPI in GIC-400, pulse HCR_EL2.IMO|VI so EL1 enters its native sleh_irq handler. EL1
+ *     clears IMO|VI via HVC 0x77770007 on sleh_irq entry (or EL2 clears it immediately if a physical
+ *     IRQ arrives first). It was written when the vma2 IOSurface mapper still silenced nIRQ on every
+ *     core about 1.4 s into the boot; malum_pack.py removes that node.
+ *   - The delivery check and the native mode follow Pectin (github.com/Cosmo/pectin, ef7a2d3, 039e2a3,
+ *     d31ba9e, adf68d7) by Cosmo; MIT.
  */
 #include <stdint.h>
+
+#include "spi_relay.h"
+#include "tlb_pages.h"
 
 #ifdef TARGET_PI5
 #ifndef MALUM_UART_BASE
 #define MALUM_UART_BASE 0x1c00030000ULL /* RP1 UART0; malum_pack.py --console */
 #endif
 #define UART_BASE MALUM_UART_BASE
+#ifndef GICD_BASE /* tests/el2_irq_qemu.c builds this file for QEMU's virt machine */
 #define GICD_BASE 0x107fff9000ULL
 #define GICC_BASE 0x107fffa000ULL
-#elif defined(TARGET_ALTRA)
-#include "malum_handoff.h"
-static struct malum_handoff g_handoff; /* copied from x0 by el2_main() */
-#define UART_BASE g_handoff.uart_pa
+#endif
+#ifndef MALUM_PSCI_AFF_SHIFT
+#define MALUM_PSCI_AFF_SHIFT 8 /* BCM2712 Cortex-A76 uses Aff1 = core ID */
+#endif
 #else
 #define UART_BASE 0x09000000ULL
 #endif
 
-#ifdef TARGET_ALTRA
-#define KERNEL_ENTRY_PA g_handoff.kernel_entry_pa
-#define BOOT_ARGS_PA g_handoff.boot_args_pa
-/* XNU identifies CPUs by MPIDR_EL1[15:0], which repeats on Altra (cores differ in Aff2). A CPU's ID here, and in
- * the VMPIDR_EL2 and DeviceTree XNU sees, is the index of its GIC redistributor. */
-#define MAX_CPUS 128
-#define GICR_FRAME_SIZE 0x20000ULL
-static uint32_t g_cpu_affinity[MAX_CPUS]; /* GICR_TYPER[63:32]: Aff3.Aff2.Aff1.Aff0 */
-static uint64_t g_cpu_count;
-static uint64_t g_ram_start, g_ram_end;
-#define XNU_RAM_START g_ram_start
-#define XNU_RAM_END g_ram_end
-#define XNU_CPU_SLOTS 64u /* CpuDataEntries, moved and grown by xnu_cpus.py */
-#else
-#define KERNEL_ENTRY_PA (0x43004000ULL + (0x09ed0480ULL - 0x07004000ULL))
+#define KERNEL_PA 0x43004000ULL /* malum_pack.py KC_PA */
+#ifndef KERNEL_ENTRY_PA
+#define KERNEL_ENTRY_PA (KERNEL_PA + (0x09ed0480ULL - 0x07004000ULL))
+#endif
 #define BOOT_ARGS_PA    0x48280000ULL
+#define BOOT_CMDLINE_PA (BOOT_ARGS_PA + 0x6cULL) /* char[1024] */
+/* First word of the kext's RW region (TRAP_ABI_VA in malum_el1_shim.c) and the relay switch in it. */
+#define SHIM_ABI_PA (0x43004000ULL + (0x0ad1e000ULL - 0x07004000ULL))
+#define SHIM_ABI_MAGIC 0x32534e4350415254ULL /* "TRAPCNS2" */
+#define SHIM_ABI_NO_RELAY_PA (SHIM_ABI_PA + 64ULL)
 #define RAMDISK_PA 0x48400000ULL       /* malum_pack.py RD_PA */
 #define RAMDISK_STAGE_PA 0x08000000ULL /* malum_pack.py INITRD_STAGE_PA */
-#define XNU_RAM_START 0x40000000ULL
-#define XNU_RAM_END 0x200000000ULL
 #define MAX_CPUS        4
-#define XNU_CPU_SLOTS   32u
-#endif
-
-/* Physical address of an unslid kernelcache address */
-#define XNU_PA(va) (KERNEL_ENTRY_PA + ((va) - 0xfffffe0009ed0480ULL))
 
 #define HCR_IMO   (1ULL << 4)
 #define HCR_VI    (1ULL << 7)
@@ -62,20 +57,15 @@ static uint64_t g_ram_start, g_ram_end;
 #define HCR_TIDCP (1ULL << 20)
 #define HCR_RW    (1ULL << 31)
 
-#define RAVYN_HVC_EL0_UNHANDLED   0x77770001ULL
-#define RAVYN_HVC_EL0_TIER1       0x77770002ULL
-#define RAVYN_HVC_BREADCRUMB      0x77770003ULL
-#define RAVYN_HVC_TIMER_RELAY_ACK 0x77770007ULL
-
-#ifdef MALUM_EL2_WATCHDOG
-static volatile uint32_t g_watchdog_fired;
-#define WATCH_LIVE g_watchdog_fired /* until then, behave like a build without the sampler */
-#else
-#define WATCH_LIVE 1
-#endif
+#define MALUM_HVC_EL0_UNHANDLED 0x77770001ULL
+#define MALUM_HVC_EL0_TIER1 0x77770002ULL
+#define MALUM_HVC_BREADCRUMB 0x77770003ULL
+#define MALUM_HVC_TIMER_RELAY_ACK 0x77770007ULL
+#define MALUM_HVC_IRQ_STATS 0x77770020ULL /* x1 = cpu -> x0 = 0, x1 = mode, x2 = relayed, x3 = WFI traps */
 
 static volatile uint64_t g_cpu_entry[MAX_CPUS];
 static volatile uint64_t g_cpu_ctx[MAX_CPUS];
+static volatile uint32_t g_cpu_on_logged[MAX_CPUS]; /* the CPU_ON caller has printed its result */
 static volatile uint64_t g_relay_hcr[MAX_CPUS];
 static volatile uint32_t g_relay_active[MAX_CPUS];
 static volatile uint64_t g_relay_pulses[MAX_CPUS];
@@ -83,15 +73,7 @@ static volatile uint64_t g_relay_pulses[MAX_CPUS];
 static inline void uart_putc(char c) {
     volatile uint32_t *dr = (volatile uint32_t *)(UART_BASE + 0x00);
     volatile uint32_t *fr = (volatile uint32_t *)(UART_BASE + 0x18);
-#ifdef MALUM_EL2_WATCH
-    /* XNU shares this UART; if it stops draining, give up so the sampler and its final reset still run. */
-    static uint32_t dead;
-    for (uint32_t i = 0; !dead && (*fr & (1u << 5)); ++i)
-        dead = WATCH_LIVE && i > 10000000u;
-    if (dead) return;
-#else
     while (*fr & (1u << 5)) {}
-#endif
     *dr = (uint32_t)(unsigned char)c;
 }
 
@@ -165,9 +147,8 @@ static inline uint64_t read_isr_el1(void) {
     return v;
 }
 
-#define RAVYN_HVC_SPI_RELAY_SET 0x77770008ULL
-#define SPI_RELAY_WORDS 16u
-static volatile uint32_t g_spi_relay_mask[SPI_RELAY_WORDS];
+#define MALUM_HVC_SPI_RELAY_SET 0x77770008ULL
+static volatile uint8_t g_spi_relay[SPI_RELAY_LIMIT];
 
 /* Returns 1 when GIC-400 has a genuine pending PPI 27 (vtimer), SGI (0..15),
  * or registered SPI (e.g. RP1 MIP0 MSI-X) on this core while physical nIRQ
@@ -184,15 +165,122 @@ static inline int el2_gic_needs_relay(void) {
     if (hppir < 16u) {
         return 1;
     }
-    if (hppir >= 32u && hppir < (SPI_RELAY_WORDS * 32u)) {
-        if ((g_spi_relay_mask[hppir >> 5] & (1u << (hppir & 31u))) != 0u) {
-            return 1;
-        }
+    return spi_relay_enabled(g_spi_relay, hppir);
+}
+
+static volatile uint64_t g_wfx_traps[MAX_CPUS];
+
+/* Per-CPU result of el2_irq_check(), as reported by MALUM_HVC_IRQ_STATS. */
+#define IRQ_MODE_NATIVE (1u << 0)
+#define IRQ_MODE_FORCED (1u << 1) /* malum_native_irq=0: relay without checking */
+#define IRQ_MODE_PPI (1u << 2)    /* PPI 27 pending in GICC_HPPIR and seen in ISR_EL1 */
+#define IRQ_MODE_SGI (1u << 3)
+#define IRQ_MODE_SPI (1u << 4) /* CPU0 only: SPIs are shared */
+static volatile uint32_t g_irq_mode[MAX_CPUS];
+
+/* True if boot_args.CommandLine holds `word` as a whole, space-separated word. */
+static int el2_cmdline_has(const char *word) {
+    const volatile char *s = (const volatile char *)BOOT_CMDLINE_PA;
+    for (uint32_t i = 0; i < 1024u && s[i];) {
+        uint32_t k = 0;
+        while (word[k] && i + k < 1024u && s[i + k] == word[k])
+            ++k;
+        if (!word[k] && (i + k >= 1024u || !s[i + k] || s[i + k] == ' ')) return 1;
+        while (i < 1024u && s[i] && s[i] != ' ')
+            ++i;
+        while (i < 1024u && s[i] == ' ')
+            ++i;
     }
     return 0;
 }
 
-static volatile uint64_t g_wfx_traps[MAX_CPUS];
+/* Wait up to 500 us for `intid` to be the CPU interface's highest pending interrupt and for the core to
+ * see it. The caller has made it pending; EL2 runs with DAIF.I set, so nothing is taken. */
+static int el2_irq_seen(uint32_t intid) {
+    volatile uint32_t *gicc = (volatile uint32_t *)GICC_BASE;
+    const uint64_t start = read_cntpct(), limit = read_cntfrq() / 2000ULL;
+    do {
+        if ((gicc[0x018 / 4] & 0x3ffu) == intid && (read_isr_el1() & 0x80ULL) != 0ULL) return 1;
+    } while (read_cntpct() - start < limit);
+    return 0;
+}
+
+/* Does a pending interrupt reach this core? Uses the priorities XNU will run with (all 0, PMR 0xff), so
+ * the answer holds for XNU's own setup. Leaves nothing pending, active or newly enabled. */
+static uint32_t el2_irq_check(uint64_t cpu) {
+    volatile uint32_t *gicd = (volatile uint32_t *)GICD_BASE;
+    volatile uint8_t *gicd8 = (volatile uint8_t *)GICD_BASE;
+    const uint32_t own = gicd[0x800 / 4] & 0xffu; /* banked GICD_ITARGETSR0: this CPU's interface bit */
+    uint32_t got = 0u;
+
+    __asm__ volatile("msr cntv_cval_el0, %0\nmsr cntv_ctl_el0, %1\nisb" ::"r"(0ULL), "r"(1ULL));
+    if (el2_irq_seen(27u)) got |= IRQ_MODE_PPI;
+    __asm__ volatile("msr cntv_ctl_el0, xzr\nisb");
+
+    gicd[0xf00 / 4] = (2u << 24) | 0x8001u; /* GICD_SGIR: SGI 1 to this CPU only, Group 1 */
+    __asm__ volatile("dsb sy" ::: "memory");
+    if (el2_irq_seen(1u)) got |= IRQ_MODE_SGI;
+    gicd8[0xf10 + 1] = (uint8_t)own; /* GICD_CPENDSGIR: not taken, so clear it by hand */
+    __asm__ volatile("dsb sy" ::: "memory");
+
+    if (cpu == 0ULL) {
+        /* SPI 32: nothing has enabled it yet, and XNU sets priority and target again later. */
+        const uint8_t target = gicd8[0x800 + 32], priority = gicd8[0x400 + 32];
+        gicd8[0x400 + 32] = 0u;
+        gicd8[0x800 + 32] = (uint8_t)own;
+        gicd[0x104 / 4] = 1u; /* GICD_ISENABLER1 */
+        gicd[0x204 / 4] = 1u; /* GICD_ISPENDR1 */
+        __asm__ volatile("dsb sy" ::: "memory");
+        if (el2_irq_seen(32u)) got |= IRQ_MODE_SPI;
+        gicd[0x184 / 4] = 1u; /* GICD_ICENABLER1 */
+        gicd[0x284 / 4] = 1u; /* GICD_ICPENDR1 */
+        gicd8[0x800 + 32] = target;
+        gicd8[0x400 + 32] = priority;
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+    return got;
+}
+
+/* Tell the EL1 shim whether sleh_irq can skip HVC 0x77770007. The word has a cache line to itself that EL1
+ * never writes, so cleaning it around this uncached write cannot lose anything. Without the kext the magic
+ * is missing and EL1 keeps making the call. */
+static void el2_set_no_relay(uint64_t value) {
+    if (*(volatile uint64_t *)SHIM_ABI_PA != SHIM_ABI_MAGIC) return;
+    __asm__ volatile("dc civac, %0\ndsb sy" ::"r"(SHIM_ABI_NO_RELAY_PA) : "memory");
+    *(volatile uint64_t *)SHIM_ABI_NO_RELAY_PA = value;
+    __asm__ volatile("dsb sy\ndc civac, %0\ndsb sy" ::"r"(SHIM_ABI_NO_RELAY_PA) : "memory");
+}
+
+/* Choose this CPU's interrupt mode. Returns nonzero for native. */
+static int el2_choose_irq_mode(uint64_t cpu) {
+    uint32_t mode = 0u;
+    if (el2_cmdline_has("malum_native_irq=0")) {
+        mode = IRQ_MODE_FORCED;
+    } else {
+        const uint32_t want = IRQ_MODE_PPI | IRQ_MODE_SGI | (cpu == 0ULL ? IRQ_MODE_SPI : 0u);
+        mode = el2_irq_check(cpu);
+        if (mode == want) mode |= IRQ_MODE_NATIVE;
+    }
+    g_irq_mode[cpu] = mode;
+    const int native = (mode & IRQ_MODE_NATIVE) != 0u;
+    /* CPU0 decides first. One CPU on the relay is enough to need the acknowledge call. */
+    if (cpu == 0ULL || !native) el2_set_no_relay(native ? 1ULL : 0ULL);
+
+    uart_puts("[EL2 IRQ] cpu=");
+    uart_putc((char)('0' + cpu));
+    if (mode & IRQ_MODE_FORCED) {
+        uart_puts(" malum_native_irq=0");
+    } else {
+        uart_puts(" ppi=");
+        uart_putc((mode & IRQ_MODE_PPI) ? '1' : '0');
+        uart_puts(" sgi=");
+        uart_putc((mode & IRQ_MODE_SGI) ? '1' : '0');
+        uart_puts(" spi=");
+        uart_putc(cpu != 0ULL ? '-' : (mode & IRQ_MODE_SPI) ? '1' : '0');
+    }
+    uart_puts(native ? " -> native\n" : " -> relay\n");
+    return native;
+}
 
 static void el2_handle_wfx(TrapFrame *tf, uint32_t iss) {
     tf->elr += 4;
@@ -250,7 +338,7 @@ static void el2_setup_cpu(uint64_t cpu_id) {
         for (;;)
             __asm__ volatile("wfe");
     }
-    /* Trap WFI (machine_idle) only; do NOT trap WFE (HCR_TWE).
+    /* Until the check below says otherwise, trap WFI (machine_idle) only; do NOT trap WFE (HCR_TWE).
      * XNU machine_idle() executes WFI, while WFE is used by EL1 spinlocks (with DAIF.I=1)
      * and EL0 os_unfair_lock/pthread_mutex. Trapping WFE caused a 5 us stall on every
      * contended kernel spinlock and trapped every userland WFE into EL2. */
@@ -270,13 +358,20 @@ static void el2_setup_cpu(uint64_t cpu_id) {
     /* Enable this core's banked GIC-400 PPI 27 (virtual timer), SGIs 0..15 and CPU interface. */
     volatile uint32_t *gicd = (volatile uint32_t *)GICD_BASE;
     volatile uint32_t *gicc = (volatile uint32_t *)GICC_BASE;
-    gicd[0x080 / 4] = 0xffffffffu;   /* GICD_IGROUPR0 = Group 1 (NS) */
+    if (cpu_id == 0ULL) gicd[0] = 3u; /* GICD_CTLR, as the EL1 shim writes it */
+    gicd[0x080 / 4] = 0xffffffffu;    /* GICD_IGROUPR0 = Group 1 (NS) */
     for (uint32_t i = 0; i < 8u; ++i) gicd[(0x400 / 4) + i] = 0u;
     gicd[0x100 / 4] = 0x0800ffffu;   /* GICD_ISENABLER0 = SGIs 0..15 + PPI 27 */
     gicc[0x008 / 4] = 3u;            /* GICC_BPR */
     gicc[0x004 / 4] = 0xffu;         /* GICC_PMR */
-    gicc[0x000 / 4] = 7u;            /* GICC_CTLR = EnableGrp0 | EnableGrp1 (FIQEn=0) */
+    /* GICC_CTLR = EnableGrp0 | EnableGrp1 (FIQEn=0); keep firmware's bypass-disable bits 5 and 6. */
+    gicc[0x000 / 4] = (gicc[0x000 / 4] & 0x60u) | 7u;
     __asm__ volatile("dsb sy\nisb" ::: "memory");
+    if (cpu_id < MAX_CPUS && el2_choose_irq_mode(cpu_id)) {
+        hcr &= ~HCR_TWI;
+        g_relay_hcr[cpu_id] = hcr;
+        __asm__ volatile("msr hcr_el2, %0\nisb" ::"r"(hcr));
+    }
 #endif
     uint64_t pfr0 = 0;
     __asm__ volatile("mrs %0, id_aa64pfr0_el1" : "=r"(pfr0));
@@ -285,17 +380,12 @@ static void el2_setup_cpu(uint64_t cpu_id) {
         __asm__ volatile("msr S3_4_C12_C9_5, %0" :: "r"(0xfULL)); /* ICC_SRE_EL2 */
         __asm__ volatile("msr S3_4_C12_C11_0, %0" :: "r"(0ULL));  /* ICH_HCR_EL2 */
     }
-#ifdef TARGET_ALTRA
-    /* The VMID tags EL1 TLB entries even without stage 2. It is unknown after reset, and broadcast TLBIs only
-     * reach CPUs with the same one. */
-    __asm__ volatile("msr vttbr_el2, xzr\nisb\ntlbi alle1\ndsb nsh");
-#endif
     __asm__ volatile("msr sctlr_el1, %0" :: "r"(0x30d00800ULL));
     __asm__ volatile("msr cpacr_el1, %0" :: "r"(3ULL << 20));
     __asm__ volatile("isb");
 }
 
-#if defined(TARGET_PI5) || defined(TARGET_ALTRA)
+#ifdef TARGET_PI5
 /* Clean physical address range [pa, pa+len) from CPU0's PIPT L1/L2/L3 caches to PoC
  * so secondary Cortex-A76 cores starting with SCTLR_EL1.M=0 (non-cacheable) see
  * CPU0's ResetHandlerData, CpuDataEntries, cpu_data_t, const_boot_args, and cpu_ttep! */
@@ -310,10 +400,10 @@ static void el2_clean_poc_range(uint64_t pa, uint64_t len) {
 }
 
 static void el2_flush_xnu_smp_handoff(void) {
-    const uint64_t reset_data_pa = XNU_PA(0xfffffe0007890000ULL);
-    const uint64_t boot_args_pa  = XNU_PA(0xfffffe00078a4c40ULL);
-    const uint64_t boot_pt_pa    = XNU_PA(0xfffffe00078a8000ULL);
-    const uint64_t cpu_ttep_pa   = XNU_PA(0xfffffe0007930000ULL);
+    const uint64_t reset_data_pa = 0x43890000ULL;
+    const uint64_t boot_args_pa  = 0x438a4c40ULL;
+    const uint64_t boot_pt_pa    = 0x438a8000ULL;
+    const uint64_t cpu_ttep_pa   = 0x43930000ULL;
 
     el2_clean_poc_range(reset_data_pa, 0x100ULL);
     el2_clean_poc_range(boot_args_pa,  0x1000ULL);
@@ -321,11 +411,11 @@ static void el2_flush_xnu_smp_handoff(void) {
     el2_clean_poc_range(cpu_ttep_pa,   0x100ULL);
 
     uint64_t entries_pa = *(volatile uint64_t *)(reset_data_pa + 8ULL);
-    if (entries_pa >= XNU_RAM_START && entries_pa < XNU_RAM_END) {
-        el2_clean_poc_range(entries_pa, XNU_CPU_SLOTS * 16ULL);
-        for (uint32_t i = 0; i < XNU_CPU_SLOTS; ++i) {
+    if (entries_pa >= 0x40000000ULL && entries_pa < 0x200000000ULL) {
+        el2_clean_poc_range(entries_pa, 0x200ULL);
+        for (uint32_t i = 0; i < 32u; ++i) {
             uint64_t cd_pa = *(volatile uint64_t *)(entries_pa + (uint64_t)i * 16ULL);
-            if (cd_pa >= XNU_RAM_START && cd_pa < XNU_RAM_END) {
+            if (cd_pa >= 0x40000000ULL && cd_pa < 0x200000000ULL) {
                 el2_clean_poc_range(cd_pa, 0x1000ULL);
             }
         }
@@ -333,10 +423,6 @@ static void el2_flush_xnu_smp_handoff(void) {
 }
 #endif
 
-#ifdef TARGET_ALTRA
-/* Hidden, so its address is PC-relative: the stub does not run where it is linked. */
-__attribute__((visibility("hidden")))
-#endif
 extern void el2_secondary_trampoline(void);
 
 static inline uint64_t psci_smc4(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
@@ -350,25 +436,7 @@ static inline uint64_t psci_smc4(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t
 
 void el2_handle_unhandled(TrapFrame *tf);
 
-#ifdef TARGET_ALTRA
-static void el2_vgic_irq(TrapFrame *tf);
-static void el2_vgic_sgi(uint64_t val);
-static void el2_vgic_start(void);
-static uint64_t el2_mpidr(uint64_t cpu);
-#ifdef MALUM_EL2_WATCHDOG
-static void el2_watchdog_main(uint64_t self);
-#elif defined(MALUM_EL2_WATCH)
-static void el2_watch_arm(void);
-#endif
-/* ESR_EL2.ISS for "msr icc_sgi1r_el1, xN", without the register number */
-#define ISS_MSR_ICC_SGI1R ((3u << 20) | (5u << 17) | (12u << 10) | (11u << 1))
-#endif
-
 void el2_handle_irq(TrapFrame *tf) {
-#ifdef TARGET_ALTRA
-    el2_vgic_irq(tf);
-    return;
-#endif
     uint64_t cpu = el2_current_cpu();
     if (g_relay_active[cpu]) {
         /* Physical IRQ arrived during the brief IMO|VI handoff window:
@@ -396,13 +464,6 @@ void el2_handle_sync(TrapFrame *tf) {
     if (ec == 0x18u) {
         uint32_t is_read = iss & 1u;
         uint32_t rt      = (iss >> 5) & 31u;
-#ifdef TARGET_ALTRA
-        if ((iss & ~(31u << 5)) == ISS_MSR_ICC_SGI1R) {
-            el2_vgic_sgi(rt < 31 ? tf->x[rt] : 0ULL);
-            tf->elr += 4;
-            return;
-        }
-#endif
 #ifdef MALUM_ROSETTA_AIDR
         {
             uint32_t op0 = (iss >> 20) & 3u, op2 = (iss >> 17) & 7u, op1 = (iss >> 14) & 7u;
@@ -436,9 +497,18 @@ void el2_handle_sync(TrapFrame *tf) {
 
     if (ec == 0x16u || ec == 0x17u) {
         uint64_t fid = tf->x[0];
-        if (fid == RAVYN_HVC_TIMER_RELAY_ACK) {
+        if (fid == MALUM_HVC_TIMER_RELAY_ACK) {
             el2_relay_clear(el2_current_cpu());
             tf->x[0] = 0ULL;
+#ifdef TARGET_PI5
+        } else if (fid == MALUM_HVC_IRQ_STATS) {
+            const uint64_t cpu = tf->x[1];
+            const int ok = cpu < MAX_CPUS;
+            tf->x[0] = ok ? 0ULL : (uint64_t)-2LL;
+            tf->x[1] = ok ? g_irq_mode[cpu] : 0ULL;
+            tf->x[2] = ok ? g_relay_pulses[cpu] : 0ULL;
+            tf->x[3] = ok ? g_wfx_traps[cpu] : 0ULL;
+#endif
         } else if (fid == 0xc4000003ULL) {
             /* PSCI_CPU_ON(target_mpidr, entry_pa, context_id) */
             uint64_t target = tf->x[1] & 0xffULL;
@@ -447,11 +517,7 @@ void el2_handle_sync(TrapFrame *tf) {
             uart_puts("[EL2 SMP] PSCI_CPU_ON cpu="); uart_hex(target);
             uart_puts(" entry="); uart_hex(entry);
             uart_puts(" ctx="); uart_hex(ctx); uart_puts("\n");
-#ifdef TARGET_ALTRA
-            if (target < g_cpu_count && target != el2_current_cpu()) {
-#else
             if (target > 0 && target < MAX_CPUS) {
-#endif
                 g_cpu_ctx[target] = ctx;
                 __asm__ volatile("dmb ishst" ::: "memory");
                 g_cpu_entry[target] = entry;
@@ -461,27 +527,25 @@ void el2_handle_sync(TrapFrame *tf) {
                                  :: "r"(&g_cpu_ctx[target]), "r"(&g_cpu_entry[target]) : "memory");
 #ifdef TARGET_PI5
                 el2_flush_xnu_smp_handoff();
-                uint64_t psci_mpidr = target << 8; /* BCM2712 Cortex-A76 uses Aff1 = core ID */
-#elif defined(TARGET_ALTRA)
-                el2_flush_xnu_smp_handoff();
-                uint64_t psci_mpidr = el2_mpidr(target);
+                uint64_t psci_mpidr = target << MALUM_PSCI_AFF_SHIFT;
 #else
                 uint64_t psci_mpidr = target;
 #endif
                 uint64_t rc = psci_smc4(0xc4000003ULL, psci_mpidr,
                                         (uint64_t)(uintptr_t)el2_secondary_trampoline, target);
                 uart_puts("[EL2 SMP] smc PSCI_CPU_ON rc="); uart_hex(rc); uart_puts("\n");
+                g_cpu_on_logged[target] = 1u;
                 __asm__ volatile("sev" ::: "memory");
                 tf->x[0] = (rc == 0 || rc == (uint64_t)-4LL) ? 0ULL : rc;
             } else {
                 tf->x[0] = (uint64_t)-2LL; /* INVALID_PARAMETERS */
             }
-        } else if (fid == RAVYN_HVC_BREADCRUMB) {
+        } else if (fid == MALUM_HVC_BREADCRUMB) {
             uart_puts("[BREADCRUMB] id="); uart_hex(tf->x[1]);
             uart_puts(" a0="); uart_hex(tf->x[2]);
             uart_puts(" a1="); uart_hex(tf->x[3]); uart_puts("\n");
             tf->x[0] = 0ULL;
-        } else if (fid == RAVYN_HVC_EL0_TIER1) {
+        } else if (fid == MALUM_HVC_EL0_TIER1) {
             if (g_t1_logs < 12) {
                 g_t1_logs++;
                 uart_puts("[EL1-(e) TIER1] pc="); uart_hex(tf->x[1]);
@@ -489,7 +553,7 @@ void el2_handle_sync(TrapFrame *tf) {
                 uart_puts(" page_rewrites="); uart_hex(tf->x[3]); uart_puts("\n");
             }
             tf->x[0] = 0ULL;
-        } else if (fid == RAVYN_HVC_EL0_UNHANDLED) {
+        } else if (fid == MALUM_HVC_EL0_UNHANDLED) {
             if (g_unhandled_el0_logs < 24) {
                 g_unhandled_el0_logs++;
                 uart_puts("[EL1-(e) UNHANDLED EL0] pc="); uart_hex(tf->x[1]);
@@ -499,29 +563,10 @@ void el2_handle_sync(TrapFrame *tf) {
             tf->x[0] = 0ULL;
         } else if (fid == 0x77770008ULL) {
 #ifdef TARGET_PI5
-            const uint32_t intid = (uint32_t)tf->x[1];
-            const uint32_t en = (uint32_t)tf->x[2];
-            if (intid >= 32u && intid < (SPI_RELAY_WORDS * 32u)) {
-                const uint32_t w = intid >> 5;
-                const uint32_t bit = 1u << (intid & 31u);
-                if (en) {
-                    g_spi_relay_mask[w] |= bit;
-                    /* Route this SPI to all 4 Cortex-A76 cores (GIC-400 1-N model)
-                     * so any idle core in WFI/EL2 delivers it immediately. */
-                    volatile uint32_t *gicd = (volatile uint32_t *)GICD_BASE;
-                    const uint32_t reg = (0x800u / 4u) + (intid >> 2);
-                    const uint32_t shift = (intid & 3u) * 8u;
-                    uint32_t cur = gicd[reg];
-                    cur = (cur & ~(0xffu << shift)) | (0x0fu << shift);
-                    gicd[reg] = cur;
-                    __asm__ volatile("dsb sy\nisb" ::: "memory");
-                } else {
-                    g_spi_relay_mask[w] &= ~bit;
-                }
-                tf->x[0] = 0ULL;
-            } else {
-                tf->x[0] = (uint64_t)-2LL;
-            }
+            /* Routed to all 4 Cortex-A76 cores (GIC-400 1-N model) so any idle core in WFI/EL2 delivers it. */
+            tf->x[0] = (uint64_t)spi_relay_set(g_spi_relay, (volatile uint8_t *)GICD_BASE, (uint32_t)tf->x[1],
+                                               (uint32_t)tf->x[2] != 0u);
+            __asm__ volatile("dsb sy\nisb" ::: "memory");
 #else
             tf->x[0] = 0ULL;
 #endif
@@ -622,428 +667,51 @@ static void el2_check_ramdisk(void) {
 
 void el2_secondary_main(uint64_t cpu_id) {
     if (cpu_id >= MAX_CPUS) { for (;;) __asm__ volatile("wfe"); }
-#ifdef MALUM_EL2_WATCHDOG
-    if (cpu_id == g_cpu_count - 1u) el2_watchdog_main(cpu_id);
-#endif
     while (g_cpu_entry[cpu_id] == 0) {
         __asm__ volatile("wfe" ::: "memory");
     }
     __asm__ volatile("dmb ish" ::: "memory");
     uint64_t entry = g_cpu_entry[cpu_id];
     uint64_t ctx   = g_cpu_ctx[cpu_id];
+#ifdef TARGET_PI5
+    /* Let the caller finish its line first, so that this CPU's lines stay readable. At most 20 ms. */
+    for (uint64_t start = read_cntpct();
+         !g_cpu_on_logged[cpu_id] && read_cntpct() - start < read_cntfrq() / 50ULL;)
+        __asm__ volatile("yield");
+#endif
     el2_setup_cpu(cpu_id);
-#ifdef TARGET_ALTRA
-    el2_vgic_start();
-#if defined(MALUM_EL2_WATCH) && !defined(MALUM_EL2_WATCHDOG)
-    *(volatile uint32_t *)(uintptr_t)(g_handoff.gicr_pa + cpu_id * GICR_FRAME_SIZE + 0x10100) = 1u << 26;
-    el2_watch_arm();
-#endif
-#endif
     uart_puts("[EL2 SMP] Secondary CPU online -> EL1 cpu="); uart_hex(cpu_id); uart_puts("\n");
     enter_el1_kernel(entry, ctx);
 }
 
-#ifdef TARGET_ALTRA
-static void el2_print_reg(const char *name, uint64_t v) {
-    uart_puts("[ALTRA-EL2] ");
-    uart_puts(name);
-    uart_puts("=");
-    uart_hex(v);
-    uart_puts("\n");
-}
-
-static void el2_banner(void) {
-    uint64_t el = 0, mpidr = 0, midr = 0, mmfr0 = 0, pfr0 = 0, cntfrq = 0, hcr = 0, sctlr = 0;
-    __asm__ volatile("mrs %0, currentel" : "=r"(el));
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    __asm__ volatile("mrs %0, midr_el1" : "=r"(midr));
-    __asm__ volatile("mrs %0, id_aa64mmfr0_el1" : "=r"(mmfr0));
-    __asm__ volatile("mrs %0, id_aa64pfr0_el1" : "=r"(pfr0));
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
-    __asm__ volatile("mrs %0, hcr_el2" : "=r"(hcr));
-    __asm__ volatile("mrs %0, sctlr_el2" : "=r"(sctlr));
-    uart_puts("\n[ALTRA-EL2] Malum EL2 stub online\n");
-    el2_print_reg("CurrentEL", el >> 2);
-    el2_print_reg("MPIDR_EL1", mpidr);
-    el2_print_reg("MIDR_EL1", midr);
-    el2_print_reg("ID_AA64MMFR0_EL1", mmfr0);
-    el2_print_reg("ID_AA64PFR0_EL1", pfr0);
-    el2_print_reg("CNTFRQ_EL0", cntfrq);
-    el2_print_reg("HCR_EL2", hcr);
-    el2_print_reg("SCTLR_EL2", sctlr);
-}
-
-#define HCR_FMO (1ULL << 3)
-
-static inline volatile uint32_t *mmio32(uint64_t pa) {
-    return (volatile uint32_t *)(uintptr_t)pa;
-}
-
-/* XNU uses GIC Group 0 registers and takes its timer as a Group 0 FIQ, as Apple's hypervisor presents it. On
- * Altra, Group 0 belongs to EL3. HCR_EL2.{IMO,FMO} redirect XNU's ICC_* accesses to the CPU's virtual interface,
- * and each physical (Group 1) interrupt is passed on through a list register. Registers: Arm IHI 0069. */
-#define GIC_PRIORITY 0x80u
-#define LR_PENDING (1ULL << 62)
-#define LR_HW (1ULL << 61)
-#define LR_GROUP1 (1ULL << 60)
-
-static uint64_t ich_lr_read(uint32_t n) {
-    uint64_t v = 0;
-    switch (n) {
-    case 0:
-        __asm__ volatile("mrs %0, S3_4_C12_C12_0" : "=r"(v));
-        break;
-    case 1:
-        __asm__ volatile("mrs %0, S3_4_C12_C12_1" : "=r"(v));
-        break;
-    case 2:
-        __asm__ volatile("mrs %0, S3_4_C12_C12_2" : "=r"(v));
-        break;
-    default:
-        __asm__ volatile("mrs %0, S3_4_C12_C12_3" : "=r"(v));
-        break;
-    }
-    return v;
-}
-
-static void ich_lr_write(uint32_t n, uint64_t v) {
-    switch (n) {
-    case 0:
-        __asm__ volatile("msr S3_4_C12_C12_0, %0" ::"r"(v));
-        break;
-    case 1:
-        __asm__ volatile("msr S3_4_C12_C12_1, %0" ::"r"(v));
-        break;
-    case 2:
-        __asm__ volatile("msr S3_4_C12_C12_2, %0" ::"r"(v));
-        break;
-    default:
-        __asm__ volatile("msr S3_4_C12_C12_3, %0" ::"r"(v));
-        break;
-    }
-}
-
-static inline void gic_deactivate(uint64_t intid) {
-    __asm__ volatile("msr S3_0_C12_C11_1, %0\nisb" ::"r"(intid)); /* ICC_DIR_EL1 */
-}
-
-static inline uint64_t gicr_frame(uint64_t cpu) {
-    return g_handoff.gicr_pa + cpu * GICR_FRAME_SIZE;
-}
-
-static uint64_t el2_mpidr(uint64_t cpu) {
-    uint64_t aff = g_cpu_affinity[cpu];
-    return (aff & 0xffffffULL) | ((aff >> 24) << 32);
-}
-
-/* Records every redistributor's affinity and returns this CPU's index. */
-static uint64_t el2_find_cpus(void) {
-    uint64_t mpidr = 0, self = MAX_CPUS;
-    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    for (uint64_t i = 0; i < MAX_CPUS && i < g_handoff.gicr_size / GICR_FRAME_SIZE; ++i) {
-        uint64_t typer = *(volatile uint64_t *)(uintptr_t)(gicr_frame(i) + 8); /* GICR_TYPER */
-        g_cpu_affinity[i] = (uint32_t)(typer >> 32);
-        g_cpu_count = i + 1;
-        if (el2_mpidr(i) == (mpidr & 0xff00ffffffULL)) self = i;
-        if (typer & (1ULL << 4)) break; /* Last */
-    }
-    return self;
-}
-
-static void el2_vgic_start(void) {
-    const uint64_t gicr = gicr_frame(el2_current_cpu()), sgi = gicr + 0x10000;
-    uint64_t v = 0;
-
-    *mmio32(g_handoff.gicd_pa) |= (1u << 4) | (1u << 1); /* GICD_CTLR: ARE_NS, EnableGrp1A */
-    *mmio32(gicr + 0x14) &= ~(1u << 1);                  /* GICR_WAKER.ProcessorSleep */
-    while (*mmio32(gicr + 0x14) & (1u << 2)) {
-    }
-    *mmio32(sgi + 0x180) = 0xffffffffu; /* GICR_ICENABLER0: XNU enables what it wants */
-    for (uint32_t i = 0; i < 8u; ++i)
-        *mmio32(sgi + 0x400 + 4u * i) = GIC_PRIORITY * 0x01010101u;
-
-    __asm__ volatile("msr S3_0_C4_C6_0, %0" ::"r"(0xffULL));  /* ICC_PMR_EL1 */
-    __asm__ volatile("mrs %0, S3_0_C12_C12_4" : "=r"(v));     /* ICC_CTLR_EL1 */
-    __asm__ volatile("msr S3_0_C12_C12_4, %0" ::"r"(v | 2u)); /* EOImode: EOIR only drops priority */
-    __asm__ volatile("msr S3_0_C12_C12_7, %0" ::"r"(1ULL));   /* ICC_IGRPEN1_EL1 */
-    __asm__ volatile("msr S3_4_C12_C11_7, xzr");              /* ICH_VMCR_EL2 */
-    for (uint32_t i = 0; i < 4u; ++i)
-        ich_lr_write(i, 0ULL);
-    __asm__ volatile("msr S3_4_C12_C11_0, %0" ::"r"(1ULL)); /* ICH_HCR_EL2.En */
-    __asm__ volatile("mrs %0, hcr_el2" : "=r"(v));
-    __asm__ volatile("msr hcr_el2, %0\ndsb sy\nisb" ::"r"(v | HCR_IMO | HCR_FMO));
-}
-
-static void el2_vgic_inject(uint64_t intid) {
-    /* XNU sets GICR_IGROUPR0 to 0x81ffffff: INTIDs 25-30 are Group 0, the rest Group 1. */
-    uint64_t lr = LR_PENDING | ((uint64_t)GIC_PRIORITY << 48) | intid;
-    uint64_t vtr = 0;
-    uint32_t free = 4u;
-
-    if (intid < 25u || intid > 30u) lr |= LR_GROUP1;
-    if (intid >= 16u)
-        lr |= LR_HW | (intid << 32); /* XNU's EOI then also deactivates the physical interrupt */
-
-    __asm__ volatile("mrs %0, S3_4_C12_C11_1" : "=r"(vtr)); /* ICH_VTR_EL2 */
-    for (uint32_t i = 0; i < 4u && i <= (vtr & 31u); ++i) {
-        uint64_t cur = ich_lr_read(i);
-        if ((cur >> 62) == 0u) {
-            if (free == 4u) free = i;
-        } else if ((uint32_t)cur == (uint32_t)intid) { /* only SGIs can repeat before XNU's EOI */
-            ich_lr_write(i, cur | LR_PENDING);
-            gic_deactivate(intid);
-            return;
+/* Page-sized TLB flushes (tlb_pages.h). No other core runs the kernel yet; the caches are cleaned before
+ * the writes, so no old line can land on them, and after, so none stays behind. */
+static void el2_tlb_pages(void) {
+    for (int pass = 0;; ++pass) {
+        for (uint32_t i = 0; i < TLB_PAGES_SITES; ++i)
+            __asm__ volatile("dc civac, %0" ::"r"(KERNEL_PA + (tlb_pages_sites[i].va - TLB_PAGES_KC_VA)));
+        __asm__ volatile("dsb sy\nic iallu\ndsb sy\nisb" ::: "memory");
+        if (pass == 1) return;
+        switch (
+            tlb_pages_apply((volatile uint8_t *)KERNEL_PA, (const volatile char *)BOOT_CMDLINE_PA, 1024u)) {
+        case TLB_PAGES_ON:
+            uart_puts("[PI5-M27-EL2] TLB: flushing page by page\n");
+            break;
+        case TLB_PAGES_OFF:
+            uart_puts("[PI5-M27-EL2] TLB: malum_tlb_pages=0, range flushes empty it\n");
+            break;
+        default:
+            uart_puts("[PI5-M27-EL2] TLB: unknown kernel, left as it is\n");
+            break;
         }
     }
-    if (free == 4u) {
-        el2_print_reg("vgic: list registers full, dropped INTID", intid);
-        gic_deactivate(intid);
-        return;
-    }
-    ich_lr_write(free, lr);
-    if (intid < 16u) gic_deactivate(intid);
 }
 
-static void el2_send_sgi(uint64_t cpu, uint64_t intid) {
-    uint64_t aff = g_cpu_affinity[cpu];
-    uint64_t sgi = (intid << 24) | (1ULL << (aff & 0xfu)) | ((aff >> 8 & 0xffu) << 16) |
-                   ((aff >> 16 & 0xffu) << 32) | ((aff >> 4 & 0xfu) << 44) | ((aff >> 24) << 48);
-    __asm__ volatile("msr S3_0_C12_C11_5, %0" ::"r"(sgi)); /* ICC_SGI1R_EL1 */
-}
-
-/* XNU's SGIs trap while IMO is set. Its target is RS * 16 plus a bit of the target list, which is our CPU ID. */
-static void el2_vgic_sgi(uint64_t val) {
-    if (val & (1ULL << 40)) { /* IRM: every other CPU. XNU's sendIPI never sets it. */
-        uart_puts("[ALTRA-EL2] vgic: dropped a broadcast SGI\n");
-        return;
-    }
-    __asm__ volatile("dsb ishst" ::: "memory");
-    for (uint64_t bit = 0; bit < 16u; ++bit) {
-        uint64_t cpu = ((val >> 44) & 0xfu) * 16u + bit;
-        if (!(val & (1ULL << bit)) || cpu >= g_cpu_count) continue;
-        el2_send_sgi(cpu, (val >> 24) & 0xfu);
-    }
-    __asm__ volatile("isb");
-}
-
-#ifdef MALUM_EL2_WATCH
-/* Debug build only: samples EL1 from the EL2 physical timer. */
-#ifdef MALUM_EL2_WATCHDOG
-#define WATCH_INTID 15u /* an SGI XNU does not use */
-#else
-#define WATCH_INTID 26u /* from the GTDT */
-#endif
-#define WATCH_SECONDS 5u
-#define WATCH_SAMPLES 6u
-/* One-line samples first, close together, to catch the last code before a stall. */
-#ifdef MALUM_EL2_WATCHDOG
-#define WATCH_FAST_SAMPLES 0u
-#else
-#define WATCH_FAST_SAMPLES 10000u
-#endif
-#define WATCH_FAST_HZ 10000u
-#define WATCH_DENSE_HZ 500000u /* after XNU's first unknown HVC */
-#define WATCH_FRAMES 16
-
-static volatile uint32_t g_watch_count[MAX_CPUS];
-
-#ifndef MALUM_EL2_WATCHDOG
-static void el2_watch_arm(void) {
-    uint64_t ticks = 0;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(ticks));
-    const uint64_t cpu = el2_current_cpu();
-    if (g_watch_count[cpu] == WATCH_FAST_SAMPLES)
-        ticks *= WATCH_SECONDS + cpu % 16u; /* CPUs take turns on the UART */
-    else if (g_watch_count[cpu] > WATCH_FAST_SAMPLES)
-        ticks *= WATCH_SECONDS;
-    else
-        ticks /= g_hvc_logs ? WATCH_DENSE_HZ : WATCH_FAST_HZ;
-    __asm__ volatile("msr cnthp_tval_el2, %0\nmsr cnthp_ctl_el2, %1\nisb" ::"r"(ticks), "r"(1ULL));
-}
-
-static void el2_watch_start(void) {
-    const uint64_t gicr = gicr_frame(el2_current_cpu()), sgi = gicr + 0x10000;
-
-    *mmio32(sgi + 0x100) = 1u << WATCH_INTID; /* GICR_ISENABLER0 */
-
-    /* Prove the timer interrupt arrives before relying on it: no samples then means a stalled CPU. */
-    uint64_t freq = 0, now = 0, end = 0, v = 0;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-    __asm__ volatile("msr cnthp_tval_el2, %0\nmsr cnthp_ctl_el2, %1\nisb" ::"r"(freq / 100u), "r"(1ULL));
-    __asm__ volatile("isb\nmrs %0, cntpct_el0" : "=r"(now));
-    end = now + freq / 10u;
-    while (v != WATCH_INTID && now < end) {
-        __asm__ volatile("isb\nmrs %0, S3_0_C12_C12_2" : "=r"(v)); /* ICC_HPPIR1_EL1 */
-        __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
-    }
-    uart_puts(v == WATCH_INTID ? "[ALTRA-EL2] watch: timer test passed\n"
-                               : "[ALTRA-EL2] watch: timer test FAILED\n");
-    el2_print_reg("  ICC_HPPIR1_EL1", v);
-    __asm__ volatile("mrs %0, cnthp_ctl_el2" : "=r"(v));
-    el2_print_reg("  CNTHP_CTL_EL2", v);
-    el2_print_reg("  GICD_CTLR", *mmio32(g_handoff.gicd_pa));
-    el2_print_reg("  GICR_WAKER", *mmio32(gicr + 0x14));
-    el2_print_reg("  GICR_IGROUPR0", *mmio32(sgi + 0x080));
-    el2_print_reg("  GICR_ISENABLER0", *mmio32(sgi + 0x100));
-    el2_print_reg("  GICR_ISPENDR0", *mmio32(sgi + 0x200));
-    __asm__ volatile("mrs %0, hcr_el2" : "=r"(v));
-    el2_print_reg("  HCR_EL2", v);
-    el2_watch_arm();
-}
-#endif
-
-/* Reads a kernel virtual address through EL1's page tables. EL2 runs uncached, so clean the line first. */
-static int el2_read_el1(uint64_t va, uint64_t *out) {
-    uint64_t par = 0, pa = 0;
-    if (va & 7u) return 0;
-    __asm__ volatile("at s1e1r, %1\nisb\nmrs %0, par_el1" : "=r"(par) : "r"(va));
-    if (par & 1u) return 0;
-    pa = (par & 0xfffffffff000ULL) | (va & 0xfffULL);
-    __asm__ volatile("dc civac, %0\ndsb sy" ::"r"(pa));
-    *out = *(volatile uint64_t *)(uintptr_t)pa;
-    return 1;
-}
-
-static void el2_watch_sample(TrapFrame *tf) {
-    const uint64_t cpu = el2_current_cpu(), sgi = gicr_frame(cpu) + 0x10000;
-    uint64_t v = 0, par = 0, fp = tf->x[29];
-#ifndef MALUM_EL2_WATCHDOG
-    if (g_watch_count[cpu] + 1u <= WATCH_FAST_SAMPLES) {
-        g_watch_count[cpu]++;
-        __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
-        uart_puts("W ");
-        uart_hex(tf->elr);
-        uart_puts(" ");
-        uart_hex(tf->x[30]);
-        uart_puts(" ");
-        uart_hex(v);
-        uart_puts("\n");
-        el2_watch_arm();
-        return;
-    }
-#endif
-    __asm__ volatile("mrs %0, par_el1" : "=r"(par));
-    el2_print_reg("watch: sample", g_watch_count[cpu] - WATCH_FAST_SAMPLES);
-    el2_print_reg("  CPU", cpu);
-    el2_print_reg("  GICR_ISENABLER0", *mmio32(sgi + 0x100));
-    el2_print_reg("  GICR_ISPENDR0", *mmio32(sgi + 0x200));
-    el2_print_reg("  GICR_ISACTIVER0", *mmio32(sgi + 0x300));
-    for (uint32_t i = 0; i < 4u; ++i)
-        el2_print_reg("  list register", ich_lr_read(i));
-    __asm__ volatile("mrs %0, S3_4_C12_C11_7" : "=r"(v));
-    el2_print_reg("  ICH_VMCR_EL2", v);
-    __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(v));
-    el2_print_reg("  CNTV_CTL_EL0", v);
-    __asm__ volatile("mrs %0, cntv_tval_el0" : "=r"(v));
-    el2_print_reg("  CNTV_TVAL_EL0", v);
-    __asm__ volatile("mrs %0, cntkctl_el1" : "=r"(v));
-    el2_print_reg("  CNTKCTL_EL1", v);
-    el2_print_reg("  PC", tf->elr);
-    el2_print_reg("  SPSR", tf->spsr);
-    el2_print_reg("  LR", tf->x[30]);
-    __asm__ volatile("mrs %0, esr_el1" : "=r"(v));
-    el2_print_reg("  ESR_EL1", v);
-    __asm__ volatile("mrs %0, elr_el1" : "=r"(v));
-    el2_print_reg("  ELR_EL1", v);
-    __asm__ volatile("mrs %0, far_el1" : "=r"(v));
-    el2_print_reg("  FAR_EL1", v);
-    __asm__ volatile("mrs %0, tcr_el1" : "=r"(v));
-    el2_print_reg("  TCR_EL1", v);
-    el2_print_reg("  x0", tf->x[0]);
-    el2_print_reg("  x1", tf->x[1]);
-    for (int i = 0; i < WATCH_FRAMES; ++i) {
-        uint64_t next = 0;
-        if (!el2_read_el1(fp, &next) || !el2_read_el1(fp + 8, &v)) break;
-        el2_print_reg("  frame LR", v);
-        if (next <= fp) break;
-        fp = next;
-    }
-    __asm__ volatile("msr par_el1, %0" ::"r"(par));
-    g_watch_count[cpu]++;
-#ifndef MALUM_EL2_WATCHDOG
-    if (g_watch_count[cpu] == WATCH_FAST_SAMPLES + WATCH_SAMPLES) {
-        /* Also visible without the UART: firmware output means EL2 was still running. */
-        uart_puts("[ALTRA-EL2] watch: done, resetting\n");
-        psci_smc4(0x84000009ULL, 0ULL, 0ULL, 0ULL);
-    }
-    el2_watch_arm();
-#endif
-}
-#endif
-
-#ifdef MALUM_EL2_WATCHDOG
-#define WATCHDOG_SECONDS 200u /* longer than a healthy test run */
-#define WATCHDOG_ROUNDS 2u /* a second one shows whether the first one's interrupts ended the hang */
-
-static void el2_delay(uint64_t ticks) {
-    uint64_t start = 0, now = 0;
-    __asm__ volatile("isb\nmrs %0, cntpct_el0" : "=r"(start));
-    do {
-        __asm__ volatile("isb\nmrs %0, cntpct_el0" : "=r"(now));
-    } while (now - start < ticks);
-}
-
-/* Runs on a CPU XNU does not know about, so XNU's CPUs see nothing until it fires. */
-static void el2_watchdog_main(uint64_t self) {
-    uint64_t freq = 0;
-    el2_setup_cpu(self);
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-    for (uint32_t round = 0; round < WATCHDOG_ROUNDS; ++round) {
-        el2_delay(freq * (round ? 45u : WATCHDOG_SECONDS));
-        g_watchdog_fired = 1u;
-        el2_print_reg("watchdog: round", round);
-        for (uint64_t cpu = 0; cpu < self; ++cpu) {
-            if (!g_cpu_entry[cpu]) continue;
-            const uint32_t before = g_watch_count[cpu];
-            *mmio32(gicr_frame(cpu) + 0x10100) = 1u << WATCH_INTID; /* GICR_ISENABLER0 */
-            __asm__ volatile("dsb sy");
-            el2_send_sgi(cpu, WATCH_INTID);
-            for (uint32_t ms = 0; g_watch_count[cpu] == before && ms < 2000u; ++ms)
-                el2_delay(freq / 1000u);
-            if (g_watch_count[cpu] == before) {
-                el2_print_reg("watchdog: no answer from CPU", cpu);
-                el2_print_reg("  GICR_ISPENDR0", *mmio32(gicr_frame(cpu) + 0x10200));
-                el2_print_reg("  GICR_ISACTIVER0", *mmio32(gicr_frame(cpu) + 0x10300));
-            }
-        }
-    }
-    /* No reset: the harness power-cycles now, and doing both at once may have left the board without main power. */
-    uart_puts("[ALTRA-EL2] watch: done\n");
-    for (;;)
-        __asm__ volatile("wfe");
-}
-#endif
-
-static void el2_vgic_irq(TrapFrame *tf) {
-    uint64_t intid = 0;
-    __asm__ volatile("mrs %0, S3_0_C12_C12_0" : "=r"(intid)); /* ICC_IAR1_EL1 */
-    if (intid >= 1020u) return;
-    __asm__ volatile("msr S3_0_C12_C12_1, %0\nisb" ::"r"(intid)); /* ICC_EOIR1_EL1 */
-#ifdef MALUM_EL2_WATCH
-    if (intid == WATCH_INTID) {
-        el2_watch_sample(tf);
-        gic_deactivate(intid);
-        return;
-    }
-#else
-    (void)tf;
-#endif
-    el2_vgic_inject(intid);
-}
-
-void el2_main(const struct malum_handoff *handoff) {
-    /* Without a valid handoff there is no UART address to report through. */
-    if (handoff->magic != MALUM_HANDOFF_MAGIC || handoff->version != MALUM_FORMAT_VERSION) {
-        for (;;)
-            __asm__ volatile("wfe");
-    }
-    g_handoff = *handoff;
-#else
 void el2_main(void) {
-#endif
     for (int i = 0; i < MAX_CPUS; ++i) {
         g_cpu_entry[i]    = 0ULL;
         g_cpu_ctx[i]      = 0ULL;
+        g_cpu_on_logged[i] = 0u;
         g_relay_hcr[i]    = 0ULL;
         g_relay_active[i] = 0u;
         g_relay_pulses[i] = 0ULL;
@@ -1056,9 +724,6 @@ void el2_main(void) {
     g_t1_logs = 0u;
     g_unhandled_el0_logs = 0u;
 
-#ifdef TARGET_ALTRA
-    el2_banner();
-#else
     uart_puts("\n============================================================\n");
     uart_puts("[PI5-M27-EL2] 4-Core SMP Cortex-A76 EL2 Micro-Hypervisor Online!\n");
     uart_puts("[PI5-M27-EL2] Target: Apple macOS 27.2.1 (26B131) vma2\n");
@@ -1070,45 +735,17 @@ void el2_main(void) {
     uart_puts("[PI5-M27-EL2] MIDR="); uart_hex(midr);
     uart_puts(" MMFR0="); uart_hex(mmfr0);
     uart_puts(" CNTFRQ="); uart_hex(cntfrq); uart_puts("\n");
-#endif
 
-#ifdef TARGET_ALTRA
-    const uint64_t self = el2_find_cpus();
-    el2_print_reg("redistributors", g_cpu_count);
-    el2_print_reg("boot CPU's redistributor", self);
-    if (self == MAX_CPUS) {
-        for (;;)
-            __asm__ volatile("wfe");
-    }
-    g_ram_start = *(volatile uint64_t *)(uintptr_t)(BOOT_ARGS_PA + 16); /* boot_args.physBase, memSize */
-    g_ram_end = g_ram_start + *(volatile uint64_t *)(uintptr_t)(BOOT_ARGS_PA + 24);
-    el2_setup_cpu(self);
-#else
     el2_setup_cpu(0);
-#endif
 #ifdef MALUM_EL2_RAMDISK_CHECK
     el2_check_ramdisk();
 #endif
 
-#ifdef TARGET_ALTRA
-    el2_print_reg("kernel entry", KERNEL_ENTRY_PA);
-    el2_print_reg("boot_args", BOOT_ARGS_PA);
-    el2_vgic_start();
-#ifdef MALUM_EL2_WATCHDOG
-    g_cpu_entry[self] = KERNEL_ENTRY_PA; /* marks it as running */
-    el2_print_reg("watchdog: PSCI_CPU_ON", psci_smc4(0xc4000003ULL, el2_mpidr(g_cpu_count - 1u),
-                                                    (uint64_t)(uintptr_t)el2_secondary_trampoline, g_cpu_count - 1u));
-#elif defined(MALUM_EL2_WATCH)
-    uart_puts("[ALTRA-EL2] debug build: sampling EL1\n");
-    el2_watch_start();
-#endif
-    uart_puts("[ALTRA-EL2] entering XNU at EL1\n");
-#else
+    el2_tlb_pages();
     uart_puts("[PI5-M27-EL2] Entering macOS 27.2.1 (26B131) EL1 @ ");
     uart_hex(KERNEL_ENTRY_PA);
     uart_puts(" boot_args="); uart_hex(BOOT_ARGS_PA); uart_puts("\n");
     uart_puts("============================================================\n");
-#endif
 
     enter_el1_kernel(KERNEL_ENTRY_PA, BOOT_ARGS_PA);
 }

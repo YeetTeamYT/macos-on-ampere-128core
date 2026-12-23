@@ -16,7 +16,7 @@
 #include "board_info.hpp"
 #include "vma2_kpi.hpp"
 
-namespace ravyn::platform {
+namespace malum::platform {
 
 using board::is_bcm2712_d0;
 
@@ -59,11 +59,7 @@ inline constexpr uint32_t kPcieExtCfgIndex = 0x9000u;
 inline constexpr uint32_t kPcieExtCfgData = 0x8000u;
 
 inline constexpr dma_addr_t phys_to_bcm2712_dma(phys_addr_t phys) noexcept {
-#ifdef TARGET_ALTRA
-    return phys; /* DMA addresses are physical while the SMMU is off; find_endpoint() checks that */
-#else
     return phys | kRp1DmaWindowBase;
-#endif
 }
 
 inline constexpr dma_addr_t phys_to_rp1_dma(phys_addr_t phys) noexcept {
@@ -215,7 +211,7 @@ struct UncachedDmaRegion {
             return false;
         }
         if (void *cached_va = kpi_IOBufferMemoryDescriptor_getBytesNoCopy(buf)) {
-            mem_zero(cached_va, aligned_sz);
+            ram_zero(cached_va, aligned_sz);
             cpu_cache_clean_inv(cached_va, aligned_sz);
         }
         const uintptr_t mapped = kpi_ml_io_map(pa, aligned_sz);
@@ -289,7 +285,7 @@ struct DeviceDmaRegion {
             release();
             return false;
         }
-        mem_zero(cached_va, bytes);
+        ram_zero(cached_va, bytes);
         cpu_cache_clean_inv(cached_va, bytes);
         dsb_sy();
         phys = pa;
@@ -298,10 +294,10 @@ struct DeviceDmaRegion {
     }
 };
 
-} // namespace ravyn::platform
+} // namespace malum::platform
 
-/* Forward bridge for the Ravyn -> Malum rename (chore/rename-malum-2): the clean-room HDMI audio sources
+/* Forward bridge for the Malum -> Malum rename (chore/rename-malum-2): the clean-room HDMI audio sources
  * (hdmi_audio_*) are already written against malum::. Drop this block when the rename lands. */
 namespace malum {
-using namespace ravyn;
+using namespace malum;
 } // namespace malum
