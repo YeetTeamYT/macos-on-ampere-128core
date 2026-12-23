@@ -189,7 +189,7 @@ The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-23, run `bench
 
 ### Charts
 
-[charts/index.html](charts/index.html) draws one bar chart per benchmark from these tables and published results for other machines (M4 Max, MacBook Neo, HPL from [top500-benchmark](https://github.com/geerlingguy/top500-benchmark), `llama-bench` from [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks)), each with its source. Its "Download PNG" buttons save 3840×2160 images in the style of sbc-reviews' charts.
+[charts/index.html](charts/index.html) draws one bar chart per benchmark from these tables and published results for other machines (M4 Max, MacBook Neo, HPL from [top500-benchmark](https://github.com/geerlingguy/top500-benchmark), `llama-bench` from [ai-benchmarks](https://github.com/geerlingguy/ai-benchmarks)), each with its source. Its "Download PNG" buttons save 3840×2160 images in the style of sbc-reviews' charts. "Download all PNGs" saves every chart in one zip file.
 
 Logs are in `logs/` on the harness machine (not committed). JetKVM screenshots of each run (before, during, after) are not committed.
 
