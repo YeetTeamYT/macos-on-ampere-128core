@@ -156,7 +156,7 @@ Each layer's experts take about 550 MB; `-ncmoe 32` no longer fits. On the same 
 
 ### GPU: RX 6700 XT against RX 580
 
-The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-22, run `bench-6700xt-20261222-2233` in `navi-si-14`'s boot, with the desktop on the card's HDMI port. It needs Windfall's power management for this card (local commit bafca1d, not in `master` yet); without it the card stays at its slow boot clocks. The RX 580 column is the repasted card without a power limit (`m15-20`, `shared-1`). Tokens per second with the GCN prompt kernel, unless noted:
+The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-22, run `bench-6700xt-20261222-2233` in `navi-si-14`'s boot, with the desktop on the card's HDMI port. It needs Windfall's power management for this card ([PR 50](https://github.com/geerlingguy/windfall/pull/50), run as local commit bafca1d); without it the card stays at its slow boot clocks. The RX 580 column is the repasted card without a power limit (`m15-20`, `shared-1`). Tokens per second with the GCN prompt kernel, unless noted:
 
 | Test | RX 580 8 GB | RX 6700 XT 12 GB | Gain |
 |---|---|---|---|
