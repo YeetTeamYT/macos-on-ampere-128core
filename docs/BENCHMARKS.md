@@ -116,29 +116,28 @@ The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-
 
 In a 24-token test the 3B model's text was sensible with either kernel but not identical; the cause isn't confirmed. The 1B text was identical.
 
-Both cards on the Pi 5, later on 2026-12-22, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The RX 580 was capped at 110 W and 1100 MHz, unlike the Astra's runs without a limit; the RX 460 had no added limit:
+Both cards on the Pi 5, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The RX 580 ran on 2026-12-23 without an added limit, on Windfall 6746943, and on 2026-12-22 capped at 110 W and 1100 MHz, on 0f03db4. Its own limit is 145 W and 1200 MHz. The RX 460 ran on 2026-12-22 without an added limit:
 
-| Test | RX 580, 110 W unless noted | RX 460 |
-|---|---|---|
-| Llama 3.2 3B Instruct Q4_K_M, pp512 | **369.44 t/s** | 191.13 t/s |
-| Same, pp4096 | **190.21 t/s** | 88.06 t/s |
-| Same, tg128 | **54.27 t/s** | 29.95 t/s |
-| Same, pp4096 + tg128 | **174.42 t/s** | 79.84 t/s |
-| Llama 3.2 1B Q8_0, pp512 | **1114.94 t/s** | 504.34 t/s |
-| Same, tg128 | **98.10 t/s** | 56.73 t/s |
-| Qwen4 35B A3B UD-IQ1_M, 14 layers of experts on the CPU, pp512 | 12.08 t/s | not run |
-| Same, tg128 | 5.25 t/s | not run |
-| Geekbench 7.1.2 Metal | 1951 | no score |
-| Same, 2026-12-23, with [Windfall PR 56](https://github.com/geerlingguy/windfall/pull/56) (6746943); the PR doesn't say if the cap was still set | **23811** ([534961](https://browser.geekbench.com/v7/gpu/534961)) | not rerun |
-| VRAM read (`polaris-metal-test` read4, 144 groups) | **244.4 GB/s** | 98.7 GB/s |
-| VRAM copy, read + written (copy4) | **212.0 GB/s** | 93.6 GB/s |
-| Window drag, the card drawing the desktop (median of 5) | 230.7 moves/s | 230.8 moves/s |
+| Test | RX 580 | RX 580, 110 W | RX 460 |
+|---|---|---|---|
+| Llama 3.2 3B Instruct Q4_K_M, pp512 | **417.72 t/s** | 369.44 t/s | 191.13 t/s |
+| Same, pp4096 | **200.98 t/s** | 190.21 t/s | 88.06 t/s |
+| Same, tg128 | **58.96 t/s** | 54.27 t/s | 29.95 t/s |
+| Same, pp4096 + tg128 | **184.62 t/s** | 174.42 t/s | 79.84 t/s |
+| Llama 3.2 1B Q8_0, pp512 | **1183.26 t/s** | 1114.94 t/s | 504.34 t/s |
+| Same, tg128 | **107.26 t/s** | 98.10 t/s | 56.73 t/s |
+| Qwen4 35B A3B UD-IQ1_M, 14 layers of experts on the CPU, pp512 | 12.05 t/s | 12.08 t/s | not run |
+| Same, tg128 | 5.32 t/s | 5.25 t/s | not run |
+| Geekbench 7.1.2 Metal | **23811** ([534961](https://browser.geekbench.com/v7/gpu/534961)) | 1951 ([534265](https://browser.geekbench.com/v7/gpu/534265)) | no score |
+| VRAM read (`polaris-metal-test` read4, 144 groups) | 243.7 GB/s | 244.4 GB/s | 98.7 GB/s |
+| VRAM copy, read + written (copy4) | 210.6 GB/s | 212.0 GB/s | 93.6 GB/s |
+| Window drag, the card drawing the desktop (median of 5) | 228.5 moves/s | 230.7 moves/s | 230.8 moves/s |
 
-- **Settings:** `-ngl 99 -lm none -fa on` with `GGML_METAL_MUL_MM_GCN=1`; `-r 2` for 3B, `-r 3` for 1B, `-fa 0 -r 1` for Qwen4. Windfall 0f03db4 on the RX 580; on the RX 460 bf3a2c6, and ed6dccc for the window drag.
-- **RX 580, 3B, other settings:** without `-fa`, as in ai-benchmarks issue 58, 377.20 / 191.60 / 54.45 / 174.28 t/s in the table's order. Without the GCN kernel, pp512 is 271.84.
+- **Settings:** `-ngl 99 -lm none -fa on` with `GGML_METAL_MUL_MM_GCN=1`; `-r 2` for 3B, `-r 3` for 1B, `-fa 0 -r 1` for Qwen4. On the RX 460, Windfall bf3a2c6, and ed6dccc for the window drag.
+- **RX 580, 3B, other settings:** without `-fa`, as in ai-benchmarks issue 58, pp512 and pp4096 are 409.89 and 201.02 t/s. At 110 W the table's four tests gave 377.20 / 191.60 / 54.45 / 174.28 t/s without `-fa`, and pp512 was 271.84 without the GCN kernel.
 - **Window drag doesn't rank the cards:** both are at the display's 60 Hz. The Pi's own GPU does 237.9 moves/s, also at about 60 fps.
-- **Geekbench Metal:** no validation errors on the RX 580. The RX 460 crashed on a Windfall bug that is now fixed, and hasn't been rerun.
-- **Peaks, by the card's own sensor:** RX 580 111 W and 70 °C (llama.cpp), 84 W and 59 °C (Geekbench); RX 460 51 W and 62 °C (llama.cpp).
+- **Geekbench Metal:** the RX 580's gain comes from Windfall PRs [48](https://github.com/geerlingguy/windfall/pull/48) and [56](https://github.com/geerlingguy/windfall/pull/56), not from the power limit: without them it scored 1936 with no limit. No validation errors on the RX 580. The RX 460 crashed on a Windfall bug that is now fixed, and hasn't been rerun.
+- **Peaks, by the card's own sensor:** RX 580 157 W and 69 °C in 3B (138 W on average), 104 W and 53 °C in Qwen4; at 110 W, 111 W and 70 °C (llama.cpp), 84 W and 59 °C (Geekbench); RX 460 51 W and 62 °C (llama.cpp).
 - **Qwen4:** IQ1_M is much smaller than the Astra's Q4_K_M below, so the two don't compare directly.
 
 Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), on the card at 110 W before its repaste (`m15-17-20261222-024027`, Windfall b7d5fc9) and without a limit after it (`shared-1-20261222-133018`, Windfall 19ae058). The CPU runs are from `m15-17`. The card can't hold the model, so most experts stay in RAM:
