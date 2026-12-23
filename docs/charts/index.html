@@ -45,7 +45,7 @@
 <p class="lede">macOS 27.2.1 on a System76 Thelio Astra (Altra Max M128-30, 3.0 GHz), against the same machine on Linux and
 a few reference computers. Orange bars are macOS. A computer without a result is left out of that chart; the notes say
 why and give each number's source.</p>
-<div class="toolbar"><button type="button" id="all">Download all PNGs (3840×2160)</button> <span id="status" class="note"></span></div>
+<div class="toolbar"><button type="button" id="all">Download all PNGs (3840×2160, zip)</button> <span id="status" class="note"></span></div>
 <div id="charts"></div>
 </main>
 <script>
@@ -221,7 +221,7 @@ why and give each number's source.</p>
     fig.appendChild(grid);
     fig.appendChild(el('p', 'note', c.m.notes));
     var b = el('button', null, 'Download PNG'); b.type = 'button';
-    b.addEventListener('click', function () { save(c); });
+    b.addEventListener('click', function () { png(c).then(save).catch(function (e) { status.textContent = 'Not saved: ' + e.message; }); });
     fig.appendChild(b);
     return fig;
   }
@@ -279,30 +279,81 @@ why and give each number's source.</p>
   // In a claude.ai artifact, downloads go through its downloads capability; opened as a file, through a link.
   var host;  // the downloads namespace (a promise), looked up at the first click
   var status = document.getElementById('status');
-  function save(c) {
-    var name = c.m.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.png';
+  function png(c) {
+    return new Promise(function (done, fail) {
+      draw(c).toBlob(function (blob) { if (blob) done(blob); else fail(new Error('could not draw ' + c.m.title)); }, 'image/png');
+    }).then(function (blob) {
+      return { name: c.m.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.png', blob: blob };
+    });
+  }
+
+  function save(file) {
+    var name = file.name, blob = file.blob;
     if (host === undefined) host = window.claude && window.claude.use ? Promise.resolve(window.claude.use('downloads')).catch(function () { return null; }) : null;
-    return new Promise(function (done) { draw(c).toBlob(done, 'image/png'); }).then(function (blob) {
-      if (!host) {
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob); a.download = name;
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-        return;
-      }
-      return host.then(function (dl) {
-        if (!dl) { status.textContent = 'Downloads are not available in this view.'; return; }
-        return dl.save({ filename: name, data: blob }).then(function () { status.textContent = 'Saved ' + name; },
-          function (e) { status.textContent = name + ': ' + (e && e.code === 'declined' ? 'not saved' : (e && e.message) || 'not saved'); });
+    if (!host) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+      return;
+    }
+    return host.then(function (dl) {
+      if (!dl) { status.textContent = 'Downloads are not available in this view.'; return; }
+      return dl.save({ filename: name, data: blob }).then(function () { status.textContent = 'Saved ' + name; },
+        function (e) { status.textContent = name + ': ' + (e && e.code === 'declined' ? 'not saved' : (e && e.message) || 'not saved'); });
+    });
+  }
+
+  function crc32(bytes) {
+    var crc = -1;
+    for (var i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (var k = 0; k < 8; k++) crc = (crc >>> 1) ^ (0xEDB88320 & -(crc & 1));
+    }
+    return ~crc >>> 0;
+  }
+
+  // A zip of the files, stored without compression (PNGs already are). Names must be ASCII.
+  function zip(files) {
+    var now = new Date(), parts = [], central = [], offset = 0, centralSize = 0;
+    var time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1;
+    var date = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate();
+    // Little-endian fields, given as [size in bytes, value] pairs.
+    function record(fields) {
+      var size = fields.reduce(function (n, f) { return n + f[0]; }, 0), view = new DataView(new ArrayBuffer(size)), at = 0;
+      fields.forEach(function (f) { if (f[0] === 2) view.setUint16(at, f[1], true); else view.setUint32(at, f[1], true); at += f[0]; });
+      return view.buffer;
+    }
+    return Promise.all(files.map(function (f) { return f.blob.arrayBuffer(); })).then(function (buffers) {
+      buffers.forEach(function (buffer, i) {
+        var name = files[i].name, size = buffer.byteLength;
+        var common = [[2, 20], [2, 0], [2, 0], [2, time], [2, date], [4, crc32(new Uint8Array(buffer))], [4, size], [4, size],
+                      [2, name.length], [2, 0]];
+        parts.push(record([[4, 0x04034b50]].concat(common)), name, buffer);
+        central.push(record([[4, 0x02014b50], [2, 20]].concat(common, [[2, 0], [2, 0], [2, 0], [4, 0], [4, offset]])), name);
+        offset += 30 + name.length + size;
+        centralSize += 46 + name.length;
       });
+      var end = record([[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, centralSize], [4, offset], [2, 0]]);
+      return new Blob(parts.concat(central, end), { type: 'application/zip' });
     });
   }
 
   var charts = DATA.map(build).filter(Boolean);
   var root = document.getElementById('charts');
   charts.forEach(function (c) { root.appendChild(render(c)); });
-  document.getElementById('all').addEventListener('click', function () {
-    charts.reduce(function (p, c) { return p.then(function () { return save(c); }); }, Promise.resolve());
+  // One zip, because browsers drop some files when a page starts many downloads at once.
+  var all = document.getElementById('all');
+  all.addEventListener('click', function () {
+    var files = [];
+    all.disabled = true;
+    charts.reduce(function (p, c, i) {
+      return p.then(function () { status.textContent = 'Drawing ' + (i + 1) + ' of ' + charts.length; return png(c); })
+        .then(function (file) { files.push(file); });
+    }, Promise.resolve()).then(function () { return zip(files); }).then(function (blob) {
+      status.textContent = files.length + ' charts in one zip';
+      return save({ name: 'macos-on-ampere-charts.zip', blob: blob });
+    }).catch(function (e) { status.textContent = 'Not saved: ' + e.message; }).then(function () { all.disabled = false; });
   });
 })();
 </script>
