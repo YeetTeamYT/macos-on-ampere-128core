@@ -16,7 +16,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
 4. **More than 32 cores**: 64, the most this kernel can address. Done (M11).
-5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does all but drive its display (M17).
+5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does the same without textures in Metal or power management yet (M17).
 
 ## Why 64 cores?
 
@@ -400,7 +400,7 @@ harness/astra-pack --macos --desktop
 
 Then boot, `install` (which refuses if the card has no recording) and `start` as above.
 
-The RX 6700 XT needs no recording: skip `record` for it. It runs Metal compute, without textures, and draws the desktop, copied to the VGA port (`harness/astra-polaris boot`, then reboot macOS). See [docs/GPUS.md](docs/GPUS.md#rx-6700-xt-navi-22-bring-up).
+The RX 6700 XT needs no recording: skip `record` for it. It runs Metal compute, without textures, and draws the desktop: on its HDMI port with `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, or copied to the VGA port with `harness/astra-polaris boot` alone, from macOS's next boot on. The HDMI monitor must be connected at power-on. See [docs/GPUS.md](docs/GPUS.md#rx-6700-xt-navi-22-bring-up).
 
 llama.cpp runs on the card through `PectinPolaris.bundle` (as root on macOS, after `start`). Building it needs Apple's Command Line Tools, which `softwareupdate` installs without an Apple ID, and cmake:
 
