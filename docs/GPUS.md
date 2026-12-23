@@ -44,6 +44,45 @@ What could still differ from the RX 460, by card:
 | Vega M | Intel Kaby Lake-G's Radeon RX Vega M | `694c` `694e` `694f` | Not a PCIe card |
 | Others | Tonga, Fiji, Vega, RDNA and later; other vendors | | No driver |
 
+## RX 6700 XT (Navi 22): bring-up
+
+In the Astra since 2026-12-22 ([M17](../ROADMAP.md)). Under macOS it runs Metal kernels for any user (`m17-1`, `m17-4`). `polaris-metal-test` passes all its buffer, compute, SIMD-group and large-memory checks and stops at textures, which `pectin-aco` can't compile for this card yet. It also draws the desktop with radeonsi, straight to its HDMI port or copied to VGA: Safari scrolls at 60 fps and window moves run at 57 to 59 (`navi-si-9`, `navi-si-12`). What is missing:
+
+- **No mode setting:** HDMI keeps the mode UEFI set (1920x1080 at 60 Hz here), so the monitor must be connected at power-on. Starting the card's security processor switches that mode off, and `pectin-amdgpu modeset` switches it on again (`navi-si-10`). The loader still gives macOS the BMC's VGA screen, at 1920x1080, when UEFI has one besides the card's; without HDMI the desktop is copied there.
+- **No textures in Metal.** A 35B llama.cpp model with 33 layers' experts on the CPU gave no result in 4.5 minutes at the boot clocks; the card was fine afterwards.
+
+**Power management** runs from boot since `navi-si-14`: the engine goes from 500 to about 2600 MHz under load, with the card's own limits (186 W, 110 °C hotspot) and its fan curve. Shaders run 5 times as fast as at the boot clocks (12.0 against 2.4 TFLOPS) and copies in VRAM 2.6 times (157 against 60 GB/s). Four minutes at full load settled at 185 W, 74 °C, hotspot 99 °C and 1,840 rpm. Idle takes 34 W, because the memory is held at its highest clock (1000 MHz): changing it needs display watermarks we don't compute. `sudo ./pectin-amdgpu clocks` prints all this; `GFX10_INIT_ARGS="--power-limit 150"` or `--no-pm` with `astra-polaris boot` changes it.
+
+The desktop on the card: `harness/astra-polaris build`, `install`, then `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1` (HDMI only; VGA stops changing) or `harness/astra-polaris boot` (VGA only), and a reboot of macOS; `boot-off` goes back to the CPU. Don't switch renderers under a running desktop on this card: WindowServer and the renderer then wait for each other.
+
+With `machines/astra.conf` as committed and `astra-polaris build` run, on macOS: `harness/astra-polaris install`, `harness/astra-polaris start`, then `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test`. No recording is needed.
+
+Under Linux, Windfall's `pectin-amdgpu` (`amdgpu/gfx10.cpp`) posts it, loads its signed firmware and runs a compute shader with 4096 right results of 4096 (`navi22-10`, `-11`, `-12`: seven of seven, each from a bus reset). Nothing made for the RX 580 fits this card: not its tiling recording, its `boot.env`, nor the `GPU_*` values in `machines/astra.conf`.
+
+Under Linux, with nothing else running on the Astra:
+
+```bash
+harness/astra-navi record navi22-1   # PCI state, VBIOS, IP discovery, firmware versions; changes nothing
+harness/astra-navi trace navi22-1    # amdgpu starts the card again after a bus reset, every register access logged
+harness/astra-navi test navi22-1     # our own post, firmware, ring and compute shader, then CPU writes to VRAM
+harness/astra-navi restore navi22-1  # the card back to amdgpu
+```
+
+**It worked if** the `test` log ends with `RESULT: the ring, fence and compute shader tests passed`. If the card hangs Linux, use `harness/astra-power cycle`; the log keeps the last lines.
+
+Before macOS boots with this card in, run `harness/astra-polaris boot-off` for the RX 580's boot job. The boot argument `altra_gpu=0` makes the kext leave the card alone.
+
+What the runs of 2026-12-22 showed:
+
+- The card is 0004:03:00.0. UEFI gives it a 16 GiB VRAM BAR at `0x280000000000`; after a bus reset Linux gives it 256 MiB.
+- The option ROM read through its BAR (121,856 bytes) is not the copy UEFI leaves in ACPI's VFCT table (43,520 bytes), which amdgpu and our tests used. Our parser reads both; the first gives the same clocks under macOS (`m17-1`). UEFI has already posted the card there, so our own posting from it is untested.
+- VMID 0 is enough for the ring, but not for shaders, which need a page table and VMID 1 ([Windfall's notes](../malum/windfall/amdgpu/README.md)). So the kext needs GPU page tables.
+- A reset of the bus above the card stops the PSP and clears the VBIOS's "posted" flag. Linux survived every one.
+- **Linux's amdgpu (7.0.0-48) can't start this card here**: `ring kiq_0.2.1.0 test failed (-110)`. The likely cause is lost CPU writes. amdgpu fills a queue descriptor in write-combined VRAM, reads it back and copies it to registers. The trace shows it writing 0 to `CP_HQD_PERSISTENT_STATE`, which it had just computed as `0x0be05300`. `harness/vram-write-test.c` shows the same without amdgpu: 52,098 of 262,144 dwords wrong after scattered writes through a write-combined mapping, none through a plain one. Not proven by a patched amdgpu. So there is no radeonsi or RADV baseline from Linux for this card.
+- macOS loses writes the same way if it asks for a write-combined mapping (`navi-si-7`, [HARDWARE.md](HARDWARE.md)). radeonsi did; it now uses the plain mapping, like Metal and `pectin-amdgpu`.
+- The kext keeps bus mastering off until it takes over the ring, then turns it on for the 256 MiB DMA window. The card moves 11.6 GB/s each way (`navi-si-3`).
+- Power management without memory clock control leaves the memory at a low clock: copies fell from 60 to 12 GB/s until it was turned on and held at 1000 MHz.
+
 ## After a swap
 
 See the README's steps under "GPUs": `astra-machine`, `astra-polaris record`, `build`, `astra-pack`. When a card passes, add it to the tested table with its run name.

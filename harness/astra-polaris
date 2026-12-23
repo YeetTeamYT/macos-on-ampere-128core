@@ -3,7 +3,8 @@
 # Usage: astra-polaris build|record|install|start|desktop [KEY=VALUE...]|desktop-off|boot [KEY=VALUE...]|boot-off
 #   build    On the Astra's Linux, from Windfall (malum/windfall): pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
 #            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, the desktop renderer
-#            on radeonsi (malum_gpud.macsi) with its tools (si_probe.mac, rec_replay.mac, host_dma.mac, vram_peek.mac),
+#            on radeonsi (malum_gpud.macsi) with its tools (si_probe.mac, rec_replay.mac, host_dma.mac, vram_peek.mac,
+#            vram_store.mac),
 #            and the GPU firmware from Linux's linux-firmware, all into build/polaris. The firmware is AMD's: it stays out of git.
 #   record   On the Astra's Linux, with amdgpu bound: tests radeonsi there (si_probe.linux) and records amdgpu's
 #            replies to its queries into build/polaris/DEVICE-REV.rec (PCI device and revision, e.g. 67ef-cf.rec
@@ -21,7 +22,7 @@
 #   boot     From the next boot on: start the card at boot (local.malum-polaris, after install), its HDMI mode, then
 #            WindowServer's renderer on it, before WindowServer meets any other; llvmpipe's if the card fails. KEY=VALUE
 #            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1; GFX_INIT_ARGS="--power-limit 110"
-#            goes to pectin-amdgpu gfx-init instead. boot-off: llvmpipe at boot again.
+#            goes to pectin-amdgpu gfx-init instead (a Navi card reads GFX10_INIT_ARGS). boot-off: llvmpipe at boot again.
 source "$(dirname "$0")/lib.sh"
 mac="${MACOS_HOST:-root@astra-macos}"
 out="$REPO_DIR/build/polaris"
@@ -38,20 +39,24 @@ case "${1:-}" in
       ZIG=\$HOME/malum-gpu/zig/ziglang/zig WINDFALL_RENDERER_BUILD=\$HOME/polaris-build/renderer malum/windfall/renderer/build.sh zig
       cp polaris-build/renderer/malum_gpud polaris-build/malum_gpud.macsi
       for t in si_probe rec_replay; do cp polaris-build/renderer/\$t polaris-build/\$t.mac; done
-      for t in host_dma vram_peek; do \$HOME/malum-gpu/bin/mac-cc -O2 -std=gnu11 -Wall malum/windfall/radeonsi/test/\$t.c \
+      for t in host_dma vram_peek vram_store; do \$HOME/malum-gpu/bin/mac-cc -O2 -std=gnu11 -Wall -Imalum/windfall/include malum/windfall/radeonsi/test/\$t.c \
         malum/windfall/amdgpu/IOKit.tbd -o polaris-build/\$t.mac; done
       cd polaris-build
       rm -rf PectinPolaris.bundle && cp -a metal/PectinPolaris.bundle metal/polaris-metal-test .
       aco/pectin-aco --builtin fill_buffer -o fill.paco
       aco/pectin-aco --builtin copy_bytes -o copy.paco
+      aco/pectin-aco --builtin fill_buffer --gfx 10 -o fill10.paco
       mkdir -p fw
-      # Both families: pectin-amdgpu picks the prefix from the card's PCI ID.
+      # Every family: pectin-amdgpu picks the prefix from the card's PCI ID. navy_flounder is Navi 22.
       for c in polaris10 polaris11; do for f in rlc pfp ce me mec smc smc_sk k_smc k2_smc; do
         zstd -q -d -f /lib/firmware/amdgpu/\${c}_\$f.bin.zst -o fw/\${c}_\$f.bin
-      done; done"
+      done; done
+      for f in sos smc sdma ce pfp me mec mec2 rlc; do
+        zstd -q -d -f /lib/firmware/amdgpu/navy_flounder_\$f.bin.zst -o fw/navy_flounder_\$f.bin
+      done"
     mkdir -p "$out"
-    rsync -a --checksum "$ASTRA:polaris-build/"{pectin-amdgpu,fill.paco,copy.paco,fw,PectinPolaris.bundle,polaris-metal-test} \
-      "$ASTRA:polaris-build/"{malum_gpud.macsi,si_probe.mac,host_dma.mac,vram_peek.mac,rec_replay.mac} "$out/"
+    rsync -a --checksum "$ASTRA:polaris-build/"{pectin-amdgpu,fill.paco,copy.paco,fill10.paco,fw,PectinPolaris.bundle,polaris-metal-test} \
+      "$ASTRA:polaris-build/"{malum_gpud.macsi,si_probe.mac,host_dma.mac,vram_peek.mac,vram_store.mac,rec_replay.mac} "$out/"
     sha256sum "$out/pectin-amdgpu" "$out"/*.paco
     ;;
   record)
@@ -76,8 +81,10 @@ case "${1:-}" in
     rec="$(ssh "$mac" "ioreg -rc IOPCIDevice -d1 -w0" | awk -F'[<>]' '
       /\+-o/ { v = "" } /"vendor-id"/ { v = $2 } /"device-id"/ { d = substr($2, 3, 2) substr($2, 1, 2) }
       /"revision-id"/ && v == "02100000" { print d "-" substr($2, 1, 2) ".rec"; exit }')"
-    [[ -f "$out/$rec" ]] || { echo "no $out/$rec for this card: run astra-polaris record under Linux first" >&2; exit 1; }
-    cp "$out/$rec" "$out/gpu.rec"
+    # Navi 22 (RX 6700 XT) needs no recording: gfx-init --card describes it.
+    if [[ "$rec" == 73df-* ]]; then rm -f "$out/gpu.rec"
+    elif [[ -f "$out/$rec" ]]; then cp "$out/$rec" "$out/gpu.rec"
+    else echo "no $out/$rec for this card: run astra-polaris record under Linux first" >&2; exit 1; fi
     cp "$REPO_DIR/malum/altra-setup/polaris-boot.sh" "$out/"
     # A new file each time: macOS remembers the signature of the old one. boot.env (astra-polaris boot) stays.
     # shellcheck disable=SC2029  # dir expands locally on purpose.
@@ -123,7 +130,7 @@ PLIST
     echo "from the next boot on llvmpipe draws the desktop until astra-polaris start and desktop"
     ;;
   *)
-    sed -n 3,22p "$0" >&2
+    sed -n 3,23p "$0" >&2
     exit 1
     ;;
 esac

@@ -21,8 +21,10 @@ user="$(cut -d: -f1 "$account")"
 
 tar c -C "$REPO_DIR/build" RavynV3DMetal.bundle | ssh "$mac" 'mkdir -p /Library/GPUBundles && cd /Library/GPUBundles &&
   rm -rf RavynV3DMetal.bundle && tar x && chown -R 0:0 RavynV3DMetal.bundle'
-# A new file each time: macOS remembers the signature of the old one.
-# shellcheck disable=SC2029
+ssh "$mac" 'mkdir -p /usr/local/malum-gpu'
+scp -q "$REPO_DIR"/malum/altra-setup/{iconwarm,warm-shaders}.sh "$mac:/usr/local/malum-gpu/"
+# A new file each time: macOS remembers the signature of the old one. Its shaders are compiled before it replaces the
+# old one, which can take minutes: during a boot, WindowServer would show an unfinished desktop meanwhile.
 # The build's time names llvmpipe's shader cache (see build.sh): keep it, or every install starts cold.
 # shellcheck disable=SC2029  # stamp expands locally on purpose.
 stamp=$(date -u -r "$gpud" +%Y%m%d%H%M.%S)
@@ -32,10 +34,9 @@ stamp=$(date -u -r "$gpud" +%Y%m%d%H%M.%S)
 changed="$(ssh "$mac" "mkdir -p /usr/local/malum-gpu && cat > /usr/local/malum-gpu/new && chmod 755 /usr/local/malum-gpu/new &&
   TZ=UTC touch -t $stamp /usr/local/malum-gpu/new &&
   if cmp -s /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud; then rm /usr/local/malum-gpu/new; echo 0
-  else mv /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud; echo 1; fi" < "$gpud")"
+  else bash /usr/local/malum-gpu/warm-shaders.sh /usr/local/malum-gpu/new >&2; mv /usr/local/malum-gpu/new /usr/local/malum-gpu/malum_gpud; echo 1; fi" < "$gpud")"
 # Apps' renderers run as nobody, with a shader cache of their own.
 ssh "$mac" 'cd /usr/local/malum-gpu && mkdir -p appcache && chown nobody appcache'
-scp -q "$REPO_DIR/malum/altra-setup/iconwarm.sh" "$mac:/usr/local/malum-gpu/iconwarm.sh"
 for job in malum-gpud malum-appgpud malum-iconwarm; do
   # shellcheck disable=SC2029  # job expands locally on purpose.
   ssh "$mac" "p=/Library/LaunchDaemons/local.$job.plist; cat > \$p.new

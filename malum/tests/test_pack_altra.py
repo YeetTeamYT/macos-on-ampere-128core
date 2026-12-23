@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 XLATE = REPO_ROOT / "malum-xlate"
@@ -46,6 +47,77 @@ class TestMachine(unittest.TestCase):
         self.assertEqual((number("malum-usb-ecam"), number("malum-usb-smmu"), number("malum-usb-cfg"),
                           number("malum-usb-id"), number("malum-usb-bar"), number("malum-usb-intid")),
                          (0x27FFF0000000, 0x27FFE0000000, 4 << 20, 0x30421B21, 0x11300000, 148))
+
+
+    def test_ethernet_is_optional(self) -> None:
+        """Addresses here are made up: the Astra's come from astra-machine."""
+        bare = {k: v for k, v in pa.MACHINE.items() if not k.startswith("ETH")}
+        with mock.patch.dict(pa.MACHINE, bare, clear=True):
+            self.assertFalse([n for n, _ in pa.machine_properties() if n.startswith("malum-eth")])
+        eth = {"ETH": "0003:05:00.0", "ETH_ID": "0x15338086", "ETH_ECAM": "0x1000", "ETH_SMMU": "0x2000",
+               "ETH_BAR_PA": "0x3000", "ETH_INTID": "150", "ETH_BRIDGES": "0003:00:05.0,0003:02:01.0"}
+        with mock.patch.dict(pa.MACHINE, eth):
+            props = dict(pa.machine_properties())
+        self.assertEqual([struct.unpack("<Q", props["malum-eth-" + n])[0] for n in
+                          ("ecam", "smmu", "cfg", "id", "bar", "intid")],
+                         [0x1000, 0x2000, 5 << 20, 0x15338086, 0x3000, 150])
+        self.assertEqual(struct.unpack("<2Q", props["malum-eth-bridges"]), (5 << 15, 2 << 20 | 1 << 15))
+
+    def test_bridges_above_a_device(self) -> None:
+        import machine_conf
+        path = "/sys/devices/pci0003:00/0003:00:05.0/0003:05:00.0"
+        with mock.patch("os.path.realpath", return_value=path):
+            self.assertEqual(machine_conf.bridges_above("x"), ["0003:00:05.0"])
+
+    def test_bar_is_firmwares_not_linuxs(self) -> None:
+        import machine_conf
+        other = "kernel: pci 0003:04:00.0: BAR 0 [mem 0x11300000-0x11307fff 64bit]\n"
+        moved = "kernel: pci 0003:05:00.0: BAR 0 [mem 0x11500000-0x1157ffff]: assigned\n"
+        first = "kernel: pci 0003:05:00.0: BAR 0 [mem 0x11200000-0x1127ffff]\n"
+        self.assertEqual(machine_conf.firmware_bar0("0003:05:00.0", other + first + moved), 0x11200000)
+        with self.assertRaisesRegex(SystemExit, "no line with the BAR 0 UEFI gave 0003:05:00.0"):
+            machine_conf.firmware_bar0("0003:05:00.0", other + moved)
+
+    @staticmethod
+    def aml(op: bytes, body: bytes) -> bytes:
+        """An AML object with a PkgLength."""
+        if len(body) < 0x3F:
+            return op + bytes([len(body) + 1]) + body
+        n = len(body) + 2
+        return op + bytes([0x40 | n & 0xF, n >> 4]) + body
+
+    def host_bridge(self, seg: int, first: int, source: bytes = b"\0") -> bytes:
+        """A made-up host bridge: devices 1 and 2, each with INTA to INTD on four interrupts from `first`."""
+        entry = lambda dev, pin: self.aml(b"\x12", b"\x04\x0c\xff\xff" + bytes([dev, 0]) +
+                                          (bytes([pin]) if pin < 2 else bytes([0x0A, pin])) + source +
+                                          b"\x0b" + struct.pack("<H", first + pin))
+        prt = self.aml(b"\x12", b"\x08" + b"".join(entry(d, p) for d in (1, 2) for p in range(4)))
+        return self.aml(b"\x5b\x82", b"PCI0\x08_SEG\x0a" + bytes([seg]) + b"\x08_PRT" + prt)
+
+    def test_interrupt_routes_from_prt(self) -> None:
+        import machine_conf as mc
+        dsdt = b"DSDT junk" + self.host_bridge(2, 600) + self.host_bridge(3, 700)
+        self.assertEqual(mc.interrupt_routes(dsdt, 3), {(d, p): 700 + p for d in (1, 2) for p in range(4)})
+        self.assertEqual(mc.interrupt_routes(dsdt, 2)[2, 1], 601)
+        with self.assertRaisesRegex(SystemExit, "no _PRT package for PCI segment 5"):
+            mc.interrupt_routes(dsdt, 5)
+        with self.assertRaisesRegex(SystemExit, "not a plain interrupt number"):
+            mc.interrupt_routes(self.host_bridge(3, 700, b"LNKA"), 3)
+
+    def test_spare_interrupt(self) -> None:
+        import machine_conf as mc
+        routes = {(d, p): 700 + p for d in (1, 2) for p in range(4)}
+        self.assertEqual(mc.spare_intid(routes, {(1, 0), (2, 0)}, set()), 701)
+        self.assertEqual(mc.spare_intid(routes, {(1, 0), (2, 1)}, {702}), 703)
+        with self.assertRaisesRegex(SystemExit, "no spare interrupt line"):
+            mc.spare_intid(routes, {(1, 0), (2, 1)}, {702, 703})
+
+    def test_pin_turns_at_each_bridge(self) -> None:
+        import machine_conf as mc
+        config = mock.mock_open(read_data=bytes(61) + b"\x01" + bytes(2))
+        with mock.patch.object(mc, "pci", side_effect=lambda b: b), mock.patch("builtins.open", config), \
+                mock.patch.object(mc, "bridges_above", return_value=["0003:00:04.0", "0003:05:01.0"]):
+            self.assertEqual(mc.root_pin("0003:06:02.0"), (4, 3))
 
 
 class TestKernelPatches(unittest.TestCase):
@@ -245,15 +317,18 @@ class TestStub(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             src, obj = Path(td) / "t.c", Path(td) / "t.o"
             checks = [("struct malum_payload", "segments", pa.HEADER.size),
-                      ("struct malum_payload", "board_cntfrq_hz", pa.HEADER.size - 32),
-                      ("struct malum_payload", "video_pa", pa.HEADER.size - 24),
-                      ("struct malum_payload", "gpu_dma_pa", pa.HEADER.size - 16),
-                      ("struct malum_payload", "gpu_dma_size", pa.HEADER.size - 8),
+                      ("struct malum_payload", "board_cntfrq_hz", pa.HEADER.size - 48),
+                      ("struct malum_payload", "video_pa", pa.HEADER.size - 40),
+                      ("struct malum_payload", "gpu_dma_pa", pa.HEADER.size - 32),
+                      ("struct malum_payload", "gpu_dma_size", pa.HEADER.size - 24),
+                      ("struct malum_payload", "gpu_vram_pa", pa.HEADER.size - 16),
+                      ("struct malum_payload", "gpu_vram_size", pa.HEADER.size - 8),
                       ("struct malum_handoff", "gicr_size", len(pa.build_handoff()) - 8)]
             src.write_text('#include "malum_handoff.h"\n' + "".join(
                 f"_Static_assert(__builtin_offsetof({t}, {m}) == {o}, \"{m}\");\n" for t, m, o in checks)
                 + f"_Static_assert(sizeof(struct malum_payload) == {pa.HEADER_SIZE}, \"size\");\n"
                 + f"_Static_assert(MALUM_PAYLOAD_MAGIC == {pa.PAYLOAD_MAGIC}ULL, \"magic\");\n"
+                + f"_Static_assert(MALUM_FORMAT_VERSION == {pa.FORMAT_VERSION}, \"version\");\n"
                 + f"_Static_assert(MALUM_HANDOFF_MAGIC == {pa.HANDOFF_MAGIC}ULL, \"magic\");\n")
             subprocess.run(["aarch64-linux-gnu-gcc", "-ffreestanding", "-I", str(XLATE), "-c", str(src),
                             "-o", str(obj)], check=True)
@@ -286,11 +361,29 @@ class TestStub(unittest.TestCase):
         pa.add_usb_bridge(dt, 4 * pa.MSI_SIZE)
         ranges = struct.unpack("<6Q", dt.get(arm_io, "ranges"))
         self.assertEqual(ranges[1], 4 * pa.MSI_SIZE)
-        self.assertEqual(ranges[4], pa.USB_BAR_PA)
+        self.assertEqual(ranges[4], pa.bridge_window()[0])
         self.assertEqual(len(dt.get(arm_io + "/gic", "reg")), 48)  # the third entry is the MSI frame
         _, pci, cpu, size = struct.unpack("<I3Q", dt.get(arm_io + "/pcie", "ranges"))
-        self.assertEqual((pci, cpu, size), (pa.USB_BAR_PA, ranges[3], ranges[5]))
+        self.assertEqual((pci, cpu, size), (ranges[4], ranges[3], ranges[5]))
         self.assertEqual(dt.get(arm_io + "/pcie", "device-interrupt-parent"), b"gic!")
+
+    def test_window_with_the_i210(self) -> None:
+        with mock.patch.dict(pa.MACHINE, {k: v for k, v in pa.MACHINE.items() if k != "ETH"}, clear=True):
+            self.assertEqual(pa.bridge_window(), (pa.USB_BAR_PA, 0x100000))
+        below, above = pa.USB_BAR_PA - 0x100000, pa.USB_BAR_PA + 0x100000
+        eth = {"ETH": "0003:05:00.0", "ETH_BAR_PA": hex(below), "ETH_INTID": "150"}
+        for bar, base in ((below, below), (above, pa.USB_BAR_PA)):
+            with mock.patch.dict(pa.MACHINE, eth | {"ETH_BAR_PA": hex(bar)}):
+                self.assertEqual(pa.bridge_window(), (base, 0x200000))
+        for bar in (below - 0x100000, below + 0x80000, pa.USB_BAR_PA):
+            with mock.patch.dict(pa.MACHINE, eth | {"ETH_BAR_PA": hex(bar)}):
+                self.assertRaises(SystemExit, pa.bridge_window)
+        with mock.patch.dict(pa.MACHINE, eth | {"ETH_INTID": pa.MACHINE["USB_INTID"]}), \
+                self.assertRaisesRegex(SystemExit, "share an interrupt"):
+            pa.bridge_window()
+        bare = {k: v for k, v in (pa.MACHINE | eth).items() if k != "ETH_INTID"}
+        with mock.patch.dict(pa.MACHINE, bare, clear=True), self.assertRaisesRegex(SystemExit, "ETH_INTID"):
+            pa.bridge_window()
 
     def test_watch_build(self) -> None:
         with tempfile.TemporaryDirectory() as td:

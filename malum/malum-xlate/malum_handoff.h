@@ -9,7 +9,7 @@
 
 #define MALUM_PAYLOAD_MAGIC 0x444c59504d4c414dULL /* "MALMPYLD" */
 #define MALUM_HANDOFF_MAGIC 0x46444e484d4c414dULL /* "MALMHNDF" */
-#define MALUM_FORMAT_VERSION 5u
+#define MALUM_FORMAT_VERSION 6u
 #define MALUM_MAX_SEGMENTS 8u
 
 struct malum_segment {
@@ -39,6 +39,8 @@ struct malum_payload {
     uint64_t video_pa; /* struct malum_video for the loader to fill in if UEFI has a screen */
     uint64_t gpu_dma_pa; /* RAM the PCIe GPU may write, which must be free when UEFI exits; size 0: none */
     uint64_t gpu_dma_size;
+    uint64_t gpu_vram_pa; /* the PCIe GPU's memory: a screen in it is the card's; size 0: no GPU */
+    uint64_t gpu_vram_size;
     struct malum_segment segments[MALUM_MAX_SEGMENTS];
 };
 
@@ -64,7 +66,7 @@ struct malum_handoff {
     uint64_t gicr_size;
 };
 
-_Static_assert(sizeof(struct malum_payload) == 328, "payload header layout");
+_Static_assert(sizeof(struct malum_payload) == 344, "payload header layout");
 _Static_assert(sizeof(struct malum_handoff) == 64, "handoff layout");
 
 #endif

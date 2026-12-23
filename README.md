@@ -1,10 +1,14 @@
 # macOS on Ampere
 
+<p align="center">
+  <img src="docs/images/macos-on-ampere.jpg" alt="System76 Thelio Astra desktop with an Apple logo on its front panel" width="600">
+</p>
+
 Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), built on [Project Malum](https://github.com/Cam396/ProjectMalum) (macOS 27 on Raspberry Pi 5).
 
-**Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
+**Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, the built-in Intel I210 Ethernet port, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
 
-**GPU acceleration** works on AMD Polaris-era cards. On the RX 460, WindowServer draws the desktop on the card through Mesa's radeonsi and shows it on the card's HDMI port at 57 fps. Apps get a Metal compute device, and llama.cpp runs on it. The RX 470/480/570/580/590 and RX 560 should work too; [docs/GPUS.md](docs/GPUS.md) lists what is tested. Next: a smooth 60 fps desktop, the RX 580 (M14) and fast llama.cpp (M15). See [ROADMAP.md](ROADMAP.md).
+**GPU acceleration** works on AMD Polaris cards and on the first RDNA2 card, the RX 6700 XT. On the RX 460, WindowServer draws the desktop on the card through Mesa's radeonsi and shows it on the card's HDMI port at 57 fps. Apps get a Metal compute device, and llama.cpp runs on it. The RX 470/480/570/580/590 and RX 560 should work too; [docs/GPUS.md](docs/GPUS.md) lists what is tested. The RX 6700 XT (M17) draws the desktop on its own HDMI port at 60 fps and runs Metal compute, without Metal textures or power management yet. Other RX 6000 cards are untested; [Windfall's README](https://github.com/geerlingguy/windfall#compatibility) lists them. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
@@ -12,7 +16,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
 4. **More than 32 cores**: 64, the most this kernel can address. Done (M11).
-5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Mostly done on the RX 460 (M13); the RX 580 and llama.cpp next (M14, M15).
+5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does the same without textures in Metal yet (M17).
 
 ## Why 64 cores?
 
@@ -59,18 +63,18 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 
 From a fresh Linux install to the macOS desktop, by hand. Each step says where to run it: **on the Astra** (its Linux) or **on your computer**, which can be any Linux computer on the same network. If you use Claude Code, see also [docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md); nothing here needs it.
 
-The scripts and boots below have all run on the Astra, but nobody has followed this page from a fresh install yet, and a few of its one-line commands are new ([ROADMAP.md](ROADMAP.md#setup-guide-without-ai-tools-docs-in-parallel-with-the-milestones)). Times come from the [bring-up log](docs/BRINGUP-LOG.md); steps without one haven't been timed.
+The scripts and boots below have all run on the Astra, but nobody has followed this page from a fresh install yet, and a few of its one-line commands are new. If a step fails, please open an issue. Times come from the [bring-up log](docs/BRINGUP-LOG.md); steps without one haven't been timed.
 
 ### What you need
 
 - **The machine:** An Ampere Altra or Altra Max with UEFI, Secure Boot off. Only the Thelio Astra has been tested; [docs/HARDWARE.md](docs/HARDWARE.md#another-ampere-system-m10) lists what another one must have. macOS gets 256 GiB of RAM unless you pass `--ram=GIB` to `astra-pack` (8 or more).
 - **A drive for Linux:** With Ubuntu 26.04 for arm64. It builds everything, holds the loader and is the way back after a failed boot. The macOS image alone is 25.6 GB and gets unpacked beside it; allow 100 GB.
 - **A second NVMe for macOS:** 500 GB or more (the partitions take 415 GiB). **The scripts erase all of it.** One drive for both won't do: `astra-install` writes a new partition table, the setup expects fixed partition numbers, and the scripts refuse a drive that Linux uses.
-- **A USB network adapter:** With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. There is none for the Astra's own Ethernet ports. SSH, and so the desktop setup, needs it.
+- **A USB network adapter:** With the ASIX AX88179 chip (`0b95:1790`), the only one this repo has a macOS driver for. SSH, and so the desktop setup, needs it. The board's I210 port works too, with Apple's driver, but the first setup was only done over this adapter: see [Built-in Intel I210 Ethernet port](#built-in-intel-i210-ethernet-port). There is no driver for its Broadcom ports.
 - **A serial console and power control:** The Astra's BMC does both. For other ways, see [Without this BMC](#without-this-bmc).
 - **Your computer:** Linux, on the same network as the Astra and its BMC. It must be a second computer, because the Astra reboots during the steps. Ours is a Raspberry Pi 5. A Mac hasn't been tried; see [Your computer](#your-computer).
 - **The macOS restore image:** `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25.6 GB, from Apple (step 5). No other version works: the patches are addresses in this kernel.
-- **A GPU (optional):** An AMD Polaris 10 or 11 card with HDMI; [docs/GPUS.md](docs/GPUS.md) lists them. Without one, the CPU draws the desktop on the BMC's VGA.
+- **A GPU (optional):** An AMD Polaris 10 or 11 card with HDMI, or an RX 6700 XT; [docs/GPUS.md](docs/GPUS.md) lists them. Without one, the CPU draws the desktop on the BMC's VGA.
 
 ### 1. Prepare Linux on the Astra
 
@@ -360,7 +364,7 @@ Run `astra-desktop` again whenever the Metal plug-in or the renderer changes: ma
 
 Safari runs JavaScript with JavaScriptCore's JIT: Malum's EL1 shim emulates the instructions it uses that the Neoverse N1 lacks. Older images had a `local.malum-nojit` login agent and a locked reopen list instead; `astra-desktop` removes both. OpenGL uses Apple's software renderer, because Apple's OpenGL-on-Metal layer rejects our Metal device.
 
-Apps get Metal too: `astra-desktop` also installs `local.malum-appgpud`, which starts one renderer per app, running as `nobody`, and logs to `/var/log/malum_appgpud.log`. Every app gets a Metal device unless `/Library/GPUBundles/malum-apps` exists; then only the programs named in it do, one name per line or separated by spaces (for example `iconservicesagent Finder Dock`). Apps left out draw nothing where CoreAnimation renders in their own process, such as Activity Monitor's process list, so use it only for debugging. An app's renderer compiles the shaders of new draws on eight helper threads before drawing, and keeps them in `/usr/local/malum-gpu/appcache`. With that cache empty, many app icons take longer than RenderBox waits (5 s), and icon services keeps a grid placeholder for them. So `astra-desktop` also installs `local.malum-iconwarm`. Once per renderer build, after the login, it draws every app's icon until no new shaders appear (a few minutes), then draws each app's icon once more on its own (the Apps icon alone takes longer than 5 s among the others), clears the Dock's own icon cache, and has icon services and the Dock draw them again. It logs to `/var/log/malum_iconwarm.log`. To draw the icons again by hand, run this as root on macOS:
+Apps get Metal too: `astra-desktop` also installs `local.malum-appgpud`, which starts one renderer per app, running as `nobody`, and logs to `/var/log/malum_appgpud.log`. Every app gets a Metal device unless `/Library/GPUBundles/malum-apps` exists; then only the programs named in it do, one name per line or separated by spaces (for example `iconservicesagent Finder Dock`). Apps left out draw nothing where CoreAnimation renders in their own process, such as Activity Monitor's process list, so use it only for debugging. A new build of the desktop's renderer gets its shaders before it is installed: `astra-desktop` compiles those for every kind of draw seen on this Mac so far, about 20 s. An app's renderer compiles the shaders of new draws on eight helper threads before drawing, and keeps them in `/usr/local/malum-gpu/appcache`. With that cache empty, many app icons take longer than RenderBox waits (5 s), and icon services keeps a grid placeholder for them. So `astra-desktop` also installs `local.malum-iconwarm`. Once per renderer build, after the login, it draws every app's icon until no new shaders appear (a few minutes), then draws each app's icon once more on its own (the Apps icon alone takes longer than 5 s among the others), clears the Dock's own icon cache, and has icon services and the Dock draw them again. It logs to `/var/log/malum_iconwarm.log`. To draw the icons again by hand, run this as root on macOS:
 
 ```bash
 rm -rf "$(sudo -u astra getconf DARWIN_USER_CACHE_DIR)com.apple.iconservices" /Library/Caches/com.apple.iconservices.store
@@ -369,7 +373,7 @@ killall -9 iconservicesd; killall -9 iconservicesagent
 
 ### GPUs
 
-With a GPU in the machine config, macOS lists the card (System Information shows "AMD Radeon RX 460 Graphics" for the RX 460) and the kext publishes pectin's `PectinPolarisAccelerator` for it. The boot argument `altra_gpu=0` leaves the card alone. The Astra's UEFI doesn't post the card, so it needs pectin's tools once per boot. `astra-polaris build` makes them on the Astra's Linux, and `install` and `start` put them on macOS and run them ([Setup, step 10](#10-a-gpu-optional)).
+With a GPU in the machine config, macOS lists the card (System Information shows "AMD Radeon RX 460 Graphics" for the RX 460) and the kext publishes pectin's `PectinPolarisAccelerator` for it. The boot argument `altra_gpu=0` leaves the card alone. The Astra's UEFI doesn't post the Polaris cards, so it needs pectin's tools once per boot. `astra-polaris build` makes them on the Astra's Linux, and `install` and `start` put them on macOS and run them ([Setup, step 10](#10-a-gpu-optional)).
 
 `start` runs `pectin-amdgpu post` (the VBIOS's ASIC_Init) and `gfx-init` (firmware through the SMU, then the GFX ring for the kernel), leaving the memory clock to power management. For steady benchmark numbers, hold it at its top level until the next boot with `pectin-amdgpu clocks --mclk-level max`: short jobs otherwise finish before the clock rises. After that any user can run Metal kernels compiled by `pectin-aco` on the card, for example `/usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer`. Metal apps reach the card through pectin's `PectinPolaris.bundle`, a compute-only Metal device that `install` puts in `/Library/GPUBundles`: `MTLCopyAllDevices` lists it once `start` has run, as `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test --system` shows (blits, then compute kernels compiled from Metal source by Apple's front end and `pectin-aco`'s compiler). It is headless and removable, so it is never the default device, and WindowServer gets none: WindowServer and the VGA output still use Malum's renderer. Apple's own programs load the bundle only from a payload packed after it was built, because `astra-pack` puts its CDHashes in the trust cache; rebuild the payload whenever you rebuild the bundle.
 
@@ -396,6 +400,8 @@ harness/astra-pack --macos --desktop
 
 Then boot, `install` (which refuses if the card has no recording) and `start` as above.
 
+The RX 6700 XT needs no recording: skip `record` for it. It runs Metal compute, without textures, and draws the desktop: on its HDMI port with `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, or copied to the VGA port with `harness/astra-polaris boot` alone, from macOS's next boot on. The HDMI monitor must be connected at power-on. See [docs/GPUS.md](docs/GPUS.md#rx-6700-xt-navi-22-bring-up).
+
 llama.cpp runs on the card through `PectinPolaris.bundle` (as root on macOS, after `start`). Building it needs Apple's Command Line Tools, which `softwareupdate` installs without an Apple ID, and cmake:
 
 ```bash
@@ -412,6 +418,25 @@ GGML_METAL_MUL_MM_GCN=1 \
 ```
 
 `GGML_METAL_SIMDGROUP_MM=1` turns on the matrix-matrix kernels, about 5× faster on prompts, and `GGML_METAL_MUL_MM_GCN=1` a faster multiply written for these cards. [docs/BENCHMARKS.md](docs/BENCHMARKS.md#gpu-rx-580-against-rx-460) compares the RX 580 with the Altra's CPU.
+
+## Built-in Intel I210 Ethernet port
+
+macOS can use the Astra's own 1 Gb/s port (Intel I210) instead of the USB adapter, or beside it. Apple's driver runs it, and macOS sees it as a normal Ethernet adapter. It is off until the machine config names the port; `machines/astra.conf` in this repo does.
+
+1. In the Astra's Linux, find the port. Ours is `0003:05:00.0`:
+
+   ```bash
+   lspci -Dnn | grep 8086:1533
+   ```
+2. On your computer, add that address to step 3's command, after the GPU (`''` without one), then build and boot the payload as before:
+
+   ```bash
+   harness/astra-machine astra 51IF300SFQH1 0003:04:00.0 0004:01:00.0 0003:05:00.0
+   ```
+
+**It worked if** System Settings > Network lists "Ethernet Adapter (en1)" with an address, or `ssh root@astra-macos ipconfig getifaddr en1` prints one. That address differs from the USB adapter's, so change `HostName` in `~/.ssh/config` if you unplug the adapter.
+
+It received 30 GB at 117 MB/s without an error, where the USB adapter has to stay at 20 MB/s for large downloads. Sending reaches the same speed, but only 70 to 95 MB/s when a program writes in small pieces. It has had two clean boots, and it recovers by itself when the cable is pulled and put back. The boot argument `altra_i210=0` hides the port. How it works and what was tested: [docs/I210.md](docs/I210.md).
 
 ## Test loop
 

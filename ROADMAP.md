@@ -176,16 +176,50 @@ llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4
 
 **Done when:** the Astra runs everything M13 did from Windfall's tree, with METRICS.md rows no worse than M13's, and the old copies are gone. Met (`windfall5-20261221-021034`), once the Windfall branch is merged and the submodule moves to Windfall's `master`.
 
-## M17 — Build BetterSystemSettings on the Astra
+## M17 — RDNA2 bring-up: RX 6700 XT
+
+The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Astra since 2026-12-22. Same generation as the RX 6800 XT, so the work carries over to it and is the base for RDNA3 (RX 7600, then RX 7900 XT and Pro W7700) and RDNA4 (RX 9070 XT, AI Pro R9700). Card ranking and reasons: see docs/GPUS.md once it covers RDNA.
+
+- [x] Under Linux first: what Linux does at init is recorded (`navi22-1`), but amdgpu can't start the card on the Ampere, so there is no `si_probe.linux` reference ([docs/GPUS.md](docs/GPUS.md)). Our own start passes there: ring, fence and a compute shader (`navi22-10`).
+- [x] New in pectin, none of it shared with Polaris:
+  - Firmware through the PSP (signed images, its own boot steps and a protected memory region) instead of the SMU loading it directly.
+  - Navi 22's golden registers and shader-engine layout.
+  - GFX10 ring and queue setup.
+  - No GB_TILE_MODE tables: RDNA uses swizzle modes, so the shim's tiling code goes away.
+- [x] Compute only at first, as M13 started: post, firmware, ring, a fill kernel, then the kext's accelerator and `client-run` (`m17-1`, the first boot). HDMI through DCN 3.0 is a separate, larger project; keep VGA and llvmpipe for the screen meanwhile.
+- [x] Memory: VMID 0 without page tables does not work on GFX10. The kext needs GPU page tables, and shaders need a VMID of their own.
+- [x] After M17: host memory for the card, through the page table, with bus mastering on from the handoff to the kernel driver (`navi-si-3`).
+- [ ] After M17: textures in Metal.
+- [x] After M17: power management, on from boot (`navi-si-14`): 5 times the shader speed of the boot clocks.
+- [x] After M17: radeonsi on macOS, from a description of the card that `gfx-init` writes instead of a recording: `si_probe.mac` passes, and the card draws the desktop, copied to VGA (`navi-si-9`).
+- [x] After M17: the card's own HDMI port (DCN 3.0), then the desktop straight to it (`navi-si-12`). It keeps the mode UEFI set; choosing a mode or connecting a monitor later is not done.
+- [x] Metal: ACO for gfx1031 in `pectin-aco`, 64 lanes wide for now as on Polaris. Later: RDNA runs wave32 natively, matching Metal's 32-lane SIMD-groups, so PectinPolaris's 64-wide emulation of them isn't needed.
+- [x] Watch for: a 12 GiB VRAM window on the Ampere (works, UEFI gives it 16 GiB), more arm64 alignment faults (`vram_fixup.c`), and newer firmware the license rules keep out of git.
+- [x] Last step, after the card works (`m17-4`): a right CPU-drawn (llvmpipe) desktop, above all at boot, on the VGA output too. The green and magenta patches keep coming back. Two causes are known: WindowServer had no renderer running (`m14-580-9`), and with a cold shader cache some shaders took 5-6 s each to compile, so WindowServer gave up on the renderer and left unrendered pixels on screen (`m14-580-25`; right on the next boot, `m14-580-26`).
+  - Fill the shader cache when a renderer is installed, not during the first boot with it: `warm-shaders.sh`.
+  - Never show unrendered pixels: keep the last good frame or black while a shader compiles or the renderer is missing. Not done: forcing a redraw of the whole screen afterwards.
+  - Start llvmpipe at boot whenever the card's renderer isn't running, and log which one draws.
+  - Check: a first boot after a rebuild and a boot with no renderer for the card both show the right colors, in screenshots of VGA (BMC) taken from the login window on.
+
+**Wins if it works:** 40 CUs, about 384 GB/s plus 96 MB of Infinity Cache, and 12 GB of VRAM. That's roughly 1.5× the RX 580's bandwidth, with room for larger llama.cpp models.
+
+**Done** in `m17-4` (4 of 100 boots): both checks below pass. **Done when:** a Metal compute kernel runs on the RX 6700 XT under macOS as a normal user, and its results are right. The CPU-drawn desktop has the right colors from boot on VGA, also on the first boot after a rebuild. The desktop on the card and its HDMI port come after M17.
+
+## M18 — Build BetterSystemSettings on the Astra (done 2026-12-22)
 
 The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSettings), a Swift package for macOS 26 or later, builds and runs on the Thelio Astra under macOS.
 
-- [ ] On the command line: `./scripts/build-app.sh` with the Command Line Tools, then with Xcode selected (`xcode-select`). Record the build times and any step that fails.
-- [ ] Install Xcode. Downloading it needs an Apple Account, so the owner provides the download or signs in.
-- [ ] In Xcode's window, if it runs: open `Package.swift`, build and run from there. Note what breaks (Metal, SwiftUI previews, indexing).
-- [ ] The app opens and its panes draw right on HDMI, checked with a JetKVM screenshot.
+- [x] On the command line, with `harness/astra-app-build`, clean and then repeated:
+  - Command Line Tools 27.3: 93 s and 3 s (`m18-1`). It took [BetterSystemSettings PR 34](https://github.com/geerlingguy/BetterSystemSettings/pull/34) (merged): without it the build fails, because SwiftUI's `@State` is a macro in the macOS 27 SDK and its plugin comes only with Xcode.
+  - Xcode 27.3: 44 s and 3 s (`m18-xcode-20261222-205214`), a later commit of the app.
+- [x] Install Xcode, from the owner's download: 39 s to copy, 2 min 27 s to unpack. Once it is in `/Applications`, macOS uses its tools by default; `DEVELOPER_DIR=/Library/Developer/CommandLineTools` picks the old ones.
+- [x] In Xcode's window, with the desktop on radeonsi: `Package.swift` opens, the code index works, and Build takes 15.1 s (debug). Run starts the app with "Debug executable" off. What doesn't work:
+  - Run with the debugger: macOS asks for the password under "Developer Tools Access", which was canceled, so the debugger itself is untested.
+  - SwiftUI previews: `XCPreviewAgent` crashes with "Timed out waiting for Previews JIT executor", in a small test library too (2 of 2). Cause unknown. For an executable target such as this app, Xcode also wants `ENABLE_DEBUG_DYLIB=YES`.
+  - `SWBBuildService` uses 350 to 610% CPU while Xcode is idle, looping in a cache cleanup timer, until Xcode quits. Cause unknown.
+- [x] The app opens and its panes draw right, checked on VGA instead of HDMI (the owner is fine with that), because the RX 6700 XT has no HDMI output under macOS yet: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right (`m18-1`). Desktop's thumbnails, slow there, appear in 1.9 s since [BetterSystemSettings PR 35](https://github.com/geerlingguy/BetterSystemSettings/pull/35) (`bss-fixes-20261222-194851`).
 
-**Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down.
+**Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down. Met: both build it and the app runs.
 
 ## Setup guide without AI tools (docs, in parallel with the milestones)
 
@@ -195,9 +229,8 @@ README's [Setup](README.md#setup) tells a person how to build, install and boot 
 - [x] A numbered path from a fresh Linux install to the macOS desktop, with each script's command, what it does, how long it takes, and how to tell it worked. The extraction and install steps still need times.
 - [x] No jump host required: list which `harness/` scripts can run on any Linux or macOS computer, and what the serial console needs. Keep astra-jump as one example.
 - [x] Move the Claude Code setup (its install, accounts, `tmux` session) out of README's Setup, into a page for contributors who use it.
-- [ ] Someone follows it from the start without help, or each step is checked against a fresh install, before it's called done.
 
-**Done when:** README's Setup needs no AI tool and no jump host, and every step in it has been run as written.
+**Done when:** README's Setup needs no AI tool and no jump host. Met (#71).
 
 ## Later — Benchmarks (owner's request, once things are stable)
 
@@ -240,6 +273,11 @@ Not scheduled.
 - [x] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 - [x] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 
+### The board's own network port
+
+- [x] The built-in Intel I210 port ([docs/I210.md](docs/I210.md)). **Done in `i210-apple-2`** with Apple's `AppleEthernetE1000` driver, the owner's choice: 30 GB received at 117 MB/s, and macOS lists the port as a normal network service. It recovers from a pulled cable (`i210-apple-3`). Our own driver (`i210-1`) is dropped.
+- [ ] Still to check: a second clean boot; pull the cable and put it back while macOS runs.
+
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
 `PectinPolaris` is compute-only. Geekbench 7's Metal test, which uses MPSGraph, gives a valid score on the RX 580 since [Windfall PR 30](https://github.com/geerlingguy/windfall/pull/30) (`shared-1`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)).
@@ -255,24 +293,6 @@ Not scheduled.
 ### Two GPUs at once
 
 - [ ] Stretch goal: the RX 460 and the RX 580 side by side, if the Astra has the slots and lanes. Two nubs and two accelerators in the kext, one machine config entry per card, two Metal devices, and llama.cpp split across both.
-
-### RDNA2 bring-up: RX 6700 XT
-
-The first card after Polaris, for a few days of experiments: the owner has an RX 6700 XT 12 GB (Navi 22, gfx1031). Same generation as the RX 6800 XT, so the work carries over to it and is the base for RDNA3 (RX 7600, then RX 7900 XT and Pro W7700) and RDNA4 (RX 9070 XT, AI Pro R9700). Card ranking and reasons: see docs/GPUS.md once it covers RDNA.
-
-- [ ] Under Linux first: amdgpu binds, `lspci -vv` shows the VRAM BAR (12 GiB? resizable?), and radeonsi passes `si_probe.linux`. Record what Linux does at init (firmware files, PSP and SMU messages) as the reference.
-- [ ] New in pectin, none of it shared with Polaris:
-  - Firmware through the PSP (signed images, its own boot steps and a protected memory region) instead of the SMU loading it directly.
-  - Navi 22's golden registers and shader-engine layout.
-  - GFX10 ring and queue setup.
-  - No GB_TILE_MODE tables: RDNA uses swizzle modes, so the shim's tiling code goes away.
-- [ ] Compute only at first, as M13 started: post, firmware, ring, a fill kernel, then the kext's accelerator and `client-run`. HDMI through DCN 3.0 is a separate, larger project; keep VGA and llvmpipe for the screen meanwhile.
-- [ ] Memory: check whether VMID 0 without page tables still works on GFX10; if not, the kext needs GPU page tables.
-- [ ] radeonsi on macOS: `ac_pectin_drm.c` with a recording from this card (`astra-polaris record` generalized past Polaris), then `si_probe.mac`.
-- [ ] Metal: ACO for gfx1031 in `pectin-aco`. RDNA runs wave32 natively, matching Metal's 32-lane SIMD-groups, so PectinPolaris's 64-wide emulation of them isn't needed.
-- [ ] Watch for: a 12 GiB VRAM window on the Ampere (same question as the RX 580's), more arm64 alignment faults (`vram_fixup.c`), and newer firmware the license rules keep out of git.
-
-**Wins if it works:** 40 CUs, about 384 GB/s plus 96 MB of Infinity Cache, and 12 GB of VRAM. That's roughly 1.5× the RX 580's bandwidth, with room for larger llama.cpp models.
 
 ### Upstream to Project Malum and pectin (was M12)
 

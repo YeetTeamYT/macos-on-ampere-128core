@@ -101,6 +101,27 @@ def config_offset(bdf: str) -> int:
     return bus << 20 | dev << 15 | fn << 12
 
 
+# XNU asks for one physical range per segment of packet buffers and does not check that it covers the segment. An IOMMU
+# would make it contiguous; without one, a segment must be a single page, or the card writes into other memory.
+I210_ARGS = " skmem_drv_buf_seg_size=16384"
+
+
+def bridge_window() -> tuple[int, int]:
+    """The emulated PCI bridge's memory window: the USB controller's 1 MiB, and the I210's next to it if the
+    machine config has that port. The two fill it, so macOS has no room to move either."""
+    if "ETH" not in MACHINE:
+        return USB_BAR_PA, USB_BAR_SIZE
+    if "ETH_INTID" not in MACHINE:
+        raise SystemExit("the machine config has the I210 but no ETH_INTID: run astra-machine again")
+    if MACHINE["ETH_INTID"] == MACHINE["USB_INTID"]:
+        raise SystemExit("the I210 and the USB controller share an interrupt, which the kext raises by hand for each")
+    eth = int(MACHINE["ETH_BAR_PA"], 0)
+    if eth % USB_BAR_SIZE or abs(eth - USB_BAR_PA) != USB_BAR_SIZE:
+        raise SystemExit(f"the I210's BAR at {eth:#x} is not next to the USB controller's at {USB_BAR_PA:#x}: "
+                         "run astra-machine without the network port")
+    return min(eth, USB_BAR_PA), 2 * USB_BAR_SIZE
+
+
 def machine_properties() -> list[tuple[str, bytes]]:
     """What the Altra kext drivers read from /chosen (altra_machine.hpp)."""
     u64 = lambda key: struct.pack("<Q", int(MACHINE[key], 0))
@@ -120,13 +141,18 @@ def machine_properties() -> list[tuple[str, bytes]]:
           ("malum-gpu-rom", u64("GPU_ROM_PA")), ("malum-gpu-rom-size", u64("GPU_ROM_SIZE"))]
          if "GPU" in MACHINE else []) \
       + ([("malum-gpu-smmu", u64("GPU_SMMU")), ("malum-gpu-dma", u64("GPU_DMA_PA")),
-          ("malum-gpu-dma-size", u64("GPU_DMA_SIZE"))] if "GPU_DMA_PA" in MACHINE else [])
+          ("malum-gpu-dma-size", u64("GPU_DMA_SIZE"))] if "GPU_DMA_PA" in MACHINE else []) \
+      + ([("malum-eth-ecam", u64("ETH_ECAM")), ("malum-eth-smmu", u64("ETH_SMMU")), ("malum-eth-cfg", off("ETH")),
+          ("malum-eth-id", u64("ETH_ID")), ("malum-eth-bar", u64("ETH_BAR_PA")),
+          ("malum-eth-intid", struct.pack("<Q", int(MACHINE["ETH_INTID"]))),
+          ("malum-eth-bridges", b"".join(struct.pack("<Q", config_offset(b)) for b in MACHINE["ETH_BRIDGES"].split(",")))]
+         if "ETH" in MACHINE else [])
 
 PAYLOAD_MAGIC = 0x444C59504D4C414D
 HANDOFF_MAGIC = 0x46444E484D4C414D
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 MAX_SEGMENTS = 8
-HEADER = struct.Struct("<QII15Q")
+HEADER = struct.Struct("<QII17Q")
 SEGMENT = struct.Struct("<3Q")
 HEADER_SIZE = HEADER.size + MAX_SEGMENTS * SEGMENT.size
 ALIGN = 4096
@@ -298,16 +324,17 @@ def add_cpu_nodes(dt: DeviceTree, cpus: int) -> None:
 
 
 def add_usb_bridge(dt: DeviceTree, msi_frame_pa: int) -> None:
-    """Make the stock PCI bridge node lead to the USB controller. The kext emulates its config space."""
+    """Make the stock PCI bridge node lead to the USB controller and the I210. The kext emulates its config space."""
     arm_io = "/device-tree/arm-io"
     pcie = arm_io + "/pcie"
+    window_pa, window_size = bridge_window()
     if msi_frame_pa % MSI_SIZE:
         raise ValueError(f"MSI frame at {msi_frame_pa:#x} is not page-aligned")
     dt.set(arm_io, "ranges", dt.get(arm_io, "ranges") + struct.pack(
-        "<6Q", MSI_IO_OFFSET, msi_frame_pa, MSI_SIZE, USB_IO_OFFSET, USB_BAR_PA, USB_BAR_SIZE))
+        "<6Q", MSI_IO_OFFSET, msi_frame_pa, MSI_SIZE, USB_IO_OFFSET, window_pa, window_size))
     dt.set(arm_io + "/gic", "reg", dt.get(arm_io + "/gic", "reg") + struct.pack("<QQ", MSI_IO_OFFSET, 0x1000))
     dt.set(pcie, "reg", struct.pack("<QQ", MSI_IO_OFFSET, 0x1000))  # config space; never read through this
-    dt.set(pcie, "ranges", struct.pack("<I3Q", 0x02000000, USB_BAR_PA, USB_IO_OFFSET, USB_BAR_SIZE))
+    dt.set(pcie, "ranges", struct.pack("<I3Q", 0x02000000, window_pa, USB_IO_OFFSET, window_size))
     dt.set(pcie, "bus-range", struct.pack("<II", 0, 8))
     dt.set(pcie, "dev-range", struct.pack("<II", 0, 0xFF))
     dt.set_u32(pcie, "msi-frame-index", 2)
@@ -435,7 +462,8 @@ def pack_payload(segments: list[tuple[int, bytes]], rd_size: int = 0, mem_size: 
     header = HEADER.pack(PAYLOAD_MAGIC, FORMAT_VERSION, len(segments), REGION_PA, region_size, clean_size,
                          EL2_PA, HANDOFF_PA, UART_PA, GICD_PA, GICR_PA, GICR_SIZE, BOOT_FRAME, BOOT_MPIDR,
                          CNTFRQ_HZ, BA_PA + BA_VIDEO, int(MACHINE.get("GPU_DMA_PA", "0"), 0),
-                         int(MACHINE.get("GPU_DMA_SIZE", "0"), 0))
+                         int(MACHINE.get("GPU_DMA_SIZE", "0"), 0), int(MACHINE.get("GPU_VRAM_PA", "0"), 0),
+                         int(MACHINE.get("GPU_VRAM_SIZE", "0"), 0))
     table, body = bytearray(), bytearray()
     for pa, data in segments:
         body += bytes(-len(body) % ALIGN)
@@ -494,6 +522,7 @@ def main() -> None:
     dt = build_devicetree(args.devicetree.read_bytes(), len(tc), len(rd), root_uuid, args.cpus, mem_size,
                           0 if args.no_usb else KC_PA + frame_va - VMA2_VIRT_BASE, args.desktop)
     extra_args = args.extra_args + (" altra_desktop=1" if args.desktop else "")
+    extra_args += I210_ARGS if "ETH" in MACHINE and not args.no_usb else ""
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
