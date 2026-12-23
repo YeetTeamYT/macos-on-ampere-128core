@@ -124,18 +124,23 @@ uint32_t g_blob_head = 0u;
 uint32_t g_blob_tail = 0u;
 
 #if TARGET_ALTRA
-/* What the card's monitor lists, once pectin-amdgpu has read it. g_out stays the VGA's; the desktop has g_screen's size. */
+/* What the card's monitor lists, once pectin-amdgpu has read it. g_out stays the VGA's; g_screen is the mode macOS picked,
+ * and g_frame the size it draws, which is smaller when it wants the display to enlarge it. */
 constexpr uint32_t kMaxModes = 32u;
 Mode g_modes[kMaxModes]{};
 uint32_t g_mode_count = 0u;
-uint32_t g_screen_w = 0u, g_screen_h = 0u;
+uint32_t g_screen_w = 0u, g_screen_h = 0u, g_frame_w = 0u, g_frame_h = 0u;
 char g_monitor_name[14]{};
 volatile uint32_t g_wanted = 0u, g_wanted_serial = 0u;
 #define SCREEN_W g_screen_w
 #define SCREEN_H g_screen_h
+#define FRAME_W g_frame_w
+#define FRAME_H g_frame_h
 #else
 #define SCREEN_W g_out.width
 #define SCREEN_H g_out.height
+#define FRAME_W g_out.width
+#define FRAME_H g_out.height
 #endif
 
 uint8_t *g_half_lut =
@@ -374,7 +379,7 @@ inline uint32_t blend_premul(uint32_t src, uint32_t dst) noexcept {
 }
 
 #if TARGET_ALTRA
-inline bool scaled() noexcept { return g_screen_w != g_out.width || g_screen_h != g_out.height; }
+inline bool scaled() noexcept { return g_frame_w != g_out.width || g_frame_h != g_out.height; }
 
 inline uint32_t average(uint32_t a, uint32_t b) noexcept {
     return (a & b) + (((a ^ b) & 0xfefefefeu) >> 1);
@@ -402,7 +407,7 @@ inline uint32_t pixel(const Mapped &l0, uint32_t x, uint32_t y) noexcept {
  * the mean of four, which is exact at half the size. */
 void compose_scaled(uint8_t *fb, uint32_t y0, uint32_t y1) noexcept {
     const Mapped *l0 = g_l0;
-    const uint32_t sw = g_screen_w, sh = g_screen_h, vw = g_out.width, vh = g_out.height;
+    const uint32_t sw = g_frame_w, sh = g_frame_h, vw = g_out.width, vh = g_out.height;
     if (!sw || !sh) return;
     const bool wide = static_cast<uint64_t>(sw) * vh >= static_cast<uint64_t>(sh) * vw;
     const uint32_t w = wide ? vw : umax(static_cast<uint32_t>(static_cast<uint64_t>(sw) * vh / sh), 1u);
@@ -651,8 +656,8 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     const int64_t sx0 = static_cast<int64_t>(x) + ox, sy0 = static_cast<int64_t>(y) + oy;
     const int64_t sx1 = sx0 + w, sy1 = sy0 + h;
     const int64_t cx0 = sx0 < 0 ? 0 : sx0, cy0 = sy0 < 0 ? 0 : sy0;
-    const int64_t cx1 = sx1 > SCREEN_W ? SCREEN_W : sx1;
-    const int64_t cy1 = sy1 > SCREEN_H ? SCREEN_H : sy1;
+    const int64_t cx1 = sx1 > FRAME_W ? FRAME_W : sx1;
+    const int64_t cy1 = sy1 > FRAME_H ? FRAME_H : sy1;
     if (cx0 >= cx1 || cy0 >= cy1) return;
     g_cur.screen = Rect{static_cast<uint32_t>(cx0), static_cast<uint32_t>(cy0), static_cast<uint32_t>(cx1),
                         static_cast<uint32_t>(cy1)};
@@ -727,6 +732,12 @@ void program_swap(void *self, void *req) noexcept {
         if (IOSurface *s = at<IOSurface *>(req, off::kLayer0Surface)) {
             set_layer0(s);
             full = true;
+#if TARGET_ALTRA
+            if (g_mode_count && g_l0) {
+                g_frame_w = g_l0->width;
+                g_frame_h = g_l0->height;
+            }
+#endif
         }
     }
     if (updates & 2u) {
@@ -909,8 +920,8 @@ IOReturn mfb_set_digital_out_mode(void *self, uint32_t color_id, uint32_t timing
         if (index >= g_mode_count || color_id != kColorId) return kIOReturnUnsupported;
         const Mode &m = g_modes[index];
         kpi_IOLockLock(g_out.lock); /* against the VGA's copy */
-        g_screen_w = m.width;
-        g_screen_h = m.height;
+        g_screen_w = g_frame_w = m.width;
+        g_screen_h = g_frame_h = m.height;
         g_cur.screen = Rect{};
         g_vga_stale = true;
         kpi_IOLockUnlock(g_out.lock);
@@ -1420,10 +1431,12 @@ void set_modes(const uint8_t *edid, const Mode *modes, uint32_t count) noexcept 
          static_cast<uint32_t>(mode));
 }
 
-uint32_t wanted_mode(uint32_t &index) noexcept {
+uint32_t wanted_mode(uint32_t &index, uint32_t &w, uint32_t &h) noexcept {
     const uint32_t serial = g_wanted_serial;
     __asm__ volatile("dmb ish" ::: "memory");
     index = g_wanted;
+    w = g_frame_w;
+    h = g_frame_h;
     return serial;
 }
 #endif
@@ -1432,8 +1445,8 @@ IOService *start(IOService *provider, const Scanout &scanout) noexcept {
     if (g_self || !provider || !scanout.pixels || !scanout.width || !scanout.height) return nullptr;
     g_out = scanout;
 #if TARGET_ALTRA
-    g_screen_w = g_out.width;
-    g_screen_h = g_out.height;
+    g_screen_w = g_frame_w = g_out.width;
+    g_screen_h = g_frame_h = g_out.height;
 #endif
     g_provider = provider;
     g_has_edid = scanout.edid != nullptr;

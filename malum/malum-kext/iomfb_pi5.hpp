@@ -50,8 +50,8 @@ struct Mode {
 };
 /* A monitor was connected to the card: macOS sees a new display with these modes, the preferred one first. */
 void set_modes(const uint8_t *edid, const Mode *modes, uint32_t count) noexcept;
-/* The mode macOS picked last; the result changes with each pick, 0 before the first. */
-uint32_t wanted_mode(uint32_t &index) noexcept;
+/* The mode macOS picked last, and the size of the frames it draws; the result changes with each pick, 0 before the first. */
+uint32_t wanted_mode(uint32_t &index, uint32_t &w, uint32_t &h) noexcept;
 #endif
 
 } // namespace malum::display::iomfb

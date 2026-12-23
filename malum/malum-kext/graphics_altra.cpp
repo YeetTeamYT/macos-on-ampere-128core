@@ -221,8 +221,8 @@ void altra::display::modes(const wf_display &d) noexcept {
     ::malum::display::iomfb::set_modes(d.edid, list, d.count);
 }
 
-uint32_t altra::display::wanted(uint32_t &index) noexcept {
-    return ::malum::display::iomfb::wanted_mode(index);
+uint32_t altra::display::wanted(uint32_t &index, uint32_t &w, uint32_t &h) noexcept {
+    return ::malum::display::iomfb::wanted_mode(index, w, h);
 }
 
 /* The pipe starts without a cursor in its new mode. */

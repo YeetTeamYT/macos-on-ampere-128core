@@ -16,8 +16,8 @@ void cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t 
 bool cursor_stale() noexcept;
 // With the copy off: show the scanout buffer of the framebuffer just swapped in (its MalumScanoutSlot tag).
 void flip(uint32_t slot) noexcept;
-// Windfall's DISPLAY: the modes of a monitor connected to the card, macOS's pick, and that the card shows it.
+// Windfall's DISPLAY: the modes of a monitor connected to the card, macOS's pick with the size of its frames, and that the card shows it.
 void modes(const wf_display &d) noexcept;
-uint32_t wanted(uint32_t &index) noexcept;
+uint32_t wanted(uint32_t &index, uint32_t &w, uint32_t &h) noexcept;
 void shown() noexcept;
 } // namespace altra::display
