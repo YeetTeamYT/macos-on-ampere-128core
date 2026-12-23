@@ -6,7 +6,10 @@
 <key>ProgramArguments</key><array><string>/usr/local/malum-gpu/malum_gpud</string><string>--apps</string></array>
 <key>EnvironmentVariables</key><dict><key>RWA_SOFTWARE</key><string>1</string><key>LP_NUM_THREADS</key><string>16</string>
 <key>GALLIVM_PERF</key><string>nopt</string>
-<key>MESA_SHADER_CACHE_DIR</key><string>/usr/local/malum-gpu/appcache</string></dict>
+<key>MESA_SHADER_CACHE_DIR</key><string>/usr/local/malum-gpu/appcache</string>
+<!-- apps draw on the card if it has started (else with the settings above); each takes 32 MiB of it at a time -->
+<key>MALUM_APP_CARD</key><string>/usr/local/malum-gpu/polaris/malum_gpud.macsi</string>
+<key>MALUM_APP_CARD_ENV</key><string>MESA_SHADER_CACHE_DIR=/usr/local/malum-gpu/appcache-si,AC_PECTIN_STEP_MB=32,AC_PECTIN_GTT_STEP_MB=4,AC_PECTIN_GTT_MB=128</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 <key>StandardOutPath</key><string>/var/log/malum_appgpud.log</string><key>StandardErrorPath</key><string>/var/log/malum_appgpud.log</string>
 </dict></plist>

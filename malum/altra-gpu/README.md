@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Software GPU
 
-Runs Metal shaders on the CPU. It draws for every app, and draws the desktop on machines without a supported GPU or when the card doesn't start. With a card, WindowServer uses [Windfall's renderer](../windfall/renderer/) on radeonsi instead, which `harness/astra-polaris build` makes.
+Runs Metal shaders on the CPU: for the desktop and apps on machines without a supported GPU, or when the card doesn't start or has no memory left. With a card, WindowServer and apps use [Windfall's renderer](../windfall/renderer/) on radeonsi instead, which `harness/astra-polaris build` makes. For apps, `local.malum-appgpud.plist` names it (`MALUM_APP_CARD`).
 
 ```text
 WindowServer or app → Metal plug-in (MalumAltraMetal.m) → malum_gpud → AIR to NIR → Mesa llvmpipe → LLVM

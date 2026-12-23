@@ -5,11 +5,13 @@
 # icon services keeps the grid placeholder it drew instead, and with a cold shader cache many icons take longer.
 set -u
 dir=/usr/local/malum-gpu
-cache=$dir/appcache/mesa_shader_cache
 stamp=$dir/iconwarm.stamp
 log() { echo "$(date '+%F %T') $*"; }
 
-build=$(shasum -a 256 "$dir/malum_gpud" | cut -d' ' -f1)
+# apps' renderer on the card, where there is one
+card=$dir/polaris/malum_gpud.macsi
+[ -f "$card" ] || card=
+build=$(cat "$dir/malum_gpud" ${card:+"$card"} | shasum -a 256 | cut -d' ' -f1)
 [ "$(cat "$stamp" 2>/dev/null)" = "$build" ] && { log "icons already drawn with this renderer"; exit 0; }
 
 # icon services and the Dock belong to the person logged in at the screen
@@ -51,7 +53,7 @@ forget() {
   sleep 3
 }
 
-files() { find "$cache" -type f 2>/dev/null | wc -l | tr -d ' '; }
+files() { find "$dir"/appcache*/mesa_shader_cache -type f 2>/dev/null | wc -l | tr -d ' '; }
 was=-1
 for pass in 1 2 3 4 5 6 7 8; do
   before=$(files)
