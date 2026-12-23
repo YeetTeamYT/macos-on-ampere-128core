@@ -22,7 +22,7 @@
 #   boot     From the next boot on: start the card at boot (local.malum-polaris, after install), its HDMI mode, then
 #            WindowServer's renderer on it, before WindowServer meets any other; llvmpipe's if the card fails. KEY=VALUE
 #            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1; GFX_INIT_ARGS="--power-limit 110"
-#            goes to pectin-amdgpu gfx-init instead. boot-off: llvmpipe at boot again.
+#            goes to pectin-amdgpu gfx-init instead (a Navi card reads GFX10_INIT_ARGS). boot-off: llvmpipe at boot again.
 source "$(dirname "$0")/lib.sh"
 mac="${MACOS_HOST:-root@astra-macos}"
 out="$REPO_DIR/build/polaris"
@@ -81,7 +81,7 @@ case "${1:-}" in
     rec="$(ssh "$mac" "ioreg -rc IOPCIDevice -d1 -w0" | awk -F'[<>]' '
       /\+-o/ { v = "" } /"vendor-id"/ { v = $2 } /"device-id"/ { d = substr($2, 3, 2) substr($2, 1, 2) }
       /"revision-id"/ && v == "02100000" { print d "-" substr($2, 1, 2) ".rec"; exit }')"
-    # No renderer runs on Navi 22 (RX 6700 XT) yet, so it needs no recording.
+    # Navi 22 (RX 6700 XT) needs no recording: gfx-init --card describes it.
     if [[ "$rec" == 73df-* ]]; then rm -f "$out/gpu.rec"
     elif [[ -f "$out/$rec" ]]; then cp "$out/$rec" "$out/gpu.rec"
     else echo "no $out/$rec for this card: run astra-polaris record under Linux first" >&2; exit 1; fi

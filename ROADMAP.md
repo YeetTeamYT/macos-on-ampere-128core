@@ -189,9 +189,10 @@ The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Ast
 - [x] Compute only at first, as M13 started: post, firmware, ring, a fill kernel, then the kext's accelerator and `client-run` (`m17-1`, the first boot). HDMI through DCN 3.0 is a separate, larger project; keep VGA and llvmpipe for the screen meanwhile.
 - [x] Memory: VMID 0 without page tables does not work on GFX10. The kext needs GPU page tables, and shaders need a VMID of their own.
 - [x] After M17: host memory for the card, through the page table, with bus mastering on from the handoff to the kernel driver (`navi-si-3`).
-- [ ] After M17: textures in Metal, and power management, without which it stays at its boot clocks.
+- [ ] After M17: textures in Metal.
+- [x] After M17: power management, on from boot (`navi-si-14`): 5 times the shader speed of the boot clocks.
 - [x] After M17: radeonsi on macOS, from a description of the card that `gfx-init` writes instead of a recording: `si_probe.mac` passes, and the card draws the desktop, copied to VGA (`navi-si-9`).
-- [ ] After M17: the card's own HDMI port (DCN 3.0), then the desktop straight to it.
+- [x] After M17: the card's own HDMI port (DCN 3.0), then the desktop straight to it (`navi-si-12`). It keeps the mode UEFI set; choosing a mode or connecting a monitor later is not done.
 - [x] Metal: ACO for gfx1031 in `pectin-aco`, 64 lanes wide for now as on Polaris. Later: RDNA runs wave32 natively, matching Metal's 32-lane SIMD-groups, so PectinPolaris's 64-wide emulation of them isn't needed.
 - [x] Watch for: a 12 GiB VRAM window on the Ampere (works, UEFI gives it 16 GiB), more arm64 alignment faults (`vram_fixup.c`), and newer firmware the license rules keep out of git.
 - [x] Last step, after the card works (`m17-4`): a right CPU-drawn (llvmpipe) desktop, above all at boot, on the VGA output too. The green and magenta patches keep coming back. Two causes are known: WindowServer had no renderer running (`m14-580-9`), and with a cold shader cache some shaders took 5-6 s each to compile, so WindowServer gave up on the renderer and left unrendered pixels on screen (`m14-580-25`; right on the next boot, `m14-580-26`).
