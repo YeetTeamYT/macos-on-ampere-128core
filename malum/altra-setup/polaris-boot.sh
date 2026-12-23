@@ -71,11 +71,15 @@ hdmi=1 own=()
 [ $navi = 0 ] || grep -q 'DCSURF_PRI_VIEWPORT_DIMENSION *04380780' /var/log/malum_polaris_display.log || own=(--own-mode)
 ./pectin-amdgpu ${own[@]+"${own[@]}"} modeset --hdmi --fw fw > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
 grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
-./pectin-amdgpu mirror-off | tail -1
+./pectin-amdgpu mirror-off | tee /var/log/malum_polaris_mirror.log
+step=$(sed -n 's/.*buffers are \([0-9]*\) MiB apart/\1/p' /var/log/malum_polaris_mirror.log)
 # KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
 env=()
 while read -r kv; do
   [[ $hdmi = 0 && $kv = MALUM_GPU_SCANOUT* ]] || env+=("$kv") # without a mode, WindowServer's own copy is all there is
 done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null | grep -Ev '^GFX(10)?_INIT_ARGS=')
+[ -z "$step" ] || env+=("MALUM_GPU_SCANOUT_STEP=$step")
 renderer ${env[@]+"${env[@]}"} || fallback "the card's renderer did not start"
 log "WindowServer's renderer runs on the card: ${env[*]-}"
+# From here on: macOS offers the monitor's own modes (System Settings > Displays), and the card shows the one it picks
+[ $navi = 0 ] || exec ./pectin-amdgpu --fw fw display-watch >> /var/log/malum_polaris_modes.log 2>&1
