@@ -56,7 +56,7 @@ In `rosetta-si18` the x86_64 clock was compared four times, 60 seconds each, wit
 
 ## Turning Rosetta on and off
 
-Rosetta stays off by default, by the owner's choice: its four files wait in `/var/root/rosetta-off`, and `astra-pack` keeps the EL2 gate closed. To use it, boot a payload packed with `MALUM_EL2_ROSETTA_AIDR=1`, then run on macOS, as root:
+Rosetta stays off by default: its four files wait in `/var/root/rosetta-off`, and `astra-pack` keeps the EL2 gate closed. To use it, boot a payload packed with `MALUM_EL2_ROSETTA_AIDR=1`, then run on macOS, as root:
 
 ```bash
 scp malum/altra-setup/rosetta.sh root@astra-macos:/var/root/   # once, from your computer
