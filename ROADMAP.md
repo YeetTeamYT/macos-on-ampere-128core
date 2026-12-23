@@ -216,9 +216,9 @@ The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSe
   - Run with the debugger: macOS asks for the password under "Developer Tools Access", which was canceled, so the debugger itself is untested.
   - SwiftUI previews: `XCPreviewAgent` crashes with "Timed out waiting for Previews JIT executor", in a small test library too (2 of 2). Cause unknown. For an executable target such as this app, Xcode also wants `ENABLE_DEBUG_DYLIB=YES`.
   - `SWBBuildService` uses 350 to 610% CPU while Xcode is idle, looping in a cache cleanup timer, until Xcode quits. Cause unknown.
-- [ ] The app opens and its panes draw right on HDMI, checked with a JetKVM screenshot. Checked on VGA instead, because the RX 6700 XT has no HDMI output under macOS yet: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right (`m18-1`). Desktop's thumbnails, slow there, appear in 1.9 s since [BetterSystemSettings PR 35](https://github.com/geerlingguy/BetterSystemSettings/pull/35) (`bss-fixes-20261222-194851`).
+- [x] The app opens and its panes draw right, checked on VGA instead of HDMI (the owner is fine with that), because the RX 6700 XT has no HDMI output under macOS yet: the icon grid and the Dock, Sound, General, Displays, Network and Desktop panes come out right (`m18-1`). Desktop's thumbnails, slow there, appear in 1.9 s since [BetterSystemSettings PR 35](https://github.com/geerlingguy/BetterSystemSettings/pull/35) (`bss-fixes-20261222-194851`).
 
-**Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down. Met: both build it and the app runs. The HDMI check waits for a display output on the RX 6700 XT.
+**Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down. Met: both build it and the app runs.
 
 ## Setup guide without AI tools (docs, in parallel with the milestones)
 
