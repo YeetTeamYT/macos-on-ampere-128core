@@ -26,7 +26,7 @@ for s in "$@"; do case $s in
       echo "== text $m gcn $g"
       GGML_METAL_MUL_MM_GCN=${g/cpu/0} limit ./build/bin/llama-completion -m $m -n 24 "${a[@]}" --temp 0 --no-warmup -no-cnv \
         -p "The history of the Raspberry Pi began when a small group of engineers and academics at the University of Cambridge noticed that fewer students were applying to study computer science, and that those who did apply knew less about how computers work than students of the decade before. They decided to" \
-        2>"/var/root/m15/$l-text.err" </dev/null; echo " rc $?"; done; done ;;
+        2>"/var/root/m15/$l-$m-$g.err" </dev/null; echo " rc $?"; done; done ;;
   small) for g in 0 1; do for m in $M1 $M3; do bench $g $m -t 8 -p 512 -n 0 -r 3; bench $g $m -t 8 -p 0 -n 128 -r 3; done; done ;;
   long) bench 1 $M3 -t 8 -p 512,4096 -n 128 -pg 4096,128 -r 3 ;;
   qwen:*) bench 1 $Q -ncmoe "${s#*:}" -t 24 --repack 0 -lm none -nopo 1 -p 512 -n 128 -r 2 ;;
