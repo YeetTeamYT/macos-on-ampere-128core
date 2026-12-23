@@ -22,7 +22,9 @@ move() { # FROM TO
   done
   sync; state
 }
-[ -d "$A" ] && [ -d "$(dirname "$B")" ] || { echo "ROSETTA-STATE: UNKNOWN, no $A or $(dirname "$B"): is the Data volume mounted?"; exit 1; }
+if [ ! -d "$A" ] || [ ! -d "$(dirname "$B")" ]; then
+  echo "ROSETTA-STATE: UNKNOWN, no $A or $(dirname "$B"): is the Data volume mounted?"; exit 1
+fi
 mkdir -p "$B"
 case ${1:-status} in
   status) state ;;

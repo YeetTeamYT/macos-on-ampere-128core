@@ -1,8 +1,12 @@
 # Rosetta 2 on the Altra
 
-x86_64 programs run, with correct clocks and timers (`shared-2`). Two things were in the way: 40-bit addresses with 4 KB pages, and Rosetta's assumption of a 24 MHz system counter; the Altra's runs at 25 MHz.
+x86_64 programs run, with correct clocks and timers (`shared-2`), and so does an x86_64 app with a window (`rosetta-si18`). Two things were in the way: 40-bit addresses with 4 KB pages, and Rosetta's assumption of a 24 MHz system counter; the Altra's runs at 25 MHz.
 
-Tested so far: small command line programs. No x86_64 app with a window, and no long run.
+Tested so far:
+
+- **Command line programs:** 10 minutes of `sort`, `perl`, `gzip`, `bzip2`, `openssl`, `awk` and process starts, five loads at once: 399 passes, every result equal to arm64's (`rosetta-si18`).
+- **One app with a window:** KeePassXC 2.8.0, which has only x86_64 code. It ran translated, drew its window, took clicks and typing, and quit. It was started once.
+- **Not tested:** TextEdit, because macOS 27.2.1 has no x86_64 code in it; a run longer than 10 minutes; an app that needs Metal, since our Metal plug-ins have no x86_64 code. macOS started its own Installer app as arm64e although x86_64 was asked for, so that says nothing about Rosetta.
 
 ## What was wrong: 40-bit addresses with 4 KB pages
 
@@ -47,6 +51,8 @@ The files are on read-only, signed volumes, so `--rosetta-timebase` changes them
 - **Cost:** 48 ns for each 16 KB page that is checked, measured in a macOS program. At 24 MHz nothing is changed.
 
 A macOS update moves the offsets. If the runtime's change is missing, programs stop with the assertion above; if only the shared cache's are, clocks run 4.2% fast. `clocks-x86_64 60` against another machine's clock shows that.
+
+In `rosetta-si18` the x86_64 clock was compared four times, 60 seconds each, with the Raspberry Pi's clock: +0.077%, +0.084% and +0.062% under load, +0.033% without. These are upper limits, not a measured drift: the outside time (60.02 to 60.05 s) includes starting the program and the ssh connection's delays, so it is always a little long. The test allows 0.3% under load and 0.1% without, enough to find the 4.2% error, but not to judge the clock more finely.
 
 ## Turning Rosetta on and off
 
