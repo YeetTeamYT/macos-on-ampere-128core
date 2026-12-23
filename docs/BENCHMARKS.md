@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D), 1951 (RX 580, 110 W, [534265](https://browser.geekbench.com/v7/gpu/534265)) | crashed (RX 460) | **4682** (RX 580, no power limit), **76968** (RX 6700 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `bench-6700xt-20261223-0348` ([535426](https://browser.geekbench.com/v7/gpu/535426)) |
+| Geekbench 7.1.2 Metal | 219 (V3D), 23811 (RX 580, [534961](https://browser.geekbench.com/v7/gpu/534961)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)) |
 
 ### Same machine under Linux
 
@@ -118,7 +118,7 @@ In a 24-token test the 3B model's text was sensible with either kernel but not i
 
 Both cards on the Pi 5, later on 2026-12-22, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The RX 580 was capped at 110 W and 1100 MHz, unlike the Astra's runs without a limit; the RX 460 had no added limit:
 
-| Test | RX 580, 110 W | RX 460 |
+| Test | RX 580, 110 W unless noted | RX 460 |
 |---|---|---|
 | Llama 3.2 3B Instruct Q4_K_M, pp512 | **369.44 t/s** | 191.13 t/s |
 | Same, pp4096 | **190.21 t/s** | 88.06 t/s |
@@ -129,6 +129,7 @@ Both cards on the Pi 5, later on 2026-12-22, from the same project (card in an e
 | Qwen4 35B A3B UD-IQ1_M, 14 layers of experts on the CPU, pp512 | 12.08 t/s | not run |
 | Same, tg128 | 5.25 t/s | not run |
 | Geekbench 7.1.2 Metal | 1951 | no score |
+| Same, 2026-12-23, with [Windfall PR 56](https://github.com/geerlingguy/windfall/pull/56) (6746943); the PR doesn't say if the cap was still set | **23811** ([534961](https://browser.geekbench.com/v7/gpu/534961)) | not rerun |
 | VRAM read (`polaris-metal-test` read4, 144 groups) | **244.4 GB/s** | 98.7 GB/s |
 | VRAM copy, read + written (copy4) | **212.0 GB/s** | 93.6 GB/s |
 | Window drag, the card drawing the desktop (median of 5) | 230.7 moves/s | 230.8 moves/s |
