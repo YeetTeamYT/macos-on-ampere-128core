@@ -3,6 +3,7 @@
 // graphics_altra.cpp's side of the RX 460's screen, for Windfall's accelerator (hosts/malum glue) and iomfb_pi5.cpp.
 
 #include <stdint.h>
+struct wf_display;
 
 namespace altra::display {
 // Also copies the Astra's screen to `width` x `height` pixels at CPU physical address `phys`, `pitch` bytes per row,
@@ -15,4 +16,8 @@ void cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint32_t h, int32_t 
 bool cursor_stale() noexcept;
 // With the copy off: show the scanout buffer of the framebuffer just swapped in (its MalumScanoutSlot tag).
 void flip(uint32_t slot) noexcept;
+// Windfall's DISPLAY: the modes of a monitor connected to the card, macOS's pick, and that the card shows it.
+void modes(const wf_display &d) noexcept;
+uint32_t wanted(uint32_t &index) noexcept;
+void shown() noexcept;
 } // namespace altra::display

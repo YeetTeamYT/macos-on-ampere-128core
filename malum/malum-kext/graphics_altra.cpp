@@ -7,6 +7,7 @@
 #include "iomfb_pi5.hpp"
 #include "kext_lock_altra.hpp"
 #include "display_altra.hpp"
+#include "windfall_abi.h"
 #include "windfall_accel.hpp"
 #include "vma2_kpi.hpp"
 
@@ -206,6 +207,28 @@ void altra::display::cursor(const uint8_t *px, uint32_t stride, uint32_t w, uint
 void altra::display::flip(uint32_t slot) noexcept {
     const Mirror *m = g_mirror;
     if (m && !m->fb) windfall::flip(m->ctx, slot);
+}
+
+void altra::display::modes(const wf_display &d) noexcept {
+    static ::malum::display::iomfb::Mode list[WF_DISPLAY_MAX_MODES]; /* one caller: pectin-amdgpu */
+    for (uint32_t i = 0; i < d.count; ++i) {
+        const wf_mode &m = d.modes[i];
+        list[i] = {m.clock,
+                   m.hdisplay, uint32_t(m.hsync_start - m.hdisplay), uint32_t(m.hsync_end - m.hsync_start), uint32_t(m.htotal - m.hsync_end),
+                   m.vdisplay, uint32_t(m.vsync_start - m.vdisplay), uint32_t(m.vsync_end - m.vsync_start), uint32_t(m.vtotal - m.vsync_end),
+                   !(m.negative & 1u), !(m.negative & 2u)};
+    }
+    ::malum::display::iomfb::set_modes(d.edid, list, d.count);
+}
+
+uint32_t altra::display::wanted(uint32_t &index) noexcept {
+    return ::malum::display::iomfb::wanted_mode(index);
+}
+
+/* The pipe starts without a cursor in its new mode. */
+void altra::display::shown() noexcept {
+    Mirror *m = g_mirror;
+    if (m && !m->fb) m->cursor_stale = true;
 }
 
 bool altra::display::cursor_stale() noexcept {
