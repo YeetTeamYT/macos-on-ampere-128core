@@ -90,9 +90,9 @@ why and give each number's source.</p>
       notes: 'Same runs as single-core. Geekbench 7 multi-core runs one task across all cores, so it scales less ' +
              'than Cinebench or HPL with core count.' },
     { title: 'Geekbench 7 Metal', unit: 'score', only: ['m128rx6700', 'm128rx580', 'pi5rx580', 'pi5v3d'],
-      values: { m128rx6700: 78244, m128rx580: 4682, pi5rx580: 1951, pi5v3d: 219 },
-      notes: 'Geekbench 7.1.2 GPU, through Windfall\'s Metal driver on the AMD cards. Altra, RX 6700 XT: browser.geekbench.com/v7/gpu/536036; RX 580 (no power limit): v7/gpu/533753. ' +
-             'The RX 580 scores are from before Windfall stopped copying buffers needlessly (PR 48), which raised the RX 6700 XT about tenfold, so they are probably far too low. ' +
+      values: { m128rx6700: 119074, m128rx580: 4682, pi5rx580: 1951, pi5v3d: 219 },
+      notes: 'Geekbench 7.1.2 GPU, through Windfall\'s Metal driver on the AMD cards. Altra, RX 6700 XT: browser.geekbench.com/v7/gpu/536071 (navi-si-29); RX 580 (no power limit): v7/gpu/533753. ' +
+             'The RX 580 scores are from before Windfall stopped copying buffers needlessly (PRs 48 and 56), which raised the RX 6700 XT from 6438 to 119074 together with faster waits, so they are probably far too low. ' +
              'Pi 5 (110 W and 1100 MHz cap, PCIe Gen 3 x1): v7/gpu/534265. V3D: the "macOS on Pi 5" project. ' +
              'The RX 460 crashed on a Windfall bug that is now fixed, and hasn\'t been rerun.' },
     { title: 'Cinebench 2026 Single-Thread', unit: 'points',
