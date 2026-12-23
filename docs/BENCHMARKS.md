@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D) | crashed (RX 460) | **4682** (RX 580, no power limit) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)) |
+| Geekbench 7.1.2 Metal | 219 (V3D), 1951 (RX 580, 110 W, [534265](https://browser.geekbench.com/v7/gpu/534265)) | crashed (RX 460) | **4682** (RX 580, no power limit) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)) |
 
 ### Same machine under Linux
 
@@ -105,7 +105,7 @@ Last column: GCN kernel, `llama-bench`'s default flash attention, memory clock l
 
 Windfall 19ae058 (PR 30) runs at the same speed: pp512 424.70 ± 0.84, pp4096 204.15 ± 0.89, tg128 62.40 ± 0.07, pp4096 + tg128 187.86 ± 0.15, at up to 72 °C and 157 W, with the other settings unchanged (`shared-1-20261222-133018`).
 
-The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-22, from the "macOS on Pi 5" project: Windfall ed6dccc, llama.cpp 0e66caddc, tokens per second. The charts use the last column:
+The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-22, from the "macOS on Pi 5" project: Windfall ed6dccc, llama.cpp 0e66caddc, tokens per second. A later run, used in the charts, is in the next table:
 
 | Model | Test | Stock kernel, flash attention off | GCN kernel, flash attention off | GCN kernel, flash attention on |
 |---|---|---|---|---|
@@ -115,6 +115,30 @@ The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-
 | | tg128 | 27.92 | 27.89 | **29.99** |
 
 In a 24-token test the 3B model's text was sensible with either kernel but not identical; the cause isn't confirmed. The 1B text was identical.
+
+Both cards on the Pi 5, later on 2026-12-22, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The RX 580 was capped at 110 W and 1100 MHz, unlike the Astra's runs without a limit; the RX 460 had no added limit:
+
+| Test | RX 580, 110 W | RX 460 |
+|---|---|---|
+| Llama 3.2 3B Instruct Q4_K_M, pp512 | **369.44 t/s** | 191.13 t/s |
+| Same, pp4096 | **190.21 t/s** | 88.06 t/s |
+| Same, tg128 | **54.27 t/s** | 29.95 t/s |
+| Same, pp4096 + tg128 | **174.42 t/s** | 79.84 t/s |
+| Llama 3.2 1B Q8_0, pp512 | **1114.94 t/s** | 504.34 t/s |
+| Same, tg128 | **98.10 t/s** | 56.73 t/s |
+| Qwen4 35B A3B UD-IQ1_M, 14 layers of experts on the CPU, pp512 | 12.08 t/s | not run |
+| Same, tg128 | 5.25 t/s | not run |
+| Geekbench 7.1.2 Metal | 1951 | no score |
+| VRAM read (`polaris-metal-test` read4, 144 groups) | **244.4 GB/s** | 98.7 GB/s |
+| VRAM copy, read + written (copy4) | **212.0 GB/s** | 93.6 GB/s |
+| Window drag, the card drawing the desktop (median of 5) | 230.7 moves/s | 230.8 moves/s |
+
+- **Settings:** `-ngl 99 -lm none -fa on` with `GGML_METAL_MUL_MM_GCN=1`; `-r 2` for 3B, `-r 3` for 1B, `-fa 0 -r 1` for Qwen4. Windfall 0f03db4 on the RX 580; on the RX 460 bf3a2c6, and ed6dccc for the window drag.
+- **RX 580, 3B, other settings:** without `-fa`, as in ai-benchmarks issue 58, 377.20 / 191.60 / 54.45 / 174.28 t/s in the table's order. Without the GCN kernel, pp512 is 271.84.
+- **Window drag doesn't rank the cards:** both are at the display's 60 Hz. The Pi's own GPU does 237.9 moves/s, also at about 60 fps.
+- **Geekbench Metal:** no validation errors on the RX 580. The RX 460 crashed on a Windfall bug that is now fixed, and hasn't been rerun.
+- **Peaks, by the card's own sensor:** RX 580 111 W and 70 °C (llama.cpp), 84 W and 59 °C (Geekbench); RX 460 51 W and 62 °C (llama.cpp).
+- **Qwen4:** IQ1_M is much smaller than the Astra's Q4_K_M below, so the two don't compare directly.
 
 Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), on the card at 110 W before its repaste (`m15-17-20261222-024027`, Windfall b7d5fc9) and without a limit after it (`shared-1-20261222-133018`, Windfall 19ae058). The CPU runs are from `m15-17`. The card can't hold the model, so most experts stay in RAM:
 
