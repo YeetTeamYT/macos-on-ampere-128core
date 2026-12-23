@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D), 1951 (RX 580, 110 W, [534265](https://browser.geekbench.com/v7/gpu/534265)) | crashed (RX 460) | **4682** (RX 580, no power limit) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)) |
+| Geekbench 7.1.2 Metal | 219 (V3D), 1951 (RX 580, 110 W, [534265](https://browser.geekbench.com/v7/gpu/534265)) | crashed (RX 460) | **4682** (RX 580, no power limit), no score (RX 6700 XT, stops in the first workload) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `bench-6700xt-20261222-2233` |
 
 ### Same machine under Linux
 
@@ -153,6 +153,34 @@ Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), on the card at 110 W befo
 Removing the limit gains little here. The two runs with `-nopo 1` differ by 13% at pp512, and the logs don't explain it: both started at 47–48 °C and peaked at 56 °C. The first was the first to load the model after the boot. The charts use the second.
 
 Each layer's experts take about 550 MB; `-ncmoe 32` no longer fits. On the same 2048 tokens the card's perplexity is 3.254 and the CPU's 3.257 (`-ncmoe 99`, `--no-op-offload`). The CPU's prompt speed is held back by steps this llama.cpp runs on one thread.
+
+### GPU: RX 6700 XT against RX 580
+
+The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-22, run `bench-6700xt-20261222-2233` in `navi-si-14`'s boot, with the desktop on the card's HDMI port. It needs Windfall's power management for this card (local commit bafca1d, not in `master` yet); without it the card stays at its slow boot clocks. The RX 580 column is the repasted card without a power limit (`m15-20`, `shared-1`). Tokens per second with the GCN prompt kernel, unless noted:
+
+| Test | RX 580 8 GB | RX 6700 XT 12 GB | Gain |
+|---|---|---|---|
+| Llama 3.2 1B Q8_0, pp512 | 1232.97 ± 6.85 | **2768.01 ± 4.73** | 2.2× |
+| Same, tg128 | 121.48 ± 0.29 | **176.13 ± 2.53** | 1.4× |
+| Llama 3.2 3B Instruct Q4_K_M, pp512 | 423.86 ± 0.46 | **1047.47 ± 0.12** | 2.5× |
+| Same, pp4096 | 203.80 ± 0.64 | **739.58 ± 1.03** | 3.6× |
+| Same, tg128 | 62.65 ± 0.05 | **115.89 ± 0.43** | 1.8× |
+| Same, pp4096 + tg128 | 187.69 ± 0.82 | **617.08 ± 0.30** | 3.3× |
+| Qwen4 35B A3B UD-Q4_K_M, `-ncmoe 33 -nopo 1 -t 24`, pp512 | 81.17 ± 0.17 | **104.70 ± 0.16** | 1.3× |
+| Same, tg128 | **14.37 ± 0.00** | 9.76 ± 0.14 | 0.7× |
+| VRAM copy, radeonsi (`si_probe.mac`, read + written) | 202.4 GB/s | **355.8 GB/s** | 1.8× |
+| Geekbench 7.1.2 Metal | **4682** | no score | – |
+| Desktop: window moves in 20 s (`move.js`) | 5805 | 5532 | none, both at 60 Hz |
+
+- **Settings:** the RX 580's flags and repetitions, llama.cpp 3e09b63, [bench/llama/card-bench.sh](../bench/llama/card-bench.sh). Clocks were left to power management; the RX 580's `si_probe.mac` and `move.js` rows had its memory pinned. Runs started at 52–55 °C, not at 50 °C or less, because this card idles at 53–56 °C.
+- **Repeat of the 3B row:** 1050.00 ± 1.44 / 741.85 ± 1.23 / 115.78 ± 0.15 / 618.00 ± 0.45, in the table's order.
+- **Stock prompt kernel:** 2938.12 ± 14.89 at 1B pp512, 6% faster than the GCN one on this card, and 1024.57 ± 0.80 at 3B, 2% slower. Generation is the same with both.
+- **Output is right:** 24 greedy tokens from 1B (both kernels) and 3B (GCN) match the CPU's. 3B with the stock kernel differs late in the sentence and still reads well. Qwen4's 48 tokens match the CPU's at `-ncmoe 33`.
+- **Qwen4 generates slower than on the RX 580.** In every sample during generation the card's engine was at its idle 500 MHz, with its load at 13–89%. That is the likely cause, but it isn't tested. The table has the second run, like the RX 580's; the first gave 89.96 ± 0.10 and 9.63 ± 0.01.
+- **More of Qwen4 on the card:** 12 GB hold 15 of 40 layers' experts (`-ncmoe 25`; 24 fails to allocate). That gives 116.91 ± 0.23 at pp512 and 10.39 ± 0.01 at tg128.
+- **Geekbench Metal** stops after 14 s in Background Blur: `Unknown NIR ALU instr: div 32 = ffma_weak` in Windfall's shader compiler. It has no option for single workloads, so the others are untested.
+- **`polaris-metal-test --system`:** all checks pass but textures, which Metal doesn't have on this card yet. Its short VRAM copy reads 71.4 GB/s against the RX 580's 108.6; the engine was at 500 MHz in most samples around it, so this doesn't show what the card can do.
+- **Peaks in the 3B repeat, by the card's own sensors:** 209 W, 74 °C, 99 °C at the hotspot, engine at 2515–2645 MHz, memory at 1000 MHz. `pectin-amdgpu clocks` reports `held back by its limit: power (13)` in every sample under load, mostly at 95–98%.
 
 ### Charts
 
