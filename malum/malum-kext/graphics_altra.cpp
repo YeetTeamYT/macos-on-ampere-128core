@@ -77,18 +77,114 @@ bool copy_changed(volatile uint64_t *dst, uint64_t *shown, uint32_t rows, uint32
     return wrote;
 }
 
-/* Writing to the VGA over PCIe is slow, so write only the pixels that changed. */
+/* Frames the card copied to the host window (Windfall's VGA call). The copy thread reads one at a time, the newest. */
+struct CardFrames {
+    IOLock *lock;
+    display::iomfb::CardFrame next;
+    uint64_t next_at, held; /* offsets in the window; held: what the thread draws from, ~0 for nothing */
+    uint32_t fence;
+    void *ctx;
+    bool fresh, reading;
+};
+CardFrames g_card{};
+
+/* The BMC takes about 6 million writes a second, whether of 8 or 16 bytes and from however many cores
+ * (harness/vga-write-test.c): 85 ms for a whole 1080p screen, 1.6 MB in a 60 Hz frame. */
+inline void write_pair(volatile uint64_t *at, uint64_t a, uint64_t b) noexcept {
+    __asm__ volatile("stp %1, %2, [%0]" ::"r"(at), "r"(a), "r"(b) : "memory");
+}
+
+/* For the log every 10 s while the VGA changes */
+struct PassTimes {
+    uint64_t start, wait, draw, writes;
+    uint32_t passes, slowest;
+};
+
+/* One VGA update from the card's newest frame; false when there was nothing new. Writing to the VGA over PCIe is slow, so
+ * only what changed is written. */
+bool draw_card(display::iomfb::CardFrame &f, uint32_t &cursor, PassTimes &t) noexcept {
+    static uint32_t *line = static_cast<uint32_t *>(kpi_IOMallocData(g_video.row_bytes)); /* the kext's own data is full */
+    if (!line) return false;
+    kpi_IOLockLock(g_card.lock);
+    const bool fresh = g_card.fresh;
+    const uint32_t fence = g_card.fence;
+    void *ctx = g_card.ctx;
+    if (fresh) f = g_card.next, g_card.held = g_card.next_at;
+    if (g_card.held == ~0ULL) f = {};
+    g_card.fresh = false;
+    g_card.reading = f.va != nullptr;
+    kpi_IOLockUnlock(g_card.lock);
+    const uint32_t moves = display::iomfb::cursor_changes();
+    const bool draw = f.va && (fresh || moves != cursor);
+    if (draw) {
+        const uint64_t t0 = now_usec();
+        if (fresh) (void)windfall::frame_done(ctx, fence, 100000u);
+        const uint64_t t1 = now_usec();
+        cursor = moves;
+        display::iomfb::card_cursor();
+        const uint32_t words = static_cast<uint32_t>(g_video.width / 2u);
+        const auto *now = reinterpret_cast<const uint64_t *>(line);
+        for (uint32_t y = 0; y < g_video.height; ++y) {
+            display::iomfb::card_row(line, f, y);
+            const size_t at = y * (g_video.row_bytes / 8u);
+            uint64_t *shown = g_shown + at;
+            uint32_t x = 0;
+            for (; x + 2u <= words; x += 2u) {
+                if (now[x] == shown[x] && now[x + 1u] == shown[x + 1u]) continue;
+                write_pair(g_vram + at + x, shown[x] = now[x], shown[x + 1u] = now[x + 1u]);
+                ++t.writes;
+            }
+            if (x < words && now[x] != shown[x]) g_vram[at + x] = shown[x] = now[x];
+        }
+        const uint64_t t2 = now_usec();
+        t.wait += t1 - t0;
+        t.draw += t2 - t1;
+        if (t2 - t0 > t.slowest) t.slowest = static_cast<uint32_t>(t2 - t0);
+        ++t.passes;
+        if (!t.start) t.start = t0;
+        if (t2 - t.start >= 10000000u) {
+            klog("[ALTRA-GFX] VGA: %u updates in %llu ms; avg wait for the card %llu us, draw %llu us, %llu KiB written; slowest %u us\n",
+                 t.passes, (t2 - t.start) / 1000u, t.wait / t.passes, t.draw / t.passes, t.writes / t.passes / 64u, t.slowest);
+            t = {};
+        }
+    }
+    kpi_IOLockLock(g_card.lock);
+    g_card.reading = false;
+    kpi_IOLockUnlock(g_card.lock);
+    return draw;
+}
+
 void copy_to_screen(void *) noexcept {
+    constexpr uint64_t kPassUs = 15000u; /* the VGA shows 60 frames a second; a little less, to not miss one that is early */
     const uint32_t words = static_cast<uint32_t>(g_video.row_bytes / 8u);
     const Mirror *last = nullptr;
-    for (bool odd = false;; odd = !odd) {
-        if (odd) display::iomfb::compose_vga(); /* 30 times a second is plenty for a second screen */
+    display::iomfb::CardFrame frame{};
+    PassTimes times{};
+    uint32_t cursor = 0;
+    for (;;) {
+        const uint64_t start = now_usec();
+        if (display::iomfb::card_shows() && (g_card.fresh || frame.va)) {
+            const bool drew = draw_card(frame, cursor, times);
+            const uint64_t spent = now_usec() - start;
+            if (drew && spent < kPassUs) kpi_IOSleep(static_cast<unsigned int>((kPassUs - spent) / 1000u));
+            uint64_t now = 0, wait = 0;
+            kpi_IOLockLock(g_card.lock);
+            if (!g_card.fresh) {
+                kpi_clock_get_uptime(&now);
+                kpi_nanoseconds_to_absolutetime(8000000u, &wait); /* the cursor moves without a new frame */
+                kpi_IOLockSleepDeadline(g_card.lock, &g_card, now + wait, 0u);
+            }
+            kpi_IOLockUnlock(g_card.lock);
+            continue;
+        }
+        display::iomfb::compose_vga();
         copy_changed(g_vram, g_shown, static_cast<uint32_t>(g_video.height), words, words);
         const Mirror *m = g_mirror;
         /* a new target gets every word once: no fixed 'unlike anything' value exists (~0 is white) */
         if (m && m->fb && copy_changed(m->fb, g_mirror_shown, m->rows, m->words, m->pitch_words, m != last)) m->flush(m->ctx);
         last = m;
-        kpi_IOSleep(16u);
+        const uint64_t spent = now_usec() - start;
+        kpi_IOSleep(spent < kPassUs ? static_cast<unsigned int>((kPassUs - spent) / 1000u) + 1u : 1u);
     }
 }
 
@@ -147,6 +243,9 @@ bool start_display() noexcept {
     out.stride = static_cast<uint32_t>(g_video.row_bytes);
     out.frame_bytes = static_cast<uint32_t>(size);
     out.lock = kpi_IOLockAlloc();
+    g_card.lock = kpi_IOLockAlloc();
+    g_card.held = ~0ULL;
+    if (!g_card.lock) return false;
     out.refresh_mhz = 60000u;
     out.manufacturer = "";
     out.product_name = "Astra VGA";
@@ -194,6 +293,41 @@ bool altra::display::mirror(uint64_t phys, uint32_t width, uint32_t height, uint
     __asm__ volatile("dmb ish" ::: "memory");
     g_mirror = m;
     klog("[ALTRA-GFX] mirror to %ux%u at %#llx, %u bytes per row\n", w, m->rows, phys, pitch);
+    return true;
+}
+
+bool altra::display::vga_frame(uint64_t window, uint64_t bytes, uint64_t offset, uint32_t w, uint32_t h, uint32_t pitch,
+                               uint32_t fence, void *ctx, uint64_t &held) noexcept {
+    static const uint8_t *map; /* the whole window, cached: PCIe snoops. One caller: the renderer */
+    held = ~0ULL;
+    if (!g_card.lock) return false;
+    if (!map) {
+        constexpr uint32_t kIOMapCopybackCache = 0x300u;
+        IOMemoryDescriptor *md = kpi_IOMemoryDescriptor_withPhysicalAddress(window, bytes, kIODirectionInOut);
+        IOMemoryMap *m = md ? kpi_IOMemoryDescriptor_map(md, kIOMapCopybackCache) : nullptr;
+        map = m ? reinterpret_cast<const uint8_t *>(kpi_IOMemoryMap_getVirtualAddress(m)) : nullptr;
+        klog("[ALTRA-GFX] VGA frames from the card: host window %#llx+%#llx %s\n", window, bytes, map ? "mapped" : "NOT mapped");
+        if (!map) return false;
+    }
+    kpi_IOLockLock(g_card.lock);
+    if (w) {
+        g_card.next = {map + offset, w, h, pitch};
+        g_card.next_at = offset;
+        g_card.fence = fence;
+        g_card.ctx = ctx;
+        g_card.fresh = true;
+        held = g_card.held;
+        kpi_IOLockWakeup(g_card.lock, &g_card, true);
+    } else {
+        g_card.fresh = false;
+        g_card.held = ~0ULL;
+        while (g_card.reading) {
+            kpi_IOLockUnlock(g_card.lock);
+            kpi_IOSleep(1u);
+            kpi_IOLockLock(g_card.lock);
+        }
+    }
+    kpi_IOLockUnlock(g_card.lock);
     return true;
 }
 

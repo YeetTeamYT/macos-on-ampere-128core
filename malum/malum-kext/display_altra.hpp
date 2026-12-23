@@ -20,4 +20,8 @@ void flip(uint32_t slot) noexcept;
 void modes(const wf_display &d) noexcept;
 uint32_t wanted(uint32_t &index, uint32_t &w, uint32_t &h) noexcept;
 void shown() noexcept;
+// Windfall's VGA: the VGA shows this BGRA8 frame in the host window (its physical address and size) once the GPU reaches
+// `fence`; w 0 stops that and returns once none is read. held: the offset still in use, ~0 for none.
+bool vga_frame(uint64_t window, uint64_t bytes, uint64_t offset, uint32_t w, uint32_t h, uint32_t pitch, uint32_t fence,
+               void *ctx, uint64_t &held) noexcept;
 } // namespace altra::display

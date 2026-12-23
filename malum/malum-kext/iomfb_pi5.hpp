@@ -41,6 +41,16 @@ IOService *start(IOService *provider, const Scanout &scanout) noexcept;
 /* While the graphics card shows WindowServer's frames itself: draws the latest one into scanout.pixels too. */
 void compose_vga() noexcept;
 
+/* Or from the card's own copy of its frames in host memory (BGRA8888), which needs no surface and no lock. */
+struct CardFrame {
+    const uint8_t *va;
+    uint32_t width, height, stride;
+};
+bool card_shows() noexcept;            /* the last swap was a page flip on the card */
+uint32_t cursor_changes() noexcept;    /* a number that moves when WindowServer moves or changes the cursor */
+void card_cursor() noexcept;           /* before a pass of card_row(): takes the cursor as it is now */
+void card_row(uint32_t *out, const CardFrame &f, uint32_t y) noexcept; /* one row of scanout.pixels' size, 8-byte aligned */
+
 /* A display mode the graphics card's monitor lists. */
 struct Mode {
     uint32_t clock_khz;
