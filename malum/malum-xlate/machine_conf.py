@@ -164,19 +164,23 @@ def nvme_by_serial(serial: str) -> str:
     return os.path.basename(os.path.realpath(f"/sys/class/nvme/{found[0]}/device"))
 
 
-def gpu_bars(dev: str) -> dict[str, int]:
+def gpu_bars(bdf: str, log: str) -> dict[str, int]:
     """The GPU's VRAM aperture (largest prefetchable memory BAR), register BAR (non-prefetchable, 256 KiB or more)
-    and option ROM, as CPU addresses and sizes from sysfs."""
-    lines = [[int(x, 16) for x in line.split()] for line in read(dev + "/resource").splitlines()]
-    mem, prefetch = 0x200, 0x2000  # IORESOURCE_MEM, IORESOURCE_PREFETCH
-    bars = [(start, end - start + 1, flags) for start, end, flags in lines[:6] if flags & mem and end > start]
-    vram = max((b for b in bars if b[2] & prefetch), key=lambda b: b[1], default=None)
-    regs = next((b for b in bars if not b[2] & prefetch and b[1] >= 256 << 10), None)
-    rom = lines[6] if len(lines) > 6 and lines[6][1] > lines[6][0] else None
+    and option ROM as UEFI set them, from the kernel log's first lines about the card: a bus reset since then
+    (harness/astra-navi) or Linux itself may have moved or resized what sysfs shows."""
+    bars, rom = {}, None
+    for m in re.finditer(re.escape(bdf) + r": (?:BAR (\d)|(ROM)) \[mem (0x[0-9a-f]+)-(0x[0-9a-f]+)((?: \w+)*)\](?!: )", log):
+        lo, size = int(m[3], 16), int(m[4], 16) - int(m[3], 16) + 1
+        if m[2]:
+            rom = rom or (lo, size)
+        else:
+            bars.setdefault(m[1], (lo, size, "pref" in m[5].split()))
+    vram = max((b for b in bars.values() if b[2]), key=lambda b: b[1], default=None)
+    regs = next((b for b in bars.values() if not b[2] and b[1] >= 256 << 10), None)
     if not vram or not regs or not rom:
-        sys.exit("the GPU has no VRAM aperture, register BAR or option ROM in sysfs")
+        sys.exit(f"the kernel log lacks the BARs or ROM UEFI gave {bdf} (log rotated?): reboot Linux and run this again")
     return {"GPU_VRAM_PA": vram[0], "GPU_VRAM_SIZE": vram[1], "GPU_REGS_PA": regs[0], "GPU_REGS_SIZE": regs[1],
-            "GPU_ROM_PA": rom[0], "GPU_ROM_SIZE": rom[1] - rom[0] + 1}
+            "GPU_ROM_PA": rom[0], "GPU_ROM_SIZE": rom[1]}
 
 
 I210_ID = 0x15338086  # the only Ethernet chip malum-kext/i210_pci_altra.cpp lists
@@ -341,7 +345,7 @@ def main() -> None:
         if seg in smmu:
             v["GPU_SMMU"] = smmu[seg]
             v["GPU_DMA_PA"], v["GPU_DMA_SIZE"] = gpu_dma_window()
-        v.update(gpu_bars(gpu))
+        v.update(gpu_bars(args.gpu, log))
     if args.ethernet:
         eth = pci(args.ethernet)
         if pci_id(eth) != I210_ID:

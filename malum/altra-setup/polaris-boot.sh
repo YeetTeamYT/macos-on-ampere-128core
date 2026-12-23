@@ -56,10 +56,16 @@ log "starting the card"
 ./pectin-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
 # DPM picks the memory clock; modeset's urgency watermarks keep HDMI fed at the lowest one
 # GFX_INIT_ARGS in boot.env: options for this card, e.g. --power-limit 110
-read -ra gfx_args < <(sed -n 's/^GFX_INIT_ARGS=//p' $dir/boot.env 2>/dev/null)
+gfx_args=()
+ioreg -rc PectinPolarisAccelerator -d1 | grep -q 'RX 6700 XT' || read -ra gfx_args < <(sed -n 's/^GFX_INIT_ARGS=//p' $dir/boot.env 2>/dev/null)
 ./pectin-amdgpu gfx-init --fw fw ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
+if ioreg -rc PectinPolarisAccelerator -d1 | grep -q 'RX 6700 XT'; then
+  log "the card runs Metal kernels; no renderer or display for it yet"
+  llvmpipe
+  exit
+fi
 ./pectin-amdgpu modeset --hdmi > /var/log/malum_polaris_modeset.log 2>&1
 grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
 ./pectin-amdgpu mirror-off | tail -1

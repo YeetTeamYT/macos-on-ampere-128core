@@ -24,7 +24,8 @@ The plug-in and the renderer's source are Windfall's (`malum/windfall/renderer/m
 
 ## Known limits
 
-- After a rebuild that changes shaders, the first boot of the desktop on llvmpipe compiles for minutes (5-6 s for each of the largest), and WindowServer leaves patches of unrendered pixels on screen meanwhile. The next boot is clean (`m14-580-25`, `-26`).
+- llvmpipe compiles a shader again for each state it is drawn with, 5-6 s for the largest. `astra-desktop` compiles all those seen so far (`/usr/local/malum-gpu/draws.bin`) before it installs a new renderer, in about 20 s (`warm-shaders.sh`). A Mac that never drew a desktop has none yet: its first boot is slow, and stays black or on its last frame meanwhile. Earlier versions showed green and magenta noise there (`m14-580-9`, `m14-580-25`).
+- If the renderer stops, the last frame stays on screen and only what changes is drawn again.
 - `astra-polaris desktop-off` in a session that drew on the card with `MALUM_GPU_SCANOUT` leaves the last picture on screen: reboot after `boot-off` instead.
 - A texture view with another pixel format keeps the original's.
 - Kernels that write buffers don't return them to the CPU.

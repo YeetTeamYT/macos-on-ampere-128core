@@ -46,7 +46,15 @@ What could still differ from the RX 460, by card:
 
 ## RX 6700 XT (Navi 22): bring-up
 
-In the Astra since 2026-12-22, not driven by macOS yet ([M17](../ROADMAP.md)). Under Linux, Windfall's `pectin-amdgpu` (`amdgpu/gfx10.cpp`) posts it, loads its signed firmware and runs a compute shader with 4096 right results of 4096 (`navi22-10`, `-11`, `-12`: seven of seven, each from a bus reset). Nothing made for the RX 580 fits this card: not its tiling recording, its `boot.env`, nor the `GPU_*` values in `machines/astra.conf`.
+In the Astra since 2026-12-22 ([M17](../ROADMAP.md)). Under macOS it runs Metal kernels for any user (`m17-1`, `m17-4`). `polaris-metal-test` passes all its buffer, compute, SIMD-group and large-memory checks and stops at textures, which `pectin-aco` can't compile for this card yet. It also has:
+
+- **No display output:** starting the card ends the picture UEFI put on its HDMI port. The loader therefore gives macOS the BMC's VGA screen, at 1920x1080, when UEFI has one besides the card's.
+- **No access to host memory:** the kext turns off the bus mastering that UEFI leaves on. Uploads run at about 410 MB/s, through the CPU.
+- **No power management:** it stays at its boot clocks, so speeds are not final (64 MiB copies in VRAM: about 71 GB/s). A 35B llama.cpp model with 33 layers' experts on the CPU gave no result in 4.5 minutes; the card was fine afterwards.
+
+With `machines/astra.conf` as committed and `astra-polaris build` run, on macOS: `harness/astra-polaris install`, `harness/astra-polaris start`, then `cd /usr/local/malum-gpu/polaris && ./polaris-metal-test`. No recording is needed.
+
+Under Linux, Windfall's `pectin-amdgpu` (`amdgpu/gfx10.cpp`) posts it, loads its signed firmware and runs a compute shader with 4096 right results of 4096 (`navi22-10`, `-11`, `-12`: seven of seven, each from a bus reset). Nothing made for the RX 580 fits this card: not its tiling recording, its `boot.env`, nor the `GPU_*` values in `machines/astra.conf`.
 
 Under Linux, with nothing else running on the Astra:
 
@@ -64,7 +72,7 @@ Before macOS boots with this card in, run `harness/astra-polaris boot-off` for t
 What the runs of 2026-12-22 showed:
 
 - The card is 0004:03:00.0. UEFI gives it a 16 GiB VRAM BAR at `0x280000000000`; after a bus reset Linux gives it 256 MiB.
-- The option ROM read through its BAR (121,856 bytes) is not the copy UEFI leaves in ACPI's VFCT table (43,520 bytes), which amdgpu and our tests used. Our parser reads both; posting from the first is untested.
+- The option ROM read through its BAR (121,856 bytes) is not the copy UEFI leaves in ACPI's VFCT table (43,520 bytes), which amdgpu and our tests used. Our parser reads both; the first gives the same clocks under macOS (`m17-1`). UEFI has already posted the card there, so our own posting from it is untested.
 - VMID 0 is enough for the ring, but not for shaders, which need a page table and VMID 1 ([Windfall's notes](../malum/windfall/amdgpu/README.md)). So the kext needs GPU page tables.
 - A reset of the bus above the card stops the PSP and clears the VBIOS's "posted" flag. Linux survived every one.
 - **Linux's amdgpu (7.0.0-48) can't start this card here**: `ring kiq_0.2.1.0 test failed (-110)`. The likely cause is lost CPU writes. amdgpu fills a queue descriptor in write-combined VRAM, reads it back and copies it to registers. The trace shows it writing 0 to `CP_HQD_PERSISTENT_STATE`, which it had just computed as `0x0be05300`. `harness/vram-write-test.c` shows the same without amdgpu: 52,098 of 262,144 dwords wrong after scattered writes through a write-combined mapping, none through a plain one. Not proven by a patched amdgpu. So there is no radeonsi or RADV baseline from Linux for this card.

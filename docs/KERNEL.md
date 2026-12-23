@@ -98,7 +98,7 @@ Malum rewrites PAC instructions in user code pages as they run, in the page cach
 
 ## Screen: text mode, device memory
 
-The loader copies UEFI's graphics mode (GOP) into `boot_args.Video`; on the Astra that is the BMC chip's VGA, 1920x1080. XNU's console choice (`0xfffffe000a7f8ed0`) starts in text mode only if `display` is 0. `serial=3` still sends the console to the UART; `astra-pack --screen` uses `serial=2`, which draws it on the screen and keeps typing on the UART.
+The loader copies UEFI's graphics mode (GOP) into `boot_args.Video`; on the Astra that is the BMC chip's VGA, 1920x1080. With several screens it takes the first one outside the GPU's memory and sets 1920x1080 there (UEFI leaves the VGA at 800x600 when the RX 6700 XT has the first screen). XNU's console choice (`0xfffffe000a7f8ed0`) starts in text mode only if `display` is 0. `serial=3` still sends the console to the UART; `astra-pack --screen` uses `serial=2`, which draws it on the screen and keeps typing on the UART.
 
 `initialize_screen` maps the framebuffer write-combining. On the Astra that left wrong pixels all over the screen (`vga-console3-20261217-015400`). `SCREEN_PATCHES` asks for a device mapping instead.
 

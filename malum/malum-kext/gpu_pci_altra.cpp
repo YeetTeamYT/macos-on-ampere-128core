@@ -9,8 +9,8 @@
  * functions (the HDMI audio).
  *
  * Once the nub exists, Windfall's accelerator (windfall/kernel/windfall_accel.cpp) gets the card: this file then writes its config space
- * twice, to turn on memory decode and to read the option ROM. Bus mastering stays off, so the card reaches only its
- * own VRAM. The boot argument altra_gpu=0 leaves the card alone. */
+ * to turn on memory decode, to read the option ROM and, on Polaris, to let the card reach the DMA window. The boot
+ * argument altra_gpu=0 leaves the card alone. */
 
 #include "gpu_pci_altra.hpp"
 #include "altra_machine.hpp"
@@ -97,15 +97,20 @@ void start_driver(IOService *nub) {
         return;
     }
     const uint16_t cmd = g_ecam.rd16(4u);
-    if (!(cmd & 2u)) g_ecam.wr16(4u, static_cast<uint16_t>(cmd | 2u)); /* memory decode */
+    /* Navi 22 (RX 6700 XT): UEFI starts the card and leaves bus mastering on (m17-1). Off, as Windfall has no page
+     * table for host memory there yet. */
+    const bool navi = g_real[0] >> 16 == 0x73DFu;
+    g_ecam.wr16(4u, static_cast<uint16_t>((navi ? cmd & ~4u : cmd) | 2u)); /* memory decode */
     MmioRegion mmio{};
     const bool regsMapped = mmio.map(regs, 0x8000u);
-    /* CONFIG_MEMSIZE (dword 0x150a): 0 before the card is posted, all ones if the registers don't answer */
-    const uint32_t memsize = regsMapped ? mmio.rd32(0x150au * 4u) : ~0u;
+    /* CONFIG_MEMSIZE (dword 0x150a; Navi, nbio_2_3_offset.h: 0xd20 + 0xc3): 0 before the card is posted, all ones if
+     * the registers don't answer */
+    const uint32_t memsizeReg = (navi ? 0xDE3u : 0x150Au) * 4u;
+    const uint32_t memsize = regsMapped ? mmio.rd32(memsizeReg) : ~0u;
     /* Host memory for the GPU: the loader checked the window is free RAM, and its bus addresses are its physical
      * ones only while the segment's SMMU lets DMA through untranslated, as the USB driver checks too. */
     uint64_t smmuPa = 0, dma = 0, dmaSize = 0;
-    if (machine::number("malum-gpu-smmu", &smmuPa) && machine::number("malum-gpu-dma", &dma) &&
+    if (!navi && machine::number("malum-gpu-smmu", &smmuPa) && machine::number("malum-gpu-dma", &dma) &&
         machine::number("malum-gpu-dma-size", &dmaSize)) {
         MmioRegion smmu{};
         const bool mapped = smmu.map(smmuPa, 0x1000u);
@@ -136,13 +141,15 @@ void start_driver(IOService *nub) {
         copy[i] = r.rd32(4u * i);
     g_ecam.wr32(0x30u, g_real[12]);
     klog("[ALTRA-GPU] CONFIG_MEMSIZE %#x after decode on, %#x after the ROM copy; command now %#x\n", memsize,
-         regsMapped ? mmio.rd32(0x150au * 4u) : ~0u, g_ecam.rd16(4u));
+         regsMapped ? mmio.rd32(memsizeReg) : ~0u, g_ecam.rd16(4u));
     klog("[ALTRA-GPU] command %#x, VRAM BAR%d %#llx+%#llx, registers BAR%d, ROM signature %#x\n", cmd, vramBar,
          static_cast<unsigned long long>(vram), static_cast<unsigned long long>(vramSize), regsBar, copy[0] & 0xFFFFu);
     if ((copy[0] & 0xFFFFu) != 0xAA55u) return;
     windfall::publish({nub, vram, vramSize, regs, static_cast<uint32_t>(regsSize), 0u, static_cast<uint16_t>(g_real[0] >> 16),
                        static_cast<uint8_t>(g_real[2]), g_real[11], reinterpret_cast<IOMemoryDescriptor *>(buf),
-                       static_cast<uint32_t>(romSize), dma, dmaSize, nullptr, 0u, false});
+                       static_cast<uint32_t>(romSize), dma, dmaSize, nullptr,
+                       /* Navi: no host memory, and Windfall drives no display on it */
+                       navi ? WF_CAP_HOST_WINDOW | WF_CAP_MIRROR | WF_CAP_CURSOR_FLIP : 0u, false});
 }
 
 /* System Information lists only PCI devices with a slot name. IOPCIFamily did not take one from a DeviceTree node
