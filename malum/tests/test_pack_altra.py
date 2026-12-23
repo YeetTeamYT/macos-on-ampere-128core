@@ -317,15 +317,18 @@ class TestStub(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             src, obj = Path(td) / "t.c", Path(td) / "t.o"
             checks = [("struct malum_payload", "segments", pa.HEADER.size),
-                      ("struct malum_payload", "board_cntfrq_hz", pa.HEADER.size - 32),
-                      ("struct malum_payload", "video_pa", pa.HEADER.size - 24),
-                      ("struct malum_payload", "gpu_dma_pa", pa.HEADER.size - 16),
-                      ("struct malum_payload", "gpu_dma_size", pa.HEADER.size - 8),
+                      ("struct malum_payload", "board_cntfrq_hz", pa.HEADER.size - 48),
+                      ("struct malum_payload", "video_pa", pa.HEADER.size - 40),
+                      ("struct malum_payload", "gpu_dma_pa", pa.HEADER.size - 32),
+                      ("struct malum_payload", "gpu_dma_size", pa.HEADER.size - 24),
+                      ("struct malum_payload", "gpu_vram_pa", pa.HEADER.size - 16),
+                      ("struct malum_payload", "gpu_vram_size", pa.HEADER.size - 8),
                       ("struct malum_handoff", "gicr_size", len(pa.build_handoff()) - 8)]
             src.write_text('#include "malum_handoff.h"\n' + "".join(
                 f"_Static_assert(__builtin_offsetof({t}, {m}) == {o}, \"{m}\");\n" for t, m, o in checks)
                 + f"_Static_assert(sizeof(struct malum_payload) == {pa.HEADER_SIZE}, \"size\");\n"
                 + f"_Static_assert(MALUM_PAYLOAD_MAGIC == {pa.PAYLOAD_MAGIC}ULL, \"magic\");\n"
+                + f"_Static_assert(MALUM_FORMAT_VERSION == {pa.FORMAT_VERSION}, \"version\");\n"
                 + f"_Static_assert(MALUM_HANDOFF_MAGIC == {pa.HANDOFF_MAGIC}ULL, \"magic\");\n")
             subprocess.run(["aarch64-linux-gnu-gcc", "-ffreestanding", "-I", str(XLATE), "-c", str(src),
                             "-o", str(obj)], check=True)

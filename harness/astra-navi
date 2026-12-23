@@ -5,7 +5,8 @@
 #   record   Changes nothing; best with amdgpu bound: PCI state, kernel log, VBIOS, IP discovery table, firmware versions, clocks.
 #   trace    Unbinds amdgpu, resets the card's bus and binds amdgpu again, logging every register access it makes.
 #   test     Builds Windfall's pectin-amdgpu there, unbinds amdgpu, resets the card's bus, then runs our own
-#            post, gfx-status and gfx-test, and checks CPU writes to VRAM. Run record first: it saves the VBIOS that post needs.
+#            post and gfx-status, starts the card, runs a compiled Metal kernel on it (run-kernel) and checks CPU writes
+#            to VRAM. Run record first: it saves the VBIOS that post needs. Needs astra-polaris build's packages.
 #   restore  Resets the card's bus and gives the card back to amdgpu.
 # Output: logs/NAME-DATE-COMMAND.log, written as it arrives, so a card that hangs Linux still leaves its last lines;
 # larger files in logs/NAME-DATE-COMMAND/. The VBIOS and the firmware are AMD's: they stay out of git.
@@ -159,6 +160,9 @@ PY
     [[ -s "$work/vbios.rom" ]] || { echo "no VBIOS: run 'astra-navi record' first" >&2; exit 1; }
     say "building pectin-amdgpu"
     WINDFALL_LINUX_PM=$work/linux-pm "$HOME/malum/windfall/amdgpu/build.sh" linux "$work/pectin-amdgpu" 2>&1 | grep -E 'error|built'
+    # The same compiler build that astra-polaris uses.
+    WINDFALL_ACO_BUILD=$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 "$HOME/malum/windfall/aco/build.sh" 2>&1 | grep -E 'error|built'
+    "$HOME/polaris-build/aco/pectin-aco" --builtin fill_buffer --gfx 10 -o "$work/fill10.paco"
     mkdir -p "$work/fw"
     for f in sos smc sdma ce pfp me mec mec2 rlc; do
       zstd -q -d -f "/lib/firmware/amdgpu/navy_flounder_$f.bin.zst" -o "$work/fw/navy_flounder_$f.bin"
@@ -175,7 +179,7 @@ PY
     tool post
     tool gfx-status
     ok=0
-    tool gfx-test || ok=$?
+    tool run-kernel "$work/fill10.paco" || ok=$?
     say "CPU writes to VRAM"
     gcc -O1 -Wall -o "$work/vram-write-test" "$work/vram-write-test.c"
     sudo -n timeout 120 "$work/vram-write-test" "$dev"

@@ -142,21 +142,64 @@ static int header_ok(const struct malum_payload *p)
 	       inside(p->video_pa, sizeof(struct malum_video), base, p->clean_size);
 }
 
-/* Gives XNU the first screen UEFI draws on. Its text console writes 32-bit xRGB, which is UEFI's BGRx.
+/* With several screens UEFI may leave this one at 800x600: 1920x1080 if it has that and is smaller now. */
+static void full_hd(EFI_GRAPHICS_OUTPUT_PROTOCOL *g)
+{
+	if (g->Mode->Info->HorizontalResolution >= 1920)
+		return;
+	for (UINT32 i = 0; i < g->Mode->MaxMode; i++) {
+		EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *m;
+		UINTN size;
+		int fits;
+
+		if (EFI_ERROR(g->QueryMode(g, i, &size, &m)))
+			continue;
+		fits = m->HorizontalResolution == 1920 && m->VerticalResolution == 1080 &&
+		       m->PixelFormat == PixelBlueGreenRedReserved8BitPerColor;
+		bs->FreePool(m);
+		if (fits) {
+			if (EFI_ERROR(g->SetMode(g, i)))
+				print("cannot set 1920x1080\n");
+			return;
+		}
+	}
+}
+
+/* Gives XNU a screen UEFI draws on, the first one outside the GPU's memory if there is one: macOS starts the card itself,
+ * which can stop UEFI's picture. XNU's text console writes 32-bit xRGB, which is UEFI's BGRx.
  * display 0 is text mode; with 1, XNU waits for a progress screen and draws no text. */
-static void set_video(struct malum_video *v)
+static void set_video(struct malum_video *v, u64 vram, u64 vram_size)
 {
 	static EFI_GUID guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
-	EFI_GRAPHICS_OUTPUT_PROTOCOL *g;
 	const EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *m;
+	EFI_GRAPHICS_OUTPUT_PROTOCOL *g, *use = NULL;
+	EFI_HANDLE *h = NULL;
+	UINTN n = 0;
 
-	if (EFI_ERROR(bs->LocateProtocol(&guid, NULL, (void **)&g)) || !g->Mode || !g->Mode->Info ||
-	    !g->Mode->FrameBufferBase || g->Mode->Info->PixelFormat != PixelBlueGreenRedReserved8BitPerColor) {
+	if (EFI_ERROR(bs->LocateHandleBuffer(ByProtocol, &guid, NULL, &n, &h)))
+		n = 0;
+	for (UINTN i = 0; i < n; i++) {
+		int on_gpu;
+
+		if (EFI_ERROR(bs->HandleProtocol(h[i], &guid, (void **)&g)) || !g->Mode || !g->Mode->Info ||
+		    !g->Mode->FrameBufferBase || g->Mode->Info->PixelFormat != PixelBlueGreenRedReserved8BitPerColor)
+			continue;
+		on_gpu = inside(g->Mode->FrameBufferBase, 0, vram, vram_size);
+		print("screen %u at %x%s\n", (u64)i, g->Mode->FrameBufferBase, on_gpu ? " (the GPU's)" : "");
+		if (!use || !on_gpu)
+			use = g;
+		if (!on_gpu)
+			break;
+	}
+	if (h)
+		bs->FreePool(h);
+	if (!use) {
 		print("no usable screen\n");
 		return;
 	}
-	m = g->Mode->Info;
-	*v = (struct malum_video){ g->Mode->FrameBufferBase, 0, m->PixelsPerScanLine * 4ULL,
+	full_hd(use);
+	m = use->Mode->Info;
+	*v = (struct malum_video){ use->Mode->FrameBufferBase, 0, m->PixelsPerScanLine * 4ULL,
 				   m->HorizontalResolution, m->VerticalResolution, 32 };
 	print("screen %ux%u at %x\n", v->width, v->height, v->base);
 }
@@ -258,7 +301,7 @@ EFI_STATUS boot_payload(EFI_HANDLE image)
 		}
 	}
 	f->Close(f);
-	set_video((void *)p.video_pa);
+	set_video((void *)p.video_pa, p.gpu_vram_pa, p.gpu_vram_size);
 
 	print("HCR_EL2 %x SCTLR_EL2 %x\n", sysreg(HCR_EL2), sysreg(SCTLR_EL2));
 	print("leaving UEFI, stub %x handoff %x\n", p.stub_pa, p.handoff_pa);
