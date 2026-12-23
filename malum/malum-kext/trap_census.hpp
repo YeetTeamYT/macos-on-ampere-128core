@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace ravyn::trap_census {
+namespace malum::trap_census {
 
 /* First three words of the kext's RW region. The shim (which has no data of its own) reads them on every trap
  * and calls `record` when the magic matches and the pointer lies inside the kext's code. The magic keeps a
@@ -59,6 +59,12 @@ struct Abi {
     RecordFn record; /* nullptr until start() has enabled the census */
     uint64_t flags;  /* set once by configure_shim(), before userland runs */
     uint64_t *flagm_kept; /* kFlagmKeptSlots words, or nullptr; set before kFlagFlagmNop */
+    uint64_t reserved[4];
+    /* Interrupts. EL2 writes no_relay before XNU starts (and clears it if a later CPU needs the relay), so it
+     * has a cache line that nothing in EL1 writes. sleh_irq counts every interrupt entry in irqs. */
+    uint64_t no_relay;
+    uint64_t no_relay_line[7];
+    uint64_t irqs[4]; /* TRAP_ABI_IRQ_CPUS */
 };
 
 /* Trap fast-path policy from malum_flagm_patch, a bit mask; absent = kFlagmPatchDefault, 0 = all off:
@@ -580,7 +586,7 @@ bool start() noexcept;
  * Must run before userland starts; returns the flags published. */
 uint64_t configure_shim() noexcept;
 
-/* Copy what configure_shim() decided to the "TrapShim" property of RavynPi5Status (ioreg -rn RavynPi5Status
+/* Copy what configure_shim() decided to the "TrapShim" property of MalumPi5Status (ioreg -rn MalumPi5Status
  * -w0), where it stays readable after the boot log has scrolled out of the message buffer. Call after
  * status::publish(). False if the property could not be set. */
 bool publish_policy() noexcept;
@@ -588,10 +594,10 @@ bool publish_policy() noexcept;
 /* One reporting step: log the interval and refresh the ioreg copy. Called by the census thread. */
 void tick(uint32_t up_s, uint32_t dt_s) noexcept;
 
-} // namespace ravyn::trap_census
+} // namespace malum::trap_census
 
 extern "C" {
 /* The two words the shim reads, and the function it calls once start() has filled the pointer in. */
-extern ravyn::trap_census::Abi ravyn_trap_census_abi;
-void ravyn_trap_census_record(uint64_t pc, uint32_t insn, uint32_t disp, uint32_t detail);
+extern malum::trap_census::Abi malum_trap_census_abi;
+void malum_trap_census_record(uint64_t pc, uint32_t insn, uint32_t disp, uint32_t detail);
 }

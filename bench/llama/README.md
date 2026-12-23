@@ -5,6 +5,7 @@ Run as root on the Astra's macOS, except where noted. They expect llama.cpp 3e09
 | File | What it does |
 |---|---|
 | `cool-bench.sh` | 1B and 3B, both multiply kernels, each run starting from a cool card |
+| `card-bench.sh "CARD NAME" LABEL STEP...` | The RX 580's published llama.cpp rows for any card, with a time limit for each run |
 | `long.sh MODEL [ENV=VALUE...]` | 24 greedy tokens after a 57-token prompt, to compare text |
 | `qwen-cpu.sh` | Qwen4 35B A3B on the CPU: text, then `llama-bench` |
 | `qwen-gpu.sh NCMOE...` | The same model's `llama-bench` on the card, with NCMOE layers of experts in RAM |

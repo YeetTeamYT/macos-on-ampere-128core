@@ -12,10 +12,10 @@
 #include "i210_altra.hpp"
 #include "vma2_kpi.hpp"
 
-extern "C" ravyn::IOReturn kpi_AppleVirtualPlatformPCIEInterruptResolver_setDeviceInterrupts(
+extern "C" malum::IOReturn kpi_AppleVirtualPlatformPCIEInterruptResolver_setDeviceInterrupts(
     void *resolver, void *nub, uint32_t *vectors, uint32_t count);
 
-using namespace ravyn;
+using namespace malum;
 
 namespace {
 
@@ -140,30 +140,30 @@ bool bring_up() {
 
 /* Referenced by address: the GIC's third reg entry and the bridge's reg point at this page. */
 extern "C" __attribute__((section(".rodata.malum_msi_frame"), aligned(16384), used))
-const uint32_t ravyn_apple_usb_msi_frame[1024] = {0u, 0u, kMsiTyper};
+const uint32_t malum_apple_usb_msi_frame[1024] = {0u, 0u, kMsiTyper};
 
 #define MALUM_HOOK __attribute__((section(".text.malum_hooks"), used))
 
-extern "C" MALUM_HOOK uint32_t ravyn_apple_usb_cfg_read32(void *, uint32_t space, uint32_t offset) {
+extern "C" MALUM_HOOK uint32_t malum_apple_usb_cfg_read32(void *, uint32_t space, uint32_t offset) {
     return cfg_read(space, offset & 0xFCu, 4u);
 }
-extern "C" MALUM_HOOK uint32_t ravyn_apple_usb_cfg_read16(void *, uint32_t space, uint32_t offset) {
+extern "C" MALUM_HOOK uint32_t malum_apple_usb_cfg_read16(void *, uint32_t space, uint32_t offset) {
     return cfg_read(space, offset & 0xFEu, 2u);
 }
-extern "C" MALUM_HOOK uint32_t ravyn_apple_usb_cfg_read8(void *, uint32_t space, uint32_t offset) {
+extern "C" MALUM_HOOK uint32_t malum_apple_usb_cfg_read8(void *, uint32_t space, uint32_t offset) {
     return cfg_read(space, offset & 0xFFu, 1u);
 }
-extern "C" MALUM_HOOK void ravyn_apple_usb_cfg_write32(void *, uint32_t space, uint32_t offset, uint32_t v) {
+extern "C" MALUM_HOOK void malum_apple_usb_cfg_write32(void *, uint32_t space, uint32_t offset, uint32_t v) {
     cfg_write(space, offset & 0xFCu, 4u, v);
 }
-extern "C" MALUM_HOOK void ravyn_apple_usb_cfg_write16(void *, uint32_t space, uint32_t offset, uint32_t v) {
+extern "C" MALUM_HOOK void malum_apple_usb_cfg_write16(void *, uint32_t space, uint32_t offset, uint32_t v) {
     cfg_write(space, offset & 0xFEu, 2u, v & 0xFFFFu);
 }
-extern "C" MALUM_HOOK void ravyn_apple_usb_cfg_write8(void *, uint32_t space, uint32_t offset, uint32_t v) {
+extern "C" MALUM_HOOK void malum_apple_usb_cfg_write8(void *, uint32_t space, uint32_t offset, uint32_t v) {
     cfg_write(space, offset & 0xFFu, 1u, v & 0xFFu);
 }
 
-extern "C" MALUM_HOOK IOReturn ravyn_apple_usb_resolve_irq(void *, void *, uint32_t device, uint32_t pin,
+extern "C" MALUM_HOOK IOReturn malum_apple_usb_resolve_irq(void *, void *, uint32_t device, uint32_t pin,
                                                            uint32_t *irq) {
     if (!irq) return kIOReturnBadArgument;
     if (device != 0u || pin != 0u || !prepare()) return kIOReturnUnsupported;
@@ -173,7 +173,7 @@ extern "C" MALUM_HOOK IOReturn ravyn_apple_usb_resolve_irq(void *, void *, uint3
 
 /* Runs first in AppleUSBXHCIPCI::start. Nothing here fills in a wired interrupt for the PCI device, so do what the
  * platform's resolver would; setDeviceInterrupts ignores its first argument (apple_usb_patches.py checks). */
-extern "C" MALUM_HOOK void ravyn_apple_usb_prestart(void *, void *nub) {
+extern "C" MALUM_HOOK void malum_apple_usb_prestart(void *, void *nub) {
     if (!bring_up()) {
         klog("[ALTRA-USB] controller not usable\n");
         return;
@@ -187,12 +187,12 @@ extern "C" MALUM_HOOK void ravyn_apple_usb_prestart(void *, void *nub) {
 /* Replaces the first instruction of AppleUSBXHCIPCI::start, a hint that does nothing on this CPU. */
 __asm__(".pushsection .text.malum_hooks,\"ax\"\n"
         ".p2align 2\n"
-        ".globl ravyn_apple_usb_xhcipci_start_hook\n"
-        "ravyn_apple_usb_xhcipci_start_hook:\n"
+        ".globl malum_apple_usb_xhcipci_start_hook\n"
+        "malum_apple_usb_xhcipci_start_hook:\n"
         "  stp  x29, x30, [sp, #-32]!\n"
         "  mov  x29, sp\n"
         "  stp  x0, x1, [sp, #16]\n"
-        "  bl   ravyn_apple_usb_prestart\n"
+        "  bl   malum_apple_usb_prestart\n"
         "  ldp  x0, x1, [sp, #16]\n"
         "  ldp  x29, x30, [sp], #32\n"
         "  b    kpi_AppleUSBXHCIPCI_start + 4\n"

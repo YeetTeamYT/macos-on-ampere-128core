@@ -19,7 +19,7 @@ public:
     KextLock &operator=(const KextLock &) = delete;
 
 private:
-    ravyn::IORecursiveLock *lock_;
+    malum::IORecursiveLock *lock_;
 };
 
 } // namespace altra

@@ -12,7 +12,7 @@ Audited `geerlingguy/ProjectMalum` @ `e7290ca` (main). Goal: reach a serial-cons
 | `malum_el1_shim.c` interrupt hooks | **Mostly** | Already has a GICv3 path (`has_gicv3_sysregs()` → stock vma2 GICR/ICC code). Stock vma2 *is* GICv3, so Altra is closer to stock than the Pi. |
 | `malum_el2.c` EL2 stub | **Needs a board target** | Pi constants hard-coded (below). |
 | `malum_pack.py` image + DT | **Needs a board target** | Linux `Image`-header blob loaded by Pi firmware at fixed PAs. Altra boots via UEFI. |
-| `malum-kext` | **No (and must stay off)** | All BCM2712/RP1/V3D. Gated by `ravyn_pi5=1`, so it's inert if that arg is omitted. |
+| `malum-kext` | **No (and must stay off)** | All BCM2712/RP1/V3D. Gated by `malum_pi5=1`, so it's inert if that arg is omitted. |
 | `malum-metal` / `air2v3d` / `drm-xnu` | **No** | V3D only. Desktop would be CPU-composited on a dumb framebuffer. |
 | `malum-bmc` | **Replaced** | The Astra's real BMC (power + SOL serial) does the Pico BMC's job. |
 
@@ -55,7 +55,7 @@ ravynOS's EDK2-based EFI loader (`THIRD_PARTY_NOTICES.md`, `patches/efiloader-*`
 `--board pi5|altra` in `malum_pack.py`; `TARGET_ALTRA` in `malum_el2.c`. Pass UART/GIC/entry/boot_args addresses from the loader in registers instead of `#define`s. Keep the Pi path byte-identical (upstream-friendly).
 
 ### 3. First milestone: restore ramdisk, serial shell, `cpus=4`
-Same as Pi bring-up: `--with-ramdisk`, no `ravyn_pi5`, console on SOL. Success = `root#` on SOL.
+Same as Pi bring-up: `--with-ramdisk`, no `malum_pi5`, console on SOL. Success = `root#` on SOL.
 
 ### 4. Storage, USB and display via Apple's own drivers
 Stock vma2 has `AppleVirtualPlatformPCIE` (`pcie,vmapple1`) on a generic ECAM host (see `docs/APPLE-USB-STACK.md`). On Altra, point it at a **real** ECAM segment instead of emulated config space:
