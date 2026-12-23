@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # GPUs for macOS on the Astra
 
-macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.2) through pectin: `pectin-amdgpu` posts the card and starts it, the kext's `PectinPolarisAccelerator` owns its ring, radeonsi draws WindowServer's frames, and `PectinPolaris.bundle` gives apps a Metal compute device. Nothing else (Vega, RDNA, NVIDIA, Intel) has a driver here.
+macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.2) through pectin: `pectin-amdgpu` posts the card and starts it, the kext's `PectinPolarisAccelerator` owns its ring, radeonsi draws WindowServer's frames, and `PectinPolaris.bundle` gives apps a Metal compute device. The RX 6700 XT (RDNA2) works the same way. Nothing else (Vega, other RDNA cards, NVIDIA, Intel) has a driver here.
 
 ## Status
 
@@ -16,6 +16,7 @@ macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.
 |---|---|---|---|---|
 | XFX RX 460 4 GB | Polaris 11 | `1002:67ef` (`cf`) | **Tested on the Astra** | M13, boots 1–58; `m13-polany1-20261219-193330`: radeonsi checks, GPU direct HDMI at 57 fps |
 | RX 580 8 GB | Polaris 20 | `1002:67df` (`e7`) | **Tested on the Astra** | M14, `m14-580-8` (power management, Metal compute), `m14-580-11` to `-13` (radeonsi desktop on HDMI from boot); also on the Pi 5 (pectin fork, 2026-12-18 to 20) |
+| RX 6700 XT 12 GB | Navi 22 | `1002:73df` (`c1`) | **Tested on the Astra** | M17, `navi-si-14` to `-29`: desktop on HDMI and VGA, power management, Metal compute with textures; [details](#rx-6700-xt-navi-22-bring-up) |
 
 ## Should work
 
@@ -42,7 +43,7 @@ What could still differ from the RX 460, by card:
 |---|---|---|---|
 | Polaris 12 | RX 540, 550 (`699f:c7`), 540X, 550X, RX 640, Pro WX 2100 / 3100 / 3200, E9170 / E9171 | `6980`–`699f` | Its own firmware and golden registers, which pectin lacks |
 | Vega M | Intel Kaby Lake-G's Radeon RX Vega M | `694c` `694e` `694f` | Not a PCIe card |
-| Others | Tonga, Fiji, Vega, RDNA and later; other vendors | | No driver |
+| Others | Tonga, Fiji, Vega, RDNA and later except Navi 22; other vendors | | No driver |
 
 ## RX 6700 XT (Navi 22): bring-up
 
