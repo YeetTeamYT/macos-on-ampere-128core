@@ -16,6 +16,13 @@ void *dlsym(void *handle, const char *symbol);
 int printf(const char *format, ...);
 int snprintf(char *s, size_t n, const char *format, ...);
 int system(const char *command);
+void *popen(const char *command, const char *mode);
+int pclose(void *stream);
+char *fgets(char *s, int n, void *stream);
+int sscanf(const char *s, const char *format, ...);
+int memcmp(const void *a, const void *b, size_t n);
+int pthread_mutex_lock(void *mutex);
+int pthread_mutex_unlock(void *mutex);
 int open(const char *path, int flags, ...);
 int ioctl(int fd, unsigned long request, ...);
 int socket(int domain, int type, int protocol);
@@ -65,7 +72,8 @@ static id device, pipe_in, pipe_out;
 static int bpf;
 static volatile bool link_up;
 static volatile unsigned long rx_frames, rx_errors, tx_frames;
-static volatile unsigned long rx_ours, tx_asking; /* frames to our address; frames sent that should bring one */
+static volatile unsigned long probes_sent, probes_answered; /* ARP requests for the gateway */
+static uint8_t gateway[4]; /* 0.0.0.0: unknown */
 static uint8_t mac[6];
 static void *tx_free;
 
@@ -181,6 +189,12 @@ static uint32_t le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+/* An ARP reply to us from the gateway */
+static bool is_answer(const uint8_t *f, uint32_t len) {
+    static const uint8_t reply[10] = {0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 2};
+    return len >= 42 && !memcmp(f, mac, 6) && !memcmp(f + 12, reply, 10) && !memcmp(f + 28, gateway, 4);
+}
+
 /* A transfer is frames, each padded to 8 bytes, then one 32-bit header per frame, then a trailer: frame count (low
  * half) and the headers' offset (high half). */
 static void receive(const uint8_t *buf, uint32_t n) {
@@ -192,9 +206,7 @@ static void receive(const uint8_t *buf, uint32_t n) {
         if (pos + len > end) break;
         if ((h & 0xa0000000u) == 0 && len >= 14 && len <= FRAME_MAX && write(bpf, buf + pos, len) == (long)len) {
             rx_frames++;
-            const uint8_t *to = buf + pos;
-            if (to[5] == mac[5] && to[4] == mac[4] && to[3] == mac[3] && to[2] == mac[2] && to[1] == mac[1] && to[0] == mac[0])
-                rx_ours++;
+            if (is_answer(buf + pos, len)) probes_answered++;
         } else {
             rx_errors++;
         }
@@ -224,7 +236,7 @@ static void queue_receive(id data) {
 }
 
 /* Several sends are queued at once: completions may arrive only once a millisecond (usb_altra.cpp). */
-static void transmit(const uint8_t *frame, uint32_t len) {
+static void transmit_locked(const uint8_t *frame, uint32_t len) {
     static id slots[TX_BUFS];
     static unsigned next;
     if (!link_up || len > FRAME_MAX) return;
@@ -239,7 +251,6 @@ static void transmit(const uint8_t *frame, uint32_t len) {
         data = slots[next] = need(SEND(id, unsigned long)(SEND(id)(get_class("NSMutableData"), sel("alloc")),
                                                            sel("initWithLength:"), 8 + FRAME_MAX), "buffer");
     next = (next + 1) % TX_BUFS;
-    if (!(frame[0] & 1) || (frame[12] == 0x08 && frame[13] == 0x06)) tx_asking++; /* to one host, or ARP */
     uint32_t padded = len < 60 ? 60 : len, total = padded + 8;
     SEND(void, unsigned long)(data, sel("setLength:"), total);
     uint8_t *buf = SEND(uint8_t *)(data, sel("mutableBytes"));
@@ -266,6 +277,14 @@ static void transmit(const uint8_t *frame, uint32_t len) {
         exit(1);
     }
     pool_pop(pool);
+}
+
+/* macOS's frames and our own probes come from two threads */
+static void transmit(const uint8_t *frame, uint32_t len) {
+    static uint64_t mutex[8] = {0x32aaaba7}; /* PTHREAD_MUTEX_INITIALIZER */
+    pthread_mutex_lock(mutex);
+    transmit_locked(frame, len);
+    pthread_mutex_unlock(mutex);
 }
 
 struct bpf_header {
@@ -331,35 +350,64 @@ static void update_link(void) {
     link_up = true;
 }
 
+/* feth0's own address and gateway: with a second network port, the default route may be the other one's. */
+static bool addresses(int sock, uint8_t *own) {
+    char request[32] = "feth0", line[32] = ""; /* struct ifreq */
+    if (ioctl(sock, 0xc0206921 /* SIOCGIFADDR */, request)) return false;
+    memcpy(own, request + 20, 4);
+    if (gateway[0]) return true;
+    void *p = popen("ipconfig getoption feth0 router", "r");
+    if (!p) return false;
+    unsigned g[4] = {0};
+    bool ok = fgets(line, sizeof line, p) && sscanf(line, "%u.%u.%u.%u", &g[0], &g[1], &g[2], &g[3]) == 4;
+    pclose(p);
+    if (!ok) return false;
+    for (int i = 0; i < 4; i++)
+        gateway[i] = (uint8_t)g[i];
+    return gateway[0] != 0;
+}
+
 /* The adapter can also stall with sends completing and frames still coming in, while nothing it sends gets out
- * (m15-8). Then frames that ask for an answer bring none, not even the gateway's ARP reply. */
-static void check_answers(void) {
-    static unsigned long ours, asking;
-    static int silent, age;
-    age++;
-    if (!link_up || rx_ours != ours) {
-        ours = rx_ours;
-        asking = tx_asking;
+ * (m15-8). So ask the gateway for its address every 10 s. Counting any frame to us as an answer isn't enough: a host
+ * that keeps trying to reach us sends those too. */
+static void check_answers(int sock) {
+    static unsigned long answered;
+    static int age, silent;
+    static bool ever, asked;
+    if (!link_up || ++age % 10) return;
+    if (probes_answered != answered) {
+        answered = probes_answered;
+        ever = true;
         silent = 0;
-        return;
+    } else if (asked) {
+        silent++;
     }
-    if (++silent < 10 || tx_asking - asking < 5 || age < 60) return;
-    silent = 0;
-    if (system("g=$(route -n get default 2>/dev/null | awk '/gateway:/{print $2}'); [ -n \"$g\" ] || exit 1; "
-               "arp -d $g >/dev/null 2>&1; ping -c 3 -t 4 $g >/dev/null 2>&1; exit 0") != 0 || rx_ours != ours)
-        return;
-    uint16_t medium = 0, rx = 0, power = 0;
-    uint8_t usb = 0, clock = 0, monitor = 0;
-    control(true, MAC, MEDIUM, 2, &medium, 2);
-    control(true, MAC, RX_CTL, 2, &rx, 2);
-    control(true, MAC, PHY_POWER, 2, &power, 2);
-    control(true, MAC, USB_LINK, 1, &usb, 1);
-    control(true, MAC, CLOCK, 1, &clock, 1);
-    control(true, MAC, MONITOR, 1, &monitor, 1);
-    printf("usb_ethernet: no answers: received %lu (%lu to us), sent %lu; medium %#x rx %#x power %#x usb %#x clock %#x "
-           "monitor %#x phy %#x %#x %#x %#x %#x\n", rx_frames, rx_ours, tx_frames, medium, rx, power, usb, clock, monitor,
-           phy_read(0), phy_read(1), phy_read(4), phy_read(5), phy_read(PHY_STATUS));
-    reset_device();
+    asked = false;
+    if (silent == 3) memset(gateway, 0, 4); /* it may have changed */
+    /* a gateway that never answered may not answer anyone: reset for it only every 10 minutes */
+    if (silent >= (ever ? 6 : 60)) {
+        uint16_t medium = 0, rx = 0, power = 0;
+        uint8_t usb = 0, clock = 0, monitor = 0;
+        control(true, MAC, MEDIUM, 2, &medium, 2);
+        control(true, MAC, RX_CTL, 2, &rx, 2);
+        control(true, MAC, PHY_POWER, 2, &power, 2);
+        control(true, MAC, USB_LINK, 1, &usb, 1);
+        control(true, MAC, CLOCK, 1, &clock, 1);
+        control(true, MAC, MONITOR, 1, &monitor, 1);
+        printf("usb_ethernet: no answers: received %lu, sent %lu; %lu of %lu probes answered; medium %#x rx %#x power %#x "
+               "usb %#x clock %#x monitor %#x phy %#x %#x %#x %#x %#x\n", rx_frames, tx_frames, probes_answered, probes_sent,
+               medium, rx, power, usb, clock, monitor, phy_read(0), phy_read(1), phy_read(4), phy_read(5), phy_read(PHY_STATUS));
+        reset_device();
+    }
+    uint8_t own[4], frame[42] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 1};
+    if (!addresses(sock, own)) return;
+    memcpy(frame + 6, mac, 6);
+    memcpy(frame + 22, mac, 6);
+    memcpy(frame + 28, own, 4);
+    memcpy(frame + 38, gateway, 4);
+    transmit(frame, sizeof frame);
+    probes_sent++;
+    asked = true;
 }
 
 /* macOS takes feth0's address away, or the interface down, when its network services change: feth0 isn't one. */
@@ -437,9 +485,10 @@ int main(void) {
             waited = 0;
         }
         had_link = link_up;
-        check_answers();
+        check_answers(sock);
         if (i % 600 == 10)
-            printf("usb_ethernet: received %lu (%lu errors), sent %lu\n", rx_frames, rx_errors, tx_frames);
+            printf("usb_ethernet: received %lu (%lu errors), sent %lu; %lu of %lu probes answered\n", rx_frames, rx_errors, tx_frames,
+                   probes_answered, probes_sent);
         pool_pop(pool);
         usleep(1000000);
     }
