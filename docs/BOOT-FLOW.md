@@ -29,4 +29,4 @@ XNU starts the other CPUs with PSCI calls to the stub. The stub gives each CPU a
 | Timer | 54 MHz | `CNTFRQ_EL0` |
 | Console | RP1 UART0 / J14 | SPCR UART → BMC SOL |
 | Framebuffer | VideoCore mailbox | GOP (ASPEED VGA) |
-| Kexts | `ravyn_pi5=1` | Omitted; Pi kexts stay inert |
+| Kexts | `malum_pi5=1` | Omitted; Pi kexts stay inert |

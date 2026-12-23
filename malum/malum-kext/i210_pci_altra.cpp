@@ -12,10 +12,10 @@
 #include "i210_pci.hpp"
 #include "vma2_kpi.hpp"
 
-extern "C" ravyn::IOReturn kpi_AppleVirtualPlatformPCIEInterruptResolver_setDeviceInterrupts(
+extern "C" malum::IOReturn kpi_AppleVirtualPlatformPCIEInterruptResolver_setDeviceInterrupts(
     void *resolver, void *nub, uint32_t *vectors, uint32_t count);
 
-using namespace ravyn;
+using namespace malum;
 
 namespace {
 
@@ -149,7 +149,7 @@ bool prepare() {
 
 } // namespace
 
-namespace ravyn::i210_altra {
+namespace malum::i210_altra {
 
 uint32_t read_dword(uint32_t reg) { return prepare() ? g_function.read(reg) : 0xFFFFFFFFu; }
 
@@ -166,4 +166,4 @@ void write(uint32_t reg, uint32_t width, uint32_t value) {
         klog("[ALTRA-I210] macOS moved BAR 0 to %#x: the port can't work\n", bar);
 }
 
-} // namespace ravyn::i210_altra
+} // namespace malum::i210_altra

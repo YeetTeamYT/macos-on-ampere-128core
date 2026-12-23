@@ -9,7 +9,7 @@
 
 #include <stdint.h>
 
-namespace ravyn::i210_pci {
+namespace malum::i210_pci {
 
 constexpr uint32_t kBarMask = 0xFFF00000u; /* claims 1 MiB, so it and the USB controller fill the bridge's window */
 
@@ -67,4 +67,4 @@ class Function {
     }
 };
 
-} // namespace ravyn::i210_pci
+} // namespace malum::i210_pci
