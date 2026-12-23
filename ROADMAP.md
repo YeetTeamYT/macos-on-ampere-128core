@@ -6,8 +6,7 @@ Each milestone lands as one or more PRs. A milestone is done when its acceptance
 
 M0 to M18 are done, except M15's last speedup for prompts (M12 became [Upstream](#upstream-to-project-malum-and-pectin-was-m12)). macOS runs on 64 cores with an RX 6700 XT, which draws the desktop and apps' windows on its own HDMI port and copies the desktop to VGA. llama.cpp and Geekbench 7 Metal run on the card.
 
-- **In progress:** more [display modes](#gpu-after-m13) than 1080p60.
-- **Open:** [VGA at 60 Hz](#gpu-after-m13), the RX 580's [Geekbench Metal rerun](#later--benchmarks-owners-request-once-things-are-stable), and [SwiftUI previews and TextEdit's pause](#apps).
+- **Open:** [VGA at 60 Hz and window dragging above 1080p60](#gpu-after-m13), the RX 580's [Geekbench Metal rerun](#later--benchmarks-owners-request-once-things-are-stable), and [SwiftUI previews and TextEdit's pause](#apps).
 - **For later:** [sending changes upstream](#upstream-to-project-malum-and-pectin-was-m12).
 
 ## M0 — Harness
