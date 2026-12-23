@@ -23,6 +23,11 @@ static void store8(uint8_t *d, const uint8_t *s) {
     for (size_t i = 0; i < LEN; i += 8)
         __asm__ volatile("ldr x9, [%1]\n str x9, [%0]" ::"r"(d + i), "r"(s + i) : "x9", "memory");
 }
+/* what a kernel built without FP registers can do */
+static void pair8(uint8_t *d, const uint8_t *s) {
+    for (size_t i = 0; i < LEN; i += 16)
+        __asm__ volatile("ldp x9, x10, [%1]\n stp x9, x10, [%0]" ::"r"(d + i), "r"(s + i) : "x9", "x10", "memory");
+}
 static void store16(uint8_t *d, const uint8_t *s) {
     for (size_t i = 0; i < LEN; i += 16)
         __asm__ volatile("ldr q0, [%1]\n str q0, [%0]" ::"r"(d + i), "r"(s + i) : "v0", "memory");
@@ -49,10 +54,10 @@ static void run(const char *map, const char *path, off_t at) {
         return;
     }
     static const struct { const char *name; void (*f)(uint8_t *, const uint8_t *); size_t bytes; } t[] = {
-        {"8-byte", store8, LEN}, {"16-byte", store16, LEN}, {"32-byte pair", store32, LEN}, {"64-byte st1", store64, LEN},
+        {"8-byte", store8, LEN}, {"8-byte pair", pair8, LEN}, {"16-byte", store16, LEN}, {"32-byte pair", store32, LEN}, {"64-byte st1", store64, LEN},
         {"8 of every 64", sparse, LEN / 8}};
     uint32_t *want = aligned_alloc(64, LEN);
-    for (unsigned k = 0; k < 5; k++) {
+    for (unsigned k = 0; k < 6; k++) {
         double best = 1e9, sum = 0;
         for (unsigned r = 0; r < 5; r++) {
             for (size_t i = 0; i < LEN / 4; i++) want[i] = (uint32_t)(i * 2654435761u) + r * 77 + k;
@@ -64,7 +69,7 @@ static void run(const char *map, const char *path, off_t at) {
             best = a < best ? a : best, sum += a;
         }
         size_t bad = 0, n = 0;
-        for (size_t i = 0; i < LEN / 8; i += k == 4 ? 8 : 1, n++) bad += ((volatile uint64_t *)d)[i] != ((uint64_t *)want)[i];
+        for (size_t i = 0; i < LEN / 8; i += k == 5 ? 8 : 1, n++) bad += ((volatile uint64_t *)d)[i] != ((uint64_t *)want)[i];
         printf("%-16s %-14s best %6.2f ms, mean %6.2f ms, %6.1f MB/s, %zu of %zu words wrong\n", map, t[k].name, best, sum / 5,
                t[k].bytes / best / 1e3, bad, n);
         fflush(stdout);
