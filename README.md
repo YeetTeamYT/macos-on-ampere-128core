@@ -8,7 +8,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 
 **Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, the built-in Intel I210 Ethernet port, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
 
-**GPU acceleration** works on AMD Polaris-era cards. On the RX 460, WindowServer draws the desktop on the card through Mesa's radeonsi and shows it on the card's HDMI port at 57 fps. Apps get a Metal compute device, and llama.cpp runs on it. The RX 470/480/570/580/590 and RX 560 should work too; [docs/GPUS.md](docs/GPUS.md) lists what is tested. The RX 6700 XT, the first RDNA2 card (M17), draws the desktop too, copied to the VGA port for now. See [ROADMAP.md](ROADMAP.md).
+**GPU acceleration** works on AMD Polaris cards and on the first RDNA2 card, the RX 6700 XT. On the RX 460, WindowServer draws the desktop on the card through Mesa's radeonsi and shows it on the card's HDMI port at 57 fps. Apps get a Metal compute device, and llama.cpp runs on it. The RX 470/480/570/580/590 and RX 560 should work too; [docs/GPUS.md](docs/GPUS.md) lists what is tested. The RX 6700 XT (M17) draws the desktop on its own HDMI port at 60 fps and runs Metal compute, without Metal textures or power management yet. Other RX 6000 cards are untested; [Windfall's README](https://github.com/geerlingguy/windfall#compatibility) lists them. See [ROADMAP.md](ROADMAP.md).
 
 ## Goals
 
@@ -16,7 +16,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
 4. **More than 32 cores**: 64, the most this kernel can address. Done (M11).
-5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does all but drive its display (M17).
+5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16); the RX 6700 XT does the same without textures in Metal or power management yet (M17).
 
 ## Why 64 cores?
 
@@ -63,7 +63,7 @@ Background: [docs/AUDIT.md](docs/AUDIT.md). Hardware facts and open questions: [
 
 From a fresh Linux install to the macOS desktop, by hand. Each step says where to run it: **on the Astra** (its Linux) or **on your computer**, which can be any Linux computer on the same network. If you use Claude Code, see also [docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md); nothing here needs it.
 
-The scripts and boots below have all run on the Astra, but nobody has followed this page from a fresh install yet, and a few of its one-line commands are new ([ROADMAP.md](ROADMAP.md#setup-guide-without-ai-tools-docs-in-parallel-with-the-milestones)). Times come from the [bring-up log](docs/BRINGUP-LOG.md); steps without one haven't been timed.
+The scripts and boots below have all run on the Astra, but nobody has followed this page from a fresh install yet, and a few of its one-line commands are new. If a step fails, please open an issue. Times come from the [bring-up log](docs/BRINGUP-LOG.md); steps without one haven't been timed.
 
 ### What you need
 
@@ -74,7 +74,7 @@ The scripts and boots below have all run on the Astra, but nobody has followed t
 - **A serial console and power control:** The Astra's BMC does both. For other ways, see [Without this BMC](#without-this-bmc).
 - **Your computer:** Linux, on the same network as the Astra and its BMC. It must be a second computer, because the Astra reboots during the steps. Ours is a Raspberry Pi 5. A Mac hasn't been tried; see [Your computer](#your-computer).
 - **The macOS restore image:** `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25.6 GB, from Apple (step 5). No other version works: the patches are addresses in this kernel.
-- **A GPU (optional):** An AMD Polaris 10 or 11 card with HDMI; [docs/GPUS.md](docs/GPUS.md) lists them. Without one, the CPU draws the desktop on the BMC's VGA.
+- **A GPU (optional):** An AMD Polaris 10 or 11 card with HDMI, or an RX 6700 XT; [docs/GPUS.md](docs/GPUS.md) lists them. Without one, the CPU draws the desktop on the BMC's VGA.
 
 ### 1. Prepare Linux on the Astra
 
@@ -400,7 +400,7 @@ harness/astra-pack --macos --desktop
 
 Then boot, `install` (which refuses if the card has no recording) and `start` as above.
 
-The RX 6700 XT needs no recording: skip `record` for it. It runs Metal compute, without textures, and draws the desktop, copied to the VGA port (`harness/astra-polaris boot`, then reboot macOS). See [docs/GPUS.md](docs/GPUS.md#rx-6700-xt-navi-22-bring-up).
+The RX 6700 XT needs no recording: skip `record` for it. It runs Metal compute, without textures, and draws the desktop: on its HDMI port with `harness/astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, or copied to the VGA port with `harness/astra-polaris boot` alone, from macOS's next boot on. The HDMI monitor must be connected at power-on. See [docs/GPUS.md](docs/GPUS.md#rx-6700-xt-navi-22-bring-up).
 
 llama.cpp runs on the card through `PectinPolaris.bundle` (as root on macOS, after `start`). Building it needs Apple's Command Line Tools, which `softwareupdate` installs without an Apple ID, and cmake:
 
