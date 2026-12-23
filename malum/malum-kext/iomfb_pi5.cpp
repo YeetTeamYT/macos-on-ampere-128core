@@ -618,6 +618,23 @@ void set_layer0(IOSurface *s) noexcept {
     }
 }
 
+#if TARGET_ALTRA
+/* The cursor's place comes in the mode's pixels, but the card enlarges it with the frame: to the frame's pixels. The
+ * enlarged size and its bars are those of set_frame in Windfall's gfx10_display.inc. */
+void to_frame(int32_t &x, int32_t &y) noexcept {
+    const int64_t w = g_frame_w, h = g_frame_h, mw = g_screen_w, mh = g_screen_h;
+    if (!w || !h || w > mw || h > mh || (w == mw && h == mh)) return;
+    const bool wide = w * mh >= h * mw;
+    const int64_t ow = wide ? mw : (w * mh / h) & ~1LL, oh = wide ? (h * mw / w) & ~1LL : mh;
+    const auto map = [](int64_t v, int64_t bar, int64_t from, int64_t to) {
+        const int64_t n = 2 * (v - bar) * to + from; /* rounded; the pointer may lie left of or above the picture */
+        return static_cast<int32_t>(n >= 0 ? n / (2 * from) : -((-n + 2 * from - 1) / (2 * from)));
+    };
+    x = map(x, (mw - ow) / 2, ow, w);
+    y = map(y, (mh - oh) / 2, oh, h);
+}
+#endif
+
 void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     if (s != g_cur.surf) {
         retain(s);
@@ -631,6 +648,7 @@ void set_cursor(IOSurface *s, int32_t x, int32_t y) noexcept {
     if (g_cur.m && g_cur.m->fourcc == kFourccRGhA) g_cur.m = nullptr; // the cursor blend handles BGRA only
     g_cur.screen = Rect{};
 #if TARGET_ALTRA
+    to_frame(x, y);
     if (!g_cur.m) altra::display::cursor(nullptr, 0u, 0u, 0u, 0, 0);
 #endif
     if (!g_cur.m) return;
