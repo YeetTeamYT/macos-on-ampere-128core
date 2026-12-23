@@ -507,7 +507,7 @@ void compose(uint8_t *fb, const Rect &r) noexcept {
 #if TARGET_ALTRA
 /* Whether the last layer 0 went to the screen by the card's page flip: then VGA's compose is skipped (it would read
  * WindowServer's stale pixels, 3.5 ms a 1080p frame, before the vblank WindowServer waits for). */
-bool g_direct = false;
+volatile bool g_direct = false;
 /* The renderer also writes each frame into WindowServer's surface (MalumScanoutCopied, without
  * MALUM_GPU_SCANOUT_ONLY): then the VGA's copy thread composes, so no swap waits for it. */
 bool g_vga = false;
@@ -516,25 +516,29 @@ volatile uint32_t g_cursor_changes = 0u;
 
 /* The plug-in tags each display framebuffer with the RX 460 scanout buffer the renderer copies it to. */
 void scanout_flip(const IOSurface *s) noexcept {
-    g_direct = g_vga = false;
-    if (!s) return;
+    bool direct = false, vga = false; /* set at the end: the copy thread looks at g_direct without the lock */
     uint32_t err = 0u;
-    OSObject *v = kpi_IOSurface_copyValue(s, "MalumScanoutSlot", &err);
-    if (!v) return;
+    OSObject *v = s ? kpi_IOSurface_copyValue(s, "MalumScanoutSlot", &err) : nullptr;
+    if (!v) {
+        g_direct = g_vga = false;
+        return;
+    }
     const OSMetaClass *meta = vcall<const OSMetaClass *>(v, kpi::kSlotGetMetaClass);
     const char *cls = meta ? kpi_OSMetaClass_getClassName(meta) : nullptr;
     if (cls && cls[0] == 'O' && cls[1] == 'S' && cls[2] == 'S') { // OSString / OSSymbol
         const char *t = kpi_OSString_getCStringNoCopy(v);
         if (t && t[0] >= '0' && t[0] <= '2' && !t[1]) {
             altra::display::flip(uint32_t(t[0] - '0'));
-            g_direct = true;
+            direct = true;
             if (OSObject *copied = kpi_IOSurface_copyValue(s, "MalumScanoutCopied", &err)) {
-                g_vga = true;
+                vga = true;
                 release(copied);
             }
         }
     }
     release(v);
+    g_vga = vga;
+    g_direct = direct;
 }
 #endif
 
