@@ -18,7 +18,7 @@ macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.
 | RX 580 8 GB | Polaris 20 | `1002:67df` (`e7`) | **Tested on the Astra** | M14, `m14-580-8` (power management, Metal compute), `m14-580-11` to `-13` (radeonsi desktop on HDMI from boot); also on the Pi 5 (pectin fork, 2026-12-18 to 20) |
 | RX 6700 XT 12 GB | Navi 22 | `1002:73df` (`c1`) | **Tested on the Astra** | M17, `navi-si-14` to `-29`: desktop on HDMI and VGA, power management, Metal compute with textures; [details](#rx-6700-xt-navi-22-bring-up) |
 | Radeon PRO W7700 16 GB | Navi 32 | `1002:7470` | **Tested on the Astra** | `navi32-mac-1` to `-5`: desktop on DisplayPort (passive HDMI adapter) and VGA, display modes, power management, Metal compute with textures, apps; [details](#radeon-pro-w7700-navi-32-bring-up) |
-| RX 9070 XT 16 GB | Navi 48 | `1002:7550` (`c0`) | In progress, **not under macOS yet** | `navi48-9`: under Linux, Windfall's own code starts it and runs a compiled Metal kernel; no display |
+| RX 9070 XT 16 GB | Navi 48 | `1002:7550` (`c0`) | In progress, **not under macOS yet** | `navi48-9`: under Linux, Windfall's own code starts it and runs a compiled Metal kernel; `navi48-15`, `-16`: 1920x1080 over HDMI |
 
 ## Should work
 
@@ -70,7 +70,7 @@ harness/astra-navi test navi22-1     # our own post, firmware, ring and compute 
 harness/astra-navi restore navi22-1  # the card back to amdgpu
 ```
 
-The same commands take a Radeon PRO W7700 (Navi 32) instead, or an RX 9070 XT (Navi 48), whose `test` ends after the Metal kernel and the clocks. That card must not get a bus reset after its own reset: its link stays down until a power cycle (`navi48-2`).
+The same commands take a Radeon PRO W7700 (Navi 32) instead, or an RX 9070 XT (Navi 48), whose `test` also shows a test pattern on the monitor. An RX 9070 XT must not get a bus reset after its own reset: its link stays down until a power cycle (`navi48-2`).
 
 **It worked if** the `test` log ends with `RESULT: the ring, fence and compute shader tests passed`. If the card hangs Linux, use `harness/astra-power cycle`; the log keeps the last lines.
 
