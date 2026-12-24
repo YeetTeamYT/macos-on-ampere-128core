@@ -45,7 +45,7 @@ bool add_class(CustomMetaClass &meta, const char *name, const OSMetaClass *super
 
 /* ---------------------------------------------------------------- display */
 
-/* A second screen: the RX 460's scanout surface, once pectin-amdgpu has set a mode (Windfall's MIRROR). */
+/* A second screen: the RX 460's scanout surface, once windfall-amdgpu has set a mode (Windfall's MIRROR). */
 struct Mirror {
     volatile uint64_t *fb; /* device memory, like g_vram; nullptr: no copy, the card shows its own cursor */
     uint32_t rows, words, pitch_words; /* what both screens share; 8-byte words */
@@ -344,7 +344,7 @@ void altra::display::flip(uint32_t slot) noexcept {
 }
 
 void altra::display::modes(const wf_display &d) noexcept {
-    static ::malum::display::iomfb::Mode list[WF_DISPLAY_MAX_MODES]; /* one caller: pectin-amdgpu */
+    static ::malum::display::iomfb::Mode list[WF_DISPLAY_MAX_MODES]; /* one caller: windfall-amdgpu */
     for (uint32_t i = 0; i < d.count; ++i) {
         const wf_mode &m = d.modes[i];
         list[i] = {m.clock,

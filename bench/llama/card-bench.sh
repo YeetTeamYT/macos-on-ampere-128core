@@ -11,7 +11,7 @@ LIMIT=${LIMIT:-900} REST=${REST:-120} START=${START:-50} GCN=${GCN:-1}
 cd /var/root/llama.cpp || exit 1; [ -e "/var/root/m15/$l.txt" ] && { echo "$l.txt exists"; exit 1; }
 exec > "/var/root/m15/$l.txt" 2>&1
 export GGML_METAL_DEVICE_NAME="$card" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1
-C=/usr/local/malum-gpu/polaris/pectin-amdgpu
+C=/usr/local/malum-gpu/polaris/windfall-amdgpu
 M1=llama-3.2-1b-q8_0.gguf; M3=Llama-3.2-3B-Instruct-Q4_K_M.gguf; Q=/var/root/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
 temp() { $C clocks 2>&1 | sed -nE 's/.*(temperature:|edge) ([0-9]+) C.*/\2/p' | tail -1; }
 cool() { t=$(temp); if [ -z "$t" ]; then sleep "$REST"; else for _ in $(seq 90); do [ "${t:-999}" -le "$START" ] && break; sleep 4; t=$(temp); done; fi

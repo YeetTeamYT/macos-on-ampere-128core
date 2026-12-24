@@ -124,7 +124,7 @@ uint32_t g_blob_head = 0u;
 uint32_t g_blob_tail = 0u;
 
 #if TARGET_ALTRA
-/* What the card's monitor lists, once pectin-amdgpu has read it. g_out stays the VGA's; g_screen is the mode macOS picked,
+/* What the card's monitor lists, once windfall-amdgpu has read it. g_out stays the VGA's; g_screen is the mode macOS picked,
  * and g_frame the size it draws, which is smaller when it wants the display to enlarge it. */
 constexpr uint32_t kMaxModes = 32u;
 Mode g_modes[kMaxModes]{};
@@ -948,7 +948,7 @@ void set_refresh(uint32_t mhz) noexcept {
 IOReturn mfb_set_digital_out_mode(void *self, uint32_t color_id, uint32_t timing_id) noexcept {
     klog("[MALUM-IOMFB] set_digital_out_mode(color %u, timing %u)\n", color_id, timing_id);
 #if TARGET_ALTRA
-    if (g_mode_count) { /* pectin-amdgpu asks for the pick, and sets it on the card a moment later */
+    if (g_mode_count) { /* windfall-amdgpu asks for the pick, and sets it on the card a moment later */
         const uint32_t index = timing_id - kTimingId;
         if (index >= g_mode_count || color_id != kColorId) return kIOReturnUnsupported;
         const Mode &m = g_modes[index];
