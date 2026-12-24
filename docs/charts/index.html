@@ -54,6 +54,7 @@ why and give each number's source.</p>
   var MACHINES = {
     m128linux: { name: 'Altra Max M128 (Linux, 128 cores)' },
     m128linux64: { name: 'Altra Max M128 (Linux, 64 cores)' },
+    m128macos126: { name: 'Altra Max M128 (macOS, 126 cores)', hl: true },
     m128macos: { name: 'Altra Max M128 (macOS, 64 cores)', hl: true },
     m4max: { name: 'Apple M4 Max (Mac Studio)' },
     neo: { name: 'MacBook Neo (A18 Pro)' },
@@ -77,8 +78,8 @@ why and give each number's source.</p>
     m4promini: { name: 'Mac mini, M4 Pro, 20-core GPU' },
     rx6700avg: { name: 'RX 6700 XT, other computers (average)' }
   };
-  // m128linux64 only shows where a chart lists it.
-  var ALL = Object.keys(MACHINES).filter(function (k) { return k !== 'm128linux64'; });
+  // m128linux64 and m128macos126 only show where a chart lists them.
+  var ALL = Object.keys(MACHINES).filter(function (k) { return k !== 'm128linux64' && k !== 'm128macos126'; });
   var GB = ['m128linux', 'm128linux64', 'm128macos', 'm4max', 'neo', 'pi5linux', 'pi5macos'];
   var LLM = ['m128rx6700', 'm128w7700', 'm128rx580', 'm128rx460', 'm128cpu', 'm3ultra', 'neo', 'pi5rx6700', 'pi5rx6700iq1', 'pi5rx580', 'pi5rx580iq1', 'pi5rx460'];
   var PI = 'Pi 5: the "macOS on Pi 5" project, GCN prompt kernel and flash attention on, no added power limit; RX 6700 XT on 2026-12-24 (d675560, 256-row tiles), RX 580 on 2026-12-23 ' +
@@ -114,11 +115,12 @@ why and give each number's source.</p>
     { title: 'Cinebench 2026 Multi-Thread', unit: 'points',
       values: { m128linux: null, m128macos: 11298, m4max: 7830, neo: 1439, pi5linux: null, pi5macos: 589 },
       notes: 'M4 Max (16-core): CPU-Monkey; reviews report 7,657–7,934. MacBook Neo: Tom\'s Hardware review.' },
-    { title: 'HPL (Linpack)', unit: 'Gflops',
-      values: { m128linux: 1652.4, m128macos: 770.4, m4max: 685.0, neo: 57.012, pi5linux: 37.888, pi5macos: null },
+    { title: 'HPL (Linpack)', unit: 'Gflops', only: ['m128linux', 'm128macos126', 'm128macos', 'm4max', 'neo', 'pi5linux'],
+      values: { m128linux: 1652.4, m128macos126: 1518.0, m128macos: 1018.3, m4max: 685.0, neo: 57.012, pi5linux: 37.888, pi5macos: null },
       notes: 'Linux and other Macs: geerlingguy/top500-benchmark (OpenMPI and OpenBLAS; the M4 Max in Docker; Pi 5 ' +
-             '16 GB). Altra macOS: HPL 2.3 as one rank on Apple Accelerate, N = 80000 (docs/HPL.md), not directly ' +
-             'comparable.' },
+             '16 GB). Altra macOS: HPL 2.3 as one rank on OpenBLAS, 2026-12-24 (docs/HPL.md), not directly ' +
+             'comparable: N = 160000 on 126 cores, an experimental setup, and N = 80000 on 64, the default. ' +
+             'At N = 80000, 126 cores give 1,394. With Apple\'s Accelerate instead of OpenBLAS, 64 cores gave 770.' },
     { title: 'Memory Bandwidth (STREAM-style triad)', unit: 'GB/s',
       values: { m128linux: 168.6, m128macos: 172.5, m4max: null, neo: null, pi5linux: 7.7, pi5macos: null },
       notes: 'bench/io/mem.c, the same source built for Linux and macOS, best of 10 at the best thread count ' +
