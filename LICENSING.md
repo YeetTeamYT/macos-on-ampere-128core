@@ -23,6 +23,7 @@ Every new source file starts with an SPDX line: `SPDX-License-Identifier: GPL-3.
 | LLVM | Apache-2.0 WITH LLVM-exception | Malum toolchains, llvmpipe | OK with GPLv3 |
 | gnu-efi | Mostly BSD-3-Clause; a few files BSD-4-Clause, one LGPL-2.1+ | Loader: two objects and headers | OK (below) |
 | HPL 2.3 (netlib) | BSD-style with an advertising clause (University of Tennessee) | Benchmark: downloaded and checked by `bench/hpl/build.sh`, never committed | OK as a separate program; see below |
+| OpenBLAS 0.3.34 | BSD-3-Clause | Benchmark: downloaded and checked by `bench/hpl/build-openblas.sh`, never committed | OK |
 | macOS (IPSW, kernelcache, DeviceTree, TrustCaches) | Apple proprietary | Supplied by the user at build time | Never commit, never distribute built images |
 
 ## Flags

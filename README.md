@@ -15,7 +15,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 1. **Serial single-user mode**: `root#` on the BMC serial console. Done (M4).
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
-4. **More than 32 cores**: 64, the most this kernel can put in one processor set. Done (M11). Up to 126 with a second set, as an experiment that is slower for some work.
+4. **More than 32 cores**: 64, the most this kernel can put in one processor set. Done (M11). Up to 126 with a second set, as an experiment.
 5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16), the RX 6700 XT (M17) and the Radeon PRO W7700.
 
 ## Why 64 cores?
@@ -28,7 +28,7 @@ Apple's kernel for this platform is built for at most 32 CPUs. We patched the co
 
 The kernel tracks groups of CPUs (which are running, which may take work, which have something waiting) as a single 64-bit number, one bit per CPU. CPU 0 is bit 0, CPU 63 is bit 63, and there is no bit 64. On arm64, shifting a 1 left by 64 places wraps around to shift 0, so CPU 64 would land on CPU 0's bit and the two would be mistaken for each other. Fixing that means turning every one of those numbers into a wider structure and changing every instruction that reads or writes them. That needs the kernel's source code, and Apple hasn't published the source for this release. Intel Macs stop at 64 cores for the same reason.
 
-There is a way around it, though: those numbers belong to a processor set, and a patch can give the kernel a second set for the other cores. `astra-pack --cpus` above 64 (up to 126) does that, and macOS runs its desktop on 126 cores. It is an experiment: shell loops keep all 126 busy, but HPL got 450 Gflops against 770 on 64 cores, so 64 stays the default.
+There is a way around it, though: those numbers belong to a processor set, and a patch can give the kernel a second set for the other cores. `astra-pack --cpus` above 64 (up to 126) does that, and macOS runs its desktop on 126 cores. It is an experiment: HPL with OpenBLAS reaches 1,394 Gflops on 126 cores against 1,018 on 64 at the same size, and 1,518 at a larger one. Apple's own math library, Accelerate, is slower with 126 threads than with 64 ([docs/HPL.md](docs/HPL.md)), and so is some work inside the kernel, so 64 stays the default.
 
 ![Activity Monitor's CPU History on the Astra, Core 1 to Core 126 busy](docs/images/activity-monitor-126-cores.jpg)
 
