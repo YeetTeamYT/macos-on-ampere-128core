@@ -116,11 +116,11 @@ why and give each number's source.</p>
       values: { m128linux: null, m128macos: 11298, m4max: 7830, neo: 1439, pi5linux: null, pi5macos: 589 },
       notes: 'M4 Max (16-core): CPU-Monkey; reviews report 7,657–7,934. MacBook Neo: Tom\'s Hardware review.' },
     { title: 'HPL (Linpack)', unit: 'Gflops', only: ['m128linux', 'm128macos126', 'm128macos', 'm4max', 'neo', 'pi5linux'],
-      values: { m128linux: 1652.4, m128macos126: 1518.0, m128macos: 1018.3, m4max: 685.0, neo: 57.012, pi5linux: 37.888, pi5macos: null },
+      values: { m128linux: 1652.4, m128macos126: 1658.2, m128macos: 1018.3, m4max: 685.0, neo: 57.012, pi5linux: 37.888, pi5macos: null },
       notes: 'Linux and other Macs: geerlingguy/top500-benchmark (OpenMPI and OpenBLAS; the M4 Max in Docker; Pi 5 ' +
              '16 GB). Altra macOS: HPL 2.3 as one rank on OpenBLAS, 2026-12-24 (docs/HPL.md), not directly ' +
-             'comparable: N = 160000 on 126 cores, an experimental setup, and N = 80000 on 64, the default. ' +
-             'At N = 80000, 126 cores give 1,394. With Apple\'s Accelerate instead of OpenBLAS, 64 cores gave 770.' },
+             'comparable: N = 232000 (400 GiB) on 126 cores, an experimental setup, and N = 80000 on 64, the default. ' +
+             'At N = 80000, 126 cores give 1,394, and 1,518 at N = 160000. With Apple\'s Accelerate instead of OpenBLAS, 64 cores gave 770.' },
     { title: 'Memory Bandwidth (STREAM-style triad)', unit: 'GB/s',
       values: { m128linux: 168.6, m128macos: 172.5, m4max: null, neo: null, pi5linux: 7.7, pi5macos: null },
       notes: 'bench/io/mem.c, the same source built for Linux and macOS, best of 10 at the best thread count ' +
