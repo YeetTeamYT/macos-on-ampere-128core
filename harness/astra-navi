@@ -9,7 +9,7 @@
 #            post and gfx-status, starts the card, runs a compiled Metal kernel on it (run-kernel) and checks CPU writes
 #            to VRAM. Run record first: it saves the VBIOS that post needs. Needs astra-polaris build's packages.
 #            Navi 32: no check of the CPU's writes, but the monitor's EDID, a test picture on it, and the clocks after 10 s idle.
-#            Navi 48: gfx-test (ring, fence, compute shader) instead of the Metal kernel, and the clocks; no display yet.
+#            Navi 48: no check of the CPU's writes and no display yet, but the clocks after 10 s idle.
 #   restore  Resets the card's bus (Navi 32 and 48: amdgpu resets it) and gives the card back to amdgpu.
 # Output: logs/NAME-DATE-COMMAND.log, written as it arrives, so a card that hangs Linux still leaves its last lines;
 # larger files in logs/NAME-DATE-COMMAND/. The VBIOS and the firmware are AMD's: they stay out of git.
@@ -222,11 +222,9 @@ PY
       gfx=10
       fw=(navy_flounder_{sos,smc,sdma,ce,pfp,me,mec,mec2,rlc})
     fi
-    if ((gfx < 12)); then
-      # The same compiler build that astra-polaris uses.
-      WINDFALL_ACO_BUILD=$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 "$HOME/malum/windfall/aco/build.sh" 2>&1 | grep -E 'error|built'
-      "$HOME/polaris-build/aco/pectin-aco" --builtin fill_buffer --gfx $gfx -o "$work/fill$gfx.paco"
-    fi
+    # The same compiler build that astra-polaris uses.
+    WINDFALL_ACO_BUILD=$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 "$HOME/malum/windfall/aco/build.sh" 2>&1 | grep -E 'error|built'
+    "$HOME/polaris-build/aco/pectin-aco" --builtin fill_buffer --gfx $gfx -o "$work/fill$gfx.paco"
     mkdir -p "$work/fw"
     for f in "${fw[@]}"; do
       zstd -q -d -f "/lib/firmware/amdgpu/$f.bin.zst" -o "$work/fw/$f.bin"
@@ -237,8 +235,8 @@ PY
     tool post
     tool gfx-status
     ok=0
+    tool run-kernel "$work/fill$gfx.paco" || ok=$?
     if [[ $id = 7550 ]]; then
-      tool gfx-test || ok=$?
       sleep 10
       tool clocks || true
       # A failed start can leave the card at 300 W without work (navi48-3).
@@ -246,7 +244,6 @@ PY
       say "done"
       exit "$ok"
     fi
-    tool run-kernel "$work/fill$gfx.paco" || ok=$?
     if [[ $id = 7470 ]]; then
       tool display-edid || true
       tool modeset || true
