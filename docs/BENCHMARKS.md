@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D), 25463 (RX 580, [536374](https://browser.geekbench.com/v7/gpu/536374)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)) |
+| Geekbench 7.1.2 Metal | 219 (V3D), 25463 (RX 580, [536374](https://browser.geekbench.com/v7/gpu/536374)), 87348 (RX 6700 XT, [537987](https://browser.geekbench.com/v7/gpu/537987)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)) |
 
 ### Same machine under Linux
 
@@ -116,28 +116,37 @@ The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-
 
 In a 24-token test the 3B model's text was sensible with either kernel but not identical; the cause isn't confirmed. The 1B text was identical.
 
-Both cards on the Pi 5, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The RX 580 ran on 2026-12-23 without an added limit, on Windfall 6746943, and on 2026-12-22 capped at 110 W and 1100 MHz, on 0f03db4. Its own limit is 145 W and 1200 MHz. The RX 460 ran on 2026-12-22 without an added limit:
+The cards on the Pi 5, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The RX 6700 XT (AMD's own, 12 GB) ran on 2026-12-24 without an added limit, on Windfall d675560; its own limits are 186 W and 2854 MHz, and Windfall holds its memory at 1000 MHz. The RX 580 ran on 2026-12-23 without an added limit, on Windfall 6746943, and on 2026-12-22 capped at 110 W and 1100 MHz, on 0f03db4. Its own limit is 145 W and 1200 MHz. The RX 460 ran on 2026-12-22 without an added limit:
 
-| Test | RX 580 | RX 580, 110 W | RX 460 |
-|---|---|---|---|
-| Llama 3.2 3B Instruct Q4_K_M, pp512 | **417.72 t/s** | 369.44 t/s | 191.13 t/s |
-| Same, pp4096 | **200.98 t/s** | 190.21 t/s | 88.06 t/s |
-| Same, tg128 | **58.96 t/s** | 54.27 t/s | 29.95 t/s |
-| Same, pp4096 + tg128 | **184.62 t/s** | 174.42 t/s | 79.84 t/s |
-| Llama 3.2 1B Q8_0, pp512 | **1183.26 t/s** | 1114.94 t/s | 504.34 t/s |
-| Same, tg128 | **107.26 t/s** | 98.10 t/s | 56.73 t/s |
-| Qwen4 35B A3B UD-IQ1_M, 14 layers of experts on the CPU, pp512 | 12.05 t/s | 12.08 t/s | not run |
-| Same, tg128 | 5.32 t/s | 5.25 t/s | not run |
-| Geekbench 7.1.2 Metal | **25463** ([536374](https://browser.geekbench.com/v7/gpu/536374), Windfall cda0339); 23811 ([534961](https://browser.geekbench.com/v7/gpu/534961)) on 6746943 | 1951 ([534265](https://browser.geekbench.com/v7/gpu/534265)) | no score |
-| VRAM read (`polaris-metal-test` read4, 144 groups) | 243.7 GB/s | 244.4 GB/s | 98.7 GB/s |
-| VRAM copy, read + written (copy4) | 210.6 GB/s | 212.0 GB/s | 93.6 GB/s |
-| Window drag, the card drawing the desktop (median of 5) | 228.5 moves/s | 230.7 moves/s | 230.8 moves/s |
+| Test | RX 6700 XT | RX 580 | RX 580, 110 W | RX 460 |
+|---|---|---|---|---|
+| Llama 3.2 3B Instruct Q4_K_M, pp512 | **1141.7 t/s** | 417.72 t/s | 369.44 t/s | 191.13 t/s |
+| Same, pp4096 | **791.9 t/s** | 200.98 t/s | 190.21 t/s | 88.06 t/s |
+| Same, tg128 | **107.4 t/s** | 58.96 t/s | 54.27 t/s | 29.95 t/s |
+| Same, pp4096 + tg128 | **643.9 t/s** | 184.62 t/s | 174.42 t/s | 79.84 t/s |
+| Llama 3.2 1B Q8_0, pp512 | **2894.5 t/s** | 1183.26 t/s | 1114.94 t/s | 504.34 t/s |
+| Same, tg128 | **155.2 t/s** | 107.26 t/s | 98.10 t/s | 56.73 t/s |
+| Qwen4 35B A3B UD-IQ1_M, all expert layers on the card, pp512 | **42.39 t/s** | does not fit | does not fit | not run |
+| Same, tg128 | **9.92 t/s** | does not fit | does not fit | not run |
+| Qwen4 35B A3B UD-IQ1_M, 14 layers of experts on the CPU, pp512 | **15.33 t/s** | 12.05 t/s | 12.08 t/s | not run |
+| Same, tg128 | **8.45 t/s** | 5.32 t/s | 5.25 t/s | not run |
+| Qwen4 35B A3B UD-IQ2_XXS, all expert layers on the card, pp512 | **49.64 t/s** | not run | not run | not run |
+| Same, tg128 | **9.05 t/s** | not run | not run | not run |
+| Geekbench 7.1.2 Metal | **87348** ([537987](https://browser.geekbench.com/v7/gpu/537987), Windfall 8fdbae0) | 25463 ([536374](https://browser.geekbench.com/v7/gpu/536374), Windfall cda0339); 23811 ([534961](https://browser.geekbench.com/v7/gpu/534961)) on 6746943 | 1951 ([534265](https://browser.geekbench.com/v7/gpu/534265)) | no score |
+| VRAM read (`polaris-metal-test` read4, 144 groups) | **381–384 GB/s** | 243.7 GB/s | 244.4 GB/s | 98.7 GB/s |
+| VRAM copy, read + written (copy4) | **272–276 GB/s** | 210.6 GB/s | 212.0 GB/s | 93.6 GB/s |
+| Window drag, the card drawing the desktop (median of 5; RX 6700 XT: range of 9) | 231.3–239.9 moves/s | 228.5 moves/s | 230.7 moves/s | 230.8 moves/s |
 
-- **Settings:** `-ngl 99 -lm none -fa on` with `GGML_METAL_MUL_MM_GCN=1`; `-r 2` for 3B, `-r 3` for 1B, `-fa 0 -r 1` for Qwen4. On the RX 460, Windfall bf3a2c6, and ed6dccc for the window drag.
+- **Settings:** `-ngl 99 -lm none -fa on` with `GGML_METAL_MUL_MM_GCN=1`; `-r 2` for 3B, `-r 3` for 1B, `-fa 0 -r 1` for Qwen4. The RX 6700 XT had `GGML_METAL_MUL_MM_GCN=2`, about 10% faster than 1 for its prompts and the same for generation, and `-r 3` for 3B too. On the RX 460, Windfall bf3a2c6, and ed6dccc for the window drag.
 - **RX 580, 3B, other settings:** without `-fa`, as in ai-benchmarks issue 58, pp512 and pp4096 are 409.89 and 201.02 t/s. At 110 W the table's four tests gave 377.20 / 191.60 / 54.45 / 174.28 t/s without `-fa`, and pp512 was 271.84 without the GCN kernel.
-- **Window drag doesn't rank the cards:** both are at the display's 60 Hz. The Pi's own GPU does 237.9 moves/s, also at about 60 fps.
-- **Geekbench Metal:** the RX 580's gain comes from Windfall PRs [48](https://github.com/geerlingguy/windfall/pull/48), [56](https://github.com/geerlingguy/windfall/pull/56) and [68](https://github.com/geerlingguy/windfall/pull/68), not from the power limit: without them it scored 1936 with no limit. No validation errors on the RX 580. The RX 460 crashed on a Windfall bug that is now fixed, and hasn't been rerun.
-- **Peaks, by the card's own sensor:** RX 580 157 W and 69 °C in 3B (138 W on average), 104 W and 53 °C in Qwen4; at 110 W, 111 W and 70 °C (llama.cpp), 84 W and 59 °C (Geekbench); RX 460 51 W and 62 °C (llama.cpp).
+- **RX 6700 XT, the same day on Windfall 77df03e:** 3B 1143.8 / 790.4 / 109.3 / 643.2 t/s in the table's order, 1B 2889.1 and 163.6.
+- **RX 6700 XT against the same card in the Astra:** 3B pp512 is 3% slower on the Pi, tg128 13% and Geekbench Metal 27%.
+- **RX 6700 XT, a larger Qwen4:** UD-IQ3_XXS needs 13 layers' experts on the CPU, and then gives 3.51 (pp64) and 4.08 t/s (tg16).
+- **RX 6700 XT, VRAM read:** with 576 and 2304 groups it varied between about 267 and 375 GB/s from run to run; the cause is unknown.
+- **RX 6700 XT, window drag:** p99 gap 5.0–8.7 ms, longest 14.5 ms, at 32–33 W. Only 3 of the 9 runs started at a load below 3 (236.5–239.9 moves/s).
+- **Window drag doesn't rank the cards:** all are at the display's 60 Hz. The Pi's own GPU does 237.9 moves/s, also at about 60 fps.
+- **Geekbench Metal:** the RX 580's gain comes from Windfall PRs [48](https://github.com/geerlingguy/windfall/pull/48), [56](https://github.com/geerlingguy/windfall/pull/56) and [68](https://github.com/geerlingguy/windfall/pull/68), not from the power limit: without them it scored 1936 with no limit. The RX 6700 XT's score is one run; its engine ran at about 2660 MHz under load, but sat at 500 MHz in more than half of the readings, waiting between tests. No validation errors on the RX 580. The RX 460 crashed on a Windfall bug that is now fixed, and hasn't been rerun.
+- **Peaks, by the card's own sensor:** RX 6700 XT 231 W in single readings and 96 °C at the hotspot in llama.cpp (2.5–2.65 GHz, at its power limit for most of it), 190 W in Qwen4 without reaching a limit, 159 W and 77 °C at the hotspot in Geekbench (mostly 106–115 W); RX 580 157 W and 69 °C in 3B (138 W on average), 104 W and 53 °C in Qwen4; at 110 W, 111 W and 70 °C (llama.cpp), 84 W and 59 °C (Geekbench); RX 460 51 W and 62 °C (llama.cpp).
 - **Qwen4:** IQ1_M is much smaller than the Astra's Q4_K_M below, so the two don't compare directly.
 
 Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), on the card at 110 W before its repaste (`m15-17-20261222-024027`, Windfall b7d5fc9) and without a limit after it (`shared-1-20261222-133018`, Windfall 19ae058). The CPU runs are from `m15-17`. The card can't hold the model, so most experts stay in RAM:
