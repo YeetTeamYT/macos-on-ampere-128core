@@ -96,7 +96,7 @@ case "${1:-}" in
     # A new file each time: macOS remembers the signature of the old one. boot.env (astra-polaris boot) and gpu.card (the boot's) stay.
     # shellcheck disable=SC2029  # dir expands locally on purpose.
     tar c -C "$out" . | ssh "$mac" "mkdir -p $dir.new && tar x -C $dir.new && chown -R 0:0 $dir.new &&
-      chmod 644 $dir.new/*.paco && for f in boot.env gpu.card; do [ ! -f $dir/\$f ] || cp -p $dir/\$f $dir.new/ || exit 1; done &&
+      chmod -R go-w $dir.new && chmod 644 $dir.new/*.paco && for f in boot.env gpu.card; do [ ! -f $dir/\$f ] || cp -p $dir/\$f $dir.new/ || exit 1; done &&
       rm -rf $dir && mv $dir.new $dir &&
       mkdir -p /Library/GPUBundles && rm -rf /Library/GPUBundles/PectinPolaris.bundle &&
       cp -a $dir/PectinPolaris.bundle /Library/GPUBundles/"
