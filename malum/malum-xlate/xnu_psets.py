@@ -66,6 +66,9 @@ PATCHES = (
     # kmem_init keeps the kernel map out of the region: start 7 MiB lower, same end
     (0xFFFFFE000A843F5C, 0xAA1303E1, 0xD15C0261),  # mov x1, x19 -> sub x1, x19, #0x700000
     (0xFFFFFE000A843F60, 0x52A00608, 0x52A01408),  # mov w8, #0x300000 -> #0xa00000, ORed into the start
+    # ml_parse_cpu_topology takes a CPU for each bit of a one-word mask (cpumask=, all ones by default) and shifts it
+    # right, so it stopped at 64. Shift in copies of the top bit.
+    (0xFFFFFE000A0AA09C, 0xD341FED4, 0x9341FED4),  # lsr x20, x22, #1 -> asr
     # ledger_tab_settle waits for the CPUs in a one-word bitmap; wait for each CPU's entry instead
     (0xFFFFFE0009F3BC28, 0xDAC012C8, 0x5100070B),  # clz x8, x22 -> sub w11, w24, #1
     (0xFFFFFE0009F3BC2C, 0x5200150B, NOP),

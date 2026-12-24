@@ -86,6 +86,7 @@ What it changes:
 - **From a bit back to a CPU:** 14 places load `processor_array[bit]`; they now add 64 for set 1. The loop that wakes idle CPUs from a global mask signals both CPUs of a bit; a signal too many does nothing.
 - **CPU masks on the stack:** `ledger_tab_settle` and `pmap_tte_remove` wait for other CPUs through a one-word mask, and would miss some. They now check each CPU.
 - **Stealing:** with two sets `thread_select` tries to steal a thread from the other, but Clutch's function for that is a stub that returns with the set locked, and the caller locks it again. The patch takes the path for one set, so a thread changes sets only when it wakes up.
+- **CPU list:** `ml_parse_cpu_topology` shifts a one-word mask right once per CPU of the DeviceTree and stopped at 64 (`cores96-20261224-013610`: `hw.activecpu: 64` with `cpus=96`). The shift now keeps the top bit.
 - **Copy windows:** 3 for each of 128 CPUs, at `0xfffffecfff600000 + (index << 21 | cpu << 14)`, below the 3 MiB they had. `kmem_init`'s reservation and `pmap_enter_options`' range check follow.
 - **Other bounds:** the reset handler and the EL2 stub search 128 CPUs, the PRNG gets 128 generators, and ticket locks never use the hypervisor's wait call, whose mask is one word (our stub doesn't offer it).
 
