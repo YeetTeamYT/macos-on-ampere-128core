@@ -41,7 +41,8 @@ Up to 126 of the Astra's 128. The default is 64, because some work is slower wit
 
 **Why 64 is still the default.** Going past 64 is an experiment:
 
-- HPL with OpenBLAS gains 37%: 1,394 Gflops on 126 cores against 1,018 on 64 at the same size. A larger run reaches 1,518.
+- HPL with OpenBLAS gains 37%: 1,394 Gflops on 126 cores against 1,018 on 64 at the same size. A run that fills 401 GiB of RAM reaches 1,658.
+- Geekbench 7's multi-core score drops 15%, from 23633 on 64 cores to 20173 on 126 ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)).
 - Apple's own math library, Accelerate, is slower with 126 threads than with 64 ([docs/HPL.md](docs/HPL.md)), and so is some work inside the kernel.
 - Sleep, most apps and long uptimes are untested.
 

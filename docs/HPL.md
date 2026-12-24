@@ -83,7 +83,7 @@ macOS 27.2.1 (26B131), `--desktop`, 256 GiB for macOS, branch `m11-cpus`. 48 CPU
 
 ### 126 CPUs, and OpenBLAS (2026-12-24)
 
-Boots: A is `cores126-desk-20261224-020401`, B `cores126-ram500-desk-20261224-040223`, C `cores126-ram500b-desk-20261224-060018`, all with 126 CPUs, D `cores-fallback64b-20261224-054412` with 64. NB = 256 and 1 × 1 as above, one run each unless listed twice.
+Boots: A is `cores126-desk-20261224-020401`, B `cores126-ram500-desk-20261224-040223`, C `cores126-ram500b-desk-20261224-060018`, E `cores126-ram500c-desk-20261224-084355`, all with 126 CPUs, D `cores-fallback64b-20261224-054412` with 64. NB = 256 and 1 × 1 as above, one run each unless listed twice.
 
 | Boot | CPUs | RAM | BLAS | Threads | N | Time | Gflops | Scaled residual |
 |---|---|---|---|---|---|---|---|---|
@@ -96,8 +96,9 @@ Boots: A is `cores126-desk-20261224-020401`, B `cores126-ram500-desk-20261224-04
 | C | 126 | 500 GiB | OpenBLAS | 126 | 40000 | 41.61 s | 1,025.3 | 4.74e-03 PASSED |
 | B | 126 | 500 GiB | OpenBLAS | 126 | 80000 | 244.92 s | 1,393.7 | 4.48e-03 PASSED |
 | D | 64 | 256 GiB | OpenBLAS | 64 | 80000 | 335.21 s | 1,018.3 | 4.48e-03 PASSED |
-| B | 126 | 500 GiB | OpenBLAS | 126 | 160000 | 1798.83 s | **1,518.0** | 3.36e-03 PASSED |
+| B | 126 | 500 GiB | OpenBLAS | 126 | 160000 | 1798.83 s | 1,518.0 | 3.36e-03 PASSED |
 | C | 126 | 500 GiB | OpenBLAS | 126 | 232000 | 4973.90 s | 1,673.7 | not verified, see below |
+| E | 126 | 500 GiB | OpenBLAS | 126 | 232000 | 5020.32 s | **1,658.2** | 4.25e-03 PASSED |
 
 **Accelerate, not the kernel patch, held 126 CPUs back.** On the same boot, Accelerate got 827 Gflops with `VECLIB_MAXIMUM_THREADS=64` and 390 with all 126 threads, and OpenBLAS 1,394 with 126. At N = 80000 OpenBLAS gains 37% from 64 to 126 CPUs.
 
@@ -108,9 +109,87 @@ What else was measured on boot B:
 - **64 threads already use all the memory bandwidth:** 188 GB/s reading with 64 threads and with 126.
 - **Accelerate with 126 threads:** both processor sets equally busy, 1 to 3% system time, 25 to 60% idle. A `sample` shows threads in dgemm's inner loop or waiting for work. It did only 5.3 Gflops per second of CPU time, against 11.5 for OpenBLAS, and heated the DIMMs more (91 °C against 77 °C at N = 80000). That fits blocking that is wrong for this CPU's caches, so it goes to memory more often, but we didn't measure cache misses.
 
-At 126 CPUs the theoretical peak is 3,024 Gflops, so 1,518 is 50%.
+At 126 CPUs the theoretical peak is 3,024 Gflops, so 1,658 is 55%.
 
-N = 232000 filled 401 GiB without swapping and was solved at 1,674 Gflops (55%), but its answer was not verified: the script on the Linux host that ran it over ssh was stopped after 2 hours, during HPL's residual check, and HPL lost its output. Everything smaller passed. To repeat it, keep the output on the Mac, and allow 2 h 15 min: about 16 min to generate the matrix on one core, 83 to solve, over 19 to check. The SoC reached 83 °C and the hottest DIMM (C1) 93 °C, where it leveled off.
+N = 232000 fills 401 GiB, without swapping. The first run (boot C) was solved at 1,674 Gflops, but its answer was not verified: the script on the Linux host that ran it over ssh was stopped after 2 hours, during HPL's residual check, and HPL lost its output. The second (boot E) ran in the background on the Mac with its output in a file there, and passed at 1,658. The whole program took 2 h 1 min: 18 min to generate the matrix, 84 to solve, 19 to check. The SoC reached 83 °C and the hottest DIMM (C1) 91 °C, against 93 °C in the first run.
+
+Average power, measured by the owner:
+
+| CPUs | BLAS | N | Gflops | Power | Gflops/W |
+|---|---|---|---|---|---|
+| 64 | Accelerate | 80000 | 770.4 | 291 W | 2.65 |
+| 126 | OpenBLAS | 160000 | 1,518.0 | 475 W | 3.20 |
+| 126 | OpenBLAS | 232000 | 1,658.2 | 482 W | 3.44 |
+
+### The run that fills the RAM, in full
+
+HPL's complete output on boot E. Its clock is Pacific time: the program ran from 14:48:03 to 16:49:11 UTC and the solve from 15:06:21 to 16:30:01 UTC.
+
+```
+================================================================================
+HPLinpack 2.3  --  High-Performance Linpack benchmark  --   December 2, 2018
+Written by A. Petitet and R. Clint Whaley,  Innovative Computing Laboratory, UTK
+Modified by Piotr Luszczek, Innovative Computing Laboratory, UTK
+Modified by Julien Langou, University of Colorado Denver
+================================================================================
+
+An explanation of the input/output parameters follows:
+T/V    : Wall time / encoded variant.
+N      : The order of the coefficient matrix A.
+NB     : The partitioning blocking factor.
+P      : The number of process rows.
+Q      : The number of process columns.
+Time   : Time in seconds to solve the linear system.
+Gflops : Rate of execution for solving the linear system.
+
+The following parameter values will be used:
+
+N      :  232000 
+NB     :     256 
+PMAP   : Row-major process mapping
+P      :       1 
+Q      :       1 
+PFACT  :   Right 
+NBMIN  :       4 
+NDIV   :       2 
+RFACT  :   Crout 
+BCAST  :  1ringM 
+DEPTH  :       1 
+SWAP   : Mix (threshold = 64)
+L1     : transposed form
+U      : transposed form
+EQUIL  : yes
+ALIGN  : 8 double precision words
+
+--------------------------------------------------------------------------------
+
+- The matrix A is randomly generated for each test.
+- The following scaled residual check will be computed:
+      ||Ax-b||_oo / ( eps * ( || x ||_oo * || A ||_oo + || b ||_oo ) * N )
+- The relative machine precision (eps) is taken to be               1.110223e-16
+- Computational tests pass if scaled residuals are less than                16.0
+
+================================================================================
+T/V                N    NB     P     Q               Time                 Gflops
+--------------------------------------------------------------------------------
+WR11C2R4      232000   256     1     1            5020.32             1.6582e+03
+HPL_pdgesv() start time Thu Dec 24 07:06:21 2026
+
+HPL_pdgesv() end time   Thu Dec 24 08:30:01 2026
+
+--------------------------------------------------------------------------------
+||Ax-b||_oo/(eps*(||A||_oo*||x||_oo+||b||_oo)*N)=   4.25106618e-03 ...... PASSED
+================================================================================
+
+Finished      1 tests with the following results:
+              1 tests completed and passed residual checks,
+              0 tests completed and failed residual checks,
+              0 tests skipped because of illegal input values.
+--------------------------------------------------------------------------------
+
+End of Tests.
+================================================================================
+```
 
 ### The first 64-CPU run in full
 

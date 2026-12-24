@@ -11,6 +11,8 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
 | Geekbench 7.1.2 Metal | 219 (V3D), 25463 (RX 580, [536374](https://browser.geekbench.com/v7/gpu/536374)), 87348 (RX 6700 XT, [537987](https://browser.geekbench.com/v7/gpu/537987)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT), **117190** (PRO W7700) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)), `bench-w7700-20261223-1938` ([537853](https://browser.geekbench.com/v7/gpu/537853)) |
 
+With 126 CPUs and 500 GiB (an experiment, see [KERNEL.md](KERNEL.md)), Geekbench 7.1.2 CPU scores 1005 single-core and **20173** multi-core, 15% less than with 64 CPUs and 256 GiB ([1167880](https://browser.geekbench.com/v7/cpu/1167880), one run, `bench-gb7-cpu126-20261224` on boot `cores126-ram500c-desk-20261224-084355`). Why was not measured. HPL gains from the same CPUs ([HPL.md](HPL.md)).
+
 ### Same machine under Linux
 
 Geekbench 7.1.2 Linux ARM Preview on the Astra's Ubuntu 26.04.1 (kernel 7.0.0), and on the harness's Raspberry Pi 5 (Pi OS, 2.4 GHz):
