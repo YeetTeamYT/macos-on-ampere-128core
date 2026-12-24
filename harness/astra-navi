@@ -66,12 +66,13 @@ tool() {
   say "windfall-amdgpu $*"
   sudo -n env PECTIN_PCI="$gpu" PECTIN_ROM="$vbios" timeout 180 "$work/windfall-amdgpu" --fw "$work/fw" "$@"
 }
+link() { sudo -n lspci -vv -s "$bridge" | grep -o 'DLActive[+-]' || echo "no DLActive"; }
 # Takes the card's functions off Linux, resets the bus below its bridge and finds them again, with no driver bound.
 reset_card() {
   local f
-  say "resetting the bus below $bridge"
+  say "resetting the card below $bridge"
   echo 0 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
-  # Without the card below it Linux puts the bridge to sleep, and a sleeping bridge hides the card from the rescan.
+  # Without the card below it Linux puts the bridge to sleep.
   echo on | sudo -n tee "/sys/bus/pci/devices/$bridge/power/control" >/dev/null
   trap 'echo 1 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
     echo auto | sudo -n tee "/sys/bus/pci/devices/$bridge/power/control" >/dev/null' EXIT
@@ -82,12 +83,21 @@ reset_card() {
   if [[ $id != 73df ]]; then
     prepare
     tool gfx-reset
+    say "link after gfx-reset: $(link)"
   fi
   for f in "/sys/bus/pci/devices/${gpu%.*}".*; do echo 1 | sudo -n tee "$f/remove" >/dev/null; done
-  sudo -n setpci -s "$bridge" BRIDGE_CONTROL=40:40
-  sleep 0.1
-  sudo -n setpci -s "$bridge" BRIDGE_CONTROL=00:40
+  # Navi 48's link stayed down after a bus reset that followed its mode 1 reset (navi48-2); amdgpu does without one.
+  if [[ $id != 7550 ]]; then
+    sudo -n setpci -s "$bridge" BRIDGE_CONTROL=40:40
+    sleep 0.1
+    sudo -n setpci -s "$bridge" BRIDGE_CONTROL=00:40
+  fi
   sleep 1
+  for _ in {1..10}; do
+    [[ "$(link)" != DLActive- ]] && break
+    sleep 1
+  done
+  say "link before the rescan: $(link)"
   echo 1 | sudo -n tee "/sys/bus/pci/devices/$bridge/rescan" >/dev/null
   sleep 1
   if [[ ! -e "$dev/vendor" ]]; then
