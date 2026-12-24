@@ -221,6 +221,7 @@ The PRO W7700 (16 GB, RDNA3) in the Astra under macOS on 2026-12-23, run `bench-
 - **Output is right:** 1B matches the CPU's text with the stock kernel and `GCN=2`, 3B with `GCN=1` and `GCN=2`. 3B with the stock kernel differs late in the sentence and still reads well, as on the RX 6700 XT.
 - **Qwen4** has the second of two runs; the first gave 100.79 and 15.58. `-ncmoe 20` and lower fail to allocate.
 - **The 3B rows** are from a second boot, `navi32-mac-6-20261223-200851`, with the same Windfall.
+- **Clocks:** the memory clock was held high in all these runs. Since Windfall PR 96 the card idles in a low-power mode instead: run `sudo ./pectin-amdgpu clocks --mclk-level max` before a benchmark to get the same settings.
 
 ### Charts
 
