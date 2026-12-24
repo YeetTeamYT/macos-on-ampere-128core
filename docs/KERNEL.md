@@ -83,7 +83,7 @@ What it changes:
 
 - **Memory:** the arrays for 128 CPUs and the two sets go into the freed half of `internal_call_storage` and into half of the kernel's message buffer (`smsg_bufc`, now 64 KiB).
 - **The second set:** `sched_num_psets` is 2 from the start, `sched_init` calls our code, which sets up set 1 as `processor_bootstrap` does set 0, and `ml_bootstrap_processors` puts each CPU into its set. Our code (118 instructions) takes the last page of FairPlayIOKit's code, which never runs here.
-- **From a bit back to a CPU:** 15 places load `processor_array[bit]`; they now add 64 for set 1. The loop that wakes idle CPUs from a global mask signals both CPUs of a bit; a signal too many does nothing.
+- **From a bit back to a CPU:** 14 places load `processor_array[bit]`; they now add 64 for set 1. The loop that wakes idle CPUs from a global mask signals both CPUs of a bit; a signal too many does nothing.
 - **CPU masks on the stack:** `ledger_tab_settle` and `pmap_tte_remove` wait for other CPUs through a one-word mask, and would miss some. They now check each CPU.
 - **Stealing:** with two sets `thread_select` tries to steal a thread from the other, but Clutch's function for that is a stub that returns with the set locked, and the caller locks it again. The patch takes the path for one set, so a thread changes sets only when it wakes up.
 - **Copy windows:** 3 for each of 128 CPUs, at `0xfffffecfff600000 + (index << 21 | cpu << 14)`, below the 3 MiB they had. `kmem_init`'s reservation and `pmap_enter_options`' range check follow.
