@@ -195,9 +195,10 @@ The PRO W7700 (16 GB, RDNA3) in the Astra under macOS on 2026-12-23, run `bench-
 |---|---|---|
 | Llama 3.2 1B Q8_0, pp512 | 3056.45 ± 1.73 | **3999.64 ± 21.74** (stock kernel) |
 | Same, tg128 | 195.07 ± 0.17 | **206.33 ± 1.08** |
-| Llama 3.2 3B Instruct Q4_K_M, pp512 | 1179.51 ± 1.20 | **1350.81 ± 5.59** (`GCN=1`) |
-| Same, tg128 | 123.82 ± 0.08 | **128.29 ± 0.17** |
-| Same, pp4096 | 807.87 ± 1.21 | not finished |
+| Llama 3.2 3B Instruct Q4_K_M, pp512 | 1179.51 ± 1.20 | **1382.88 ± 3.03** (`GCN=1`) |
+| Same, tg128 | 123.82 ± 0.08 | **128.86 ± 0.05** |
+| Same, pp4096 | 807.87 ± 1.21 | **927.30 ± 3.61** |
+| Same, pp4096 + tg128 | 671.17 ± 0.22 | **752.07 ± 0.23** |
 | Qwen4 35B A3B UD-Q4_K_M, `-ncmoe 33 -nopo 1 -t 24`, pp512 | **123.49 ± 0.38** | 122.63 |
 | Same, tg128 | **18.60 ± 0.03** | 15.92 |
 | Same, as many experts on the card as fit, pp512 / tg128 | 136.44 / **21.02** (`-ncmoe 25`) | **142.81** / 19.28 (`-ncmoe 21`) |
@@ -210,7 +211,7 @@ The PRO W7700 (16 GB, RDNA3) in the Astra under macOS on 2026-12-23, run `bench-
 - **Prompt kernels:** which one is fastest differs by model on this card. pp512 with the stock one, `GCN=1` and `GCN=2`: 3999.64, 3709.13 and 3223.17 at 1B, 1213.47, 1350.81 and 1231.65 at 3B.
 - **Output is right:** 1B matches the CPU's text with the stock kernel and `GCN=2`, 3B with `GCN=1` and `GCN=2`. 3B with the stock kernel differs late in the sentence and still reads well, as on the RX 6700 XT.
 - **Qwen4** has the second of two runs; the first gave 100.79 and 15.58. `-ncmoe 20` and lower fail to allocate.
-- **pp4096** has no full run yet.
+- **The 3B rows** are from a second boot, `navi32-mac-6-20261223-200851`, with the same Windfall.
 
 ### Charts
 
