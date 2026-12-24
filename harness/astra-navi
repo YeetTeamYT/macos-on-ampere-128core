@@ -71,7 +71,10 @@ reset_card() {
   local f
   say "resetting the bus below $bridge"
   echo 0 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
-  trap 'echo 1 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null' EXIT
+  # Without the card below it Linux puts the bridge to sleep, and a sleeping bridge hides the card from the rescan.
+  echo on | sudo -n tee "/sys/bus/pci/devices/$bridge/power/control" >/dev/null
+  trap 'echo 1 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
+    echo auto | sudo -n tee "/sys/bus/pci/devices/$bridge/power/control" >/dev/null' EXIT
   for f in "/sys/bus/pci/devices/${gpu%.*}".*; do
     [[ -e "$f/driver" ]] && basename "$f" | sudo -n tee "$f/driver/unbind" >/dev/null
   done
@@ -87,7 +90,12 @@ reset_card() {
   sleep 1
   echo 1 | sudo -n tee "/sys/bus/pci/devices/$bridge/rescan" >/dev/null
   sleep 1
-  [[ -e "$dev/vendor" ]] || { echo "the card did not come back after the reset" >&2; exit 1; }
+  if [[ ! -e "$dev/vendor" ]]; then
+    echo "the card did not come back after the reset; the bridge above it:" >&2
+    cat "/sys/bus/pci/devices/$bridge/power_state" "/sys/bus/pci/devices/$bridge/power/runtime_status" >&2 || true
+    sudo -n lspci -vv -s "$bridge" | grep -E 'LnkSta:|Bus:' >&2 || true
+    exit 1
+  fi
   sudo -n lspci -vv -s "$gpu" | grep -E 'Region|LnkSta:'
 }
 bind_amdgpu() {
