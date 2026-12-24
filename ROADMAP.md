@@ -362,7 +362,7 @@ Each step below is ready to pick up; the files, reasons and checks are in docs/U
 - [ ] `VTTBR_EL2` set to 0 on every CPU, for both, as a precaution. Boot on a Pi 5 first.
 - [ ] Mesa: the two llvmpipe changes, rebased on its `main`.
 - [ ] DarwinTV: imageblock size and 16-bit images, split out of Windfall's `air.patch`.
-- [ ] Tidy the owner's open pectin PRs (#22, #24, #25): most of their code is on pectin's `main` or replaced there.
+- [x] Tidy the owner's pectin PRs: all of them are on pectin's `main` or replaced there, except #53, which is new ([list](docs/UPSTREAM.md#our-pectin-pull-requests)).
 - [x] Take in a newer Malum: `0befe54` ([#99](https://github.com/geerlingguy/macos-on-ampere/pull/99)), running since `navi-si-29`.
 - [ ] Drop the copies Malum now carries.
 - [ ] Ask Malum whether it wants the Altra target at all, before preparing that series.
