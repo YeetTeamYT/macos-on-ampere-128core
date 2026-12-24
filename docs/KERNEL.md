@@ -40,7 +40,9 @@ XNU takes its timer as a GIC Group 0 FIQ and writes `ICC_BPR0_EL1` and `ICC_IGRP
 
 `AppleVirtualPlatform` maps `0x30010000`, `0x4ffff8` and registers from `0x400000`, where Apple's hypervisor puts devices. On Altra the first read raised an SError. `pack_altra.py` makes all three functions return their "mapping failed" value.
 
-## CPU limit: 32 at most
+## CPU limit: 32 in Apple's kernel, 126 in ours
+
+Apple's kernel stops at 32 CPUs. `xnu_cpus.py` raises that to 64, the default, and `xnu_psets.py` to 126, an experiment.
 
 `cpu_to_processor()` indexes a table at `0xfffffe000abe5a58` with 16-byte entries. The next variable the code references is `0x200` bytes later, so the table holds at most 32 entries. All 32 work (`m6-smp32-plain-20261216-235630`). `--cpus` above 32 enlarges it and every other per-CPU array; see below.
 
@@ -50,7 +52,7 @@ Apple has published no source for the kernel we boot (`xnu-13432.41.4~25`; the n
 
 Limits:
 
-- **64:** the scheduler's CPU sets are one 64-bit word; xnu asserts `MAX_CPUS <= 64` (`osfmk/kern/processor.h`, 12377). More need a second set; see "Past 64".
+- **64:** the scheduler's CPU sets are one 64-bit word; xnu asserts `MAX_CPUS <= 64` (`osfmk/kern/processor.h`, 12377). More need a second set; see [Past 64](#past-64-a-second-processor-set).
 - **48:** CPU copy windows take 4 pages of 16 KiB per CPU in the 3 MiB from `0xfffffffbffd00000` to the top of kernel space. More needs that base moved.
 - Our configuration (`VMAPPLE`) uses the Clutch scheduler, so no structure has an array of `MAX_CPUS` inside it (the Edge scheduler's `processor_set` does).
 
@@ -77,7 +79,9 @@ CPU-count constants (every 32 and 31 in the functions above, the topology and CP
 
 **49 to 64.** pmap gives each CPU 4 copy windows, 16 KiB pages it maps physical memory through for `bcopy_phys`, `bzero_phys` and `ml_phys_read`/`write`. A window's address is `0xfffffecfffd00000 + (index << 14 | cpu << 16)`, in 3 MiB under the top of kernel space: room for 48 CPUs. Above 48, `xnu_cpus.py` changes the 6 places that build that address to `index << 20 | cpu << 14` and the bounds from 4 windows to 3, so the same 3 MiB holds 3 windows for each of 64 CPUs. A copy uses at most 2 windows, and an interrupt reading physical memory during one a third. 64 CPUs pass the M6 memory test (`m11-m6-64`: 64 and 96 jobs of 1 GiB, every checksum the same, 96 in 124 s) and run the desktop and HPL (`m11-desk64`).
 
-**Past 64 (experiment, 126 CPUs boot).** The scheduler keeps sets of CPUs as one 64-bit word (`cpumap_t`): `cpu_bitmask`, `recommended_bitmask`, `cpu_state_map[]` and others in `processor_set`, set with `1ULL << cpu_id` on the global CPU number. On arm64 a shift by 64 wraps to 0, so CPU 64 gets CPU 0's bit. Widening the words needs a kernel built from source. But the words belong to a processor set, so `malum-xlate/xnu_psets.py` gives the kernel, built with `MAX_PSETS = 1`, a second one: CPUs 0 to 63 stay in set 0, CPUs 64 and up go to set 1, and the two CPUs that share a bit are never in the same word. `--cpus` above 64 uses it, up to 126. `--cpus 64 --pset-split 32` puts 32 CPUs in each set, to try the second set before any two CPUs share a bit. Without either, the output is the same as before, byte for byte.
+### Past 64: a second processor set
+
+An experiment; 126 CPUs boot. The scheduler keeps sets of CPUs as one 64-bit word (`cpumap_t`): `cpu_bitmask`, `recommended_bitmask`, `cpu_state_map[]` and others in `processor_set`, set with `1ULL << cpu_id` on the global CPU number. On arm64 a shift by 64 wraps to 0, so CPU 64 gets CPU 0's bit. Widening the words needs a kernel built from source. But the words belong to a processor set, so `malum-xlate/xnu_psets.py` gives the kernel, built with `MAX_PSETS = 1`, a second one: CPUs 0 to 63 stay in set 0, CPUs 64 and up go to set 1, and the two CPUs that share a bit are never in the same word. `--cpus` above 64 uses it, up to 126. `--cpus 64 --pset-split 32` puts 32 CPUs in each set, to try the second set before any two CPUs share a bit. Without either, the output is the same as before, byte for byte.
 
 What it changes:
 

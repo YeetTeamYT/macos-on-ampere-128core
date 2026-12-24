@@ -9,7 +9,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 - **Video**: [The Hackintosh is BACK (and it's on Arm)](https://www.youtube.com/watch?v=0pWoH1fNruA)
 - **Blog post**: [An Arm Hackintosh with a Metal driver for AMD RDNA3 GPUs](https://www.jeffgeerling.com/blog/2026/thelio-astra-hackintosh-with-amd-gpu/)
 
-**Status:** macOS boots unattended from its NVMe to the desktop, on up to 64 CPUs (Apple's kernel is patched past its 32-CPU limit) with 500 GiB of RAM. Login, ssh, USB keyboard, mouse and Ethernet, the built-in Intel I210 Ethernet port, Finder, the Dock and Safari work; JavaScript runs interpreted for now. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
+**Status:** macOS boots unattended from its NVMe to the desktop, on up to 126 CPU cores with 500 GiB of RAM. Apple's kernel stops at 32; ours is patched, and starts 64 by default ([why](#how-many-cores)). Login, ssh, USB keyboard, mouse and Ethernet, the built-in Intel I210 Ethernet port, Finder, the Dock and Safari work, with JavaScript's JIT on. Without a GPU, the CPU draws the desktop (Mesa's llvmpipe) to the BMC's VGA output.
 
 **GPU acceleration** works on AMD Polaris cards and on two newer ones, the RX 6700 XT (RDNA2) and the Radeon PRO W7700 (RDNA3). On the RX 460, WindowServer draws the desktop on the card through Mesa's radeonsi and shows it on the card's HDMI port at 57 fps. Apps get a Metal compute device, and llama.cpp runs on it. The RX 470/480/570/580/590 and RX 560 should work too; [docs/GPUS.md](docs/GPUS.md) lists what is tested. The RX 6700 XT (M17) draws the desktop on its own HDMI port at 60 fps, switches between the monitor's resolutions, and runs Metal compute. The PRO W7700 does the same through a passive DisplayPort to HDMI adapter. Other RX 6000 and RX 7000 cards are untested; [Windfall's README](https://github.com/geerlingguy/windfall#compatibility) lists them. See [ROADMAP.md](ROADMAP.md).
 
@@ -18,24 +18,38 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 1. **Serial single-user mode**: `root#` on the BMC serial console. Done (M4).
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
-4. **More than 32 cores**: 64, the most this kernel can put in one processor set. Done (M11). Up to 126 with a second set, as an experiment.
+4. **More than 32 cores**: up to 126, with 64 as the default. Done (M11).
 5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16), the RX 6700 XT (M17) and the Radeon PRO W7700.
 
-## Why 64 cores?
+## How many cores?
 
-![Activity Monitor's CPU History on the Astra, Core 1 to Core 64 busy under HPL](docs/images/activity-monitor-64-cores.jpg)
-
-*Activity Monitor during HPL at 64 CPUs (`m11-desk64-20261218-101219`).*
-
-Apple's kernel for this platform is built for at most 32 CPUs. We patched the compiled kernel to make room for more: its per-CPU tables were moved and enlarged, which got us to 48 and then 64. The Astra has 128 cores, but 64 is as far as the kernel's CPU sets go.
-
-The kernel tracks groups of CPUs (which are running, which may take work, which have something waiting) as a single 64-bit number, one bit per CPU. CPU 0 is bit 0, CPU 63 is bit 63, and there is no bit 64. On arm64, shifting a 1 left by 64 places wraps around to shift 0, so CPU 64 would land on CPU 0's bit and the two would be mistaken for each other. Fixing that means turning every one of those numbers into a wider structure and changing every instruction that reads or writes them. That needs the kernel's source code, and Apple hasn't published the source for this release. Intel Macs stop at 64 cores for the same reason.
-
-There is a way around it, though: those numbers belong to a processor set, and a patch can give the kernel a second set for the other cores. `astra-pack --cpus` above 64 (up to 126) does that, and macOS runs its desktop on 126 cores. It is an experiment: HPL with OpenBLAS reaches 1,394 Gflops on 126 cores against 1,018 on 64 at the same size, and 1,518 at a larger one. Apple's own math library, Accelerate, is slower with 126 threads than with 64 ([docs/HPL.md](docs/HPL.md)), and so is some work inside the kernel, so 64 stays the default.
+Up to 126 of the Astra's 128. The default is 64, because some work is slower with more.
 
 ![Activity Monitor's CPU History on the Astra, Core 1 to Core 126 busy](docs/images/activity-monitor-126-cores.jpg)
 
 *Activity Monitor with 126 shell loops at 126 CPUs (`cores126-desk-20261224-020401`).*
+
+| Cores | What sets the limit |
+|---|---|
+| 32 | Apple's kernel for this platform is built for at most 32 CPUs. |
+| 64 | We patched the compiled kernel to move and enlarge its per-CPU tables. One processor set then holds 64. |
+| 126 | A second patch adds another processor set for the other cores. The kernel's ticket locks can't count past 127, and we stop at 126. |
+
+**Why 64 was a wall.** The kernel tracks groups of CPUs (which are running, which may take work, which have something waiting) as a single 64-bit number, one bit per CPU. CPU 0 is bit 0, CPU 63 is bit 63, and there is no bit 64. On arm64, shifting a 1 left by 64 places wraps around to shift 0, so CPU 64 would land on CPU 0's bit and the two would be mistaken for each other. Making those numbers wider means changing every instruction that reads or writes them. That needs the kernel's source code, and Apple hasn't published the source for this release. Intel Macs stop at 64 cores for the same reason.
+
+**How we got past it.** Those numbers belong to a processor set, and Apple's kernel is built with one. Our patch gives it a second: CPUs 0 to 63 stay in the first and the rest go in the second, so two CPUs that share a bit are never in the same number.
+
+**Why 64 is still the default.** Going past 64 is an experiment:
+
+- HPL with OpenBLAS gains 37%: 1,394 Gflops on 126 cores against 1,018 on 64 at the same size. A larger run reaches 1,518.
+- Apple's own math library, Accelerate, is slower with 126 threads than with 64 ([docs/HPL.md](docs/HPL.md)), and so is some work inside the kernel.
+- Sleep, most apps and long uptimes are untested.
+
+To start more, pass the count to `astra-pack`, for example `--cpus 126`.
+
+![Activity Monitor's CPU History on the Astra, Core 1 to Core 64 busy under HPL](docs/images/activity-monitor-64-cores.jpg)
+
+*The default: Activity Monitor during HPL at 64 CPUs (`m11-desk64-20261218-101219`).*
 
 Details: [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11).
 
