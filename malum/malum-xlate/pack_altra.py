@@ -27,6 +27,7 @@ from extract_ipsw import unwrap_im4p
 from malum_xlate import VMA2_VIRT_BASE
 from nvram import NVRAMBootSpec, empty_bank
 import xnu_cpus
+import xnu_psets
 
 SRC = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("MALUM_WORK_DIR", "build/work"))
@@ -192,12 +193,21 @@ SCREEN_PATCHES = (
 )
 KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES + SCREEN_PATCHES
 STOCK_CPUS = 32  # the kernel's MAX_CPUS; more need xnu_cpus.patch_cpus
-XNU_MAX_CPUS = 64  # the scheduler's CPU masks are 64 bits; docs/KERNEL.md
+XNU_MAX_CPUS = 64  # the scheduler's CPU masks are 64 bits; docs/KERNEL.md. More need a second processor set
 
 
-def patch_kernel(kc: bytes, cpus: int = STOCK_CPUS) -> bytes:
+def pset_split(cpus: int, split: int | None = None) -> int | None:
+    """First CPU of the second processor set, or None for one set."""
+    return xnu_psets.MASK_BITS if split is None and cpus > XNU_MAX_CPUS else split
+
+
+def patch_kernel(kc: bytes, cpus: int = STOCK_CPUS, split: int | None = None) -> bytes:
     """Return kc with KERNEL_PATCHES applied, and room for cpus. Raises without a partial result on a mismatch."""
-    out = bytearray(kc if cpus <= STOCK_CPUS else xnu_cpus.patch_cpus(kc, cpus))
+    split = pset_split(cpus, split)
+    if split is not None:
+        out = bytearray(xnu_psets.patch_psets(kc, cpus, split))
+    else:
+        out = bytearray(kc if cpus <= STOCK_CPUS else xnu_cpus.patch_cpus(kc, cpus))
     for va, fmt, old, new in KERNEL_PATCHES:
         off = va - VMA2_VIRT_BASE
         if off + struct.calcsize(fmt) > len(kc):
@@ -209,11 +219,15 @@ def patch_kernel(kc: bytes, cpus: int = STOCK_CPUS) -> bytes:
     return bytes(out)
 
 
-def build_stub(work: Path, watch: bool = False, cpus: int = 1) -> bytes:
+def build_stub(work: Path, watch: bool = False, cpus: int = 1, split: int | None = None) -> bytes:
     elf, binf = work / "malum_el2_altra.elf", work / "malum_el2_altra.bin"
     defs = ["-DMALUM_EL2_WATCH"] if watch else []
     if watch and cpus > 1:  # sample from a spare CPU, because interrupts or timers on XNU's CPUs can hide a hang
+        if BOARD_CPUS - 1 in cpu_ids(cpus):
+            raise ValueError("--watch needs the board's last CPU, which XNU uses with this many")
         defs += ["-DMALUM_EL2_WATCHDOG"]
+    if pset_split(cpus, split) is not None:
+        defs += [f"-DXNU_CPU_SLOTS={xnu_psets.CAPACITY}u"]
     # Rosetta 2's exec gate (Malum's malum_pack.py has it on). Off here: x86_64 execs hang on the Altra (sync2-1..3).
     if os.environ.get("MALUM_EL2_ROSETTA_AIDR", "0") != "0":
         defs += ["-DMALUM_ROSETTA_AIDR"]
@@ -301,8 +315,9 @@ def ram_size(gib: int) -> int:
 
 def cpu_ids(cpus: int) -> list[int]:
     """Redistributor indices of the CPUs XNU may start, boot CPU first."""
-    if not 1 <= cpus <= XNU_MAX_CPUS:
-        raise ValueError(f"cpus must be 1 to {XNU_MAX_CPUS}")
+    most = min(xnu_psets.MAX_CPUS, BOARD_CPUS)
+    if not 1 <= cpus <= most:
+        raise ValueError(f"cpus must be 1 to {most}")
     return [(BOOT_FRAME + i) % BOARD_CPUS for i in range(cpus)]
 
 
@@ -495,7 +510,10 @@ def main() -> None:
                       help="boot the full system on the NVMe (harness/astra-install-macos)")
     ap.add_argument("--single-user", action="store_true", help="with --macos: stop at a root shell")
     ap.add_argument("--cpus", type=int, default=min(XNU_MAX_CPUS, BOARD_CPUS),
-                    help=f"1 to {XNU_MAX_CPUS}; default %(default)s, the most the kernel can use")
+                    help=f"1 to {min(xnu_psets.MAX_CPUS, BOARD_CPUS)}; default %(default)s. Above {XNU_MAX_CPUS} is "
+                         "an experiment that has not booted yet")
+    ap.add_argument("--pset-split", type=int, metavar="N",
+                    help=f"debug: put CPUs from N on in a second processor set, as above {XNU_MAX_CPUS} CPUs")
     ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")
     ap.add_argument("--screen", action="store_true",
                     help="console on the UEFI screen; typing still comes from serial")
@@ -526,9 +544,9 @@ def main() -> None:
     segments = [
         (RTC_PA, bytes(RTC_SIZE)),
         (HANDOFF_PA, build_handoff()),
-        (EL2_PA, build_stub(args.out.parent, args.watch, args.cpus)),
+        (EL2_PA, build_stub(args.out.parent, args.watch, args.cpus, args.pset_split)),
         (PHYS_BASE, tc),
-        (KC_PA, patch_kernel(args.kernelcache.read_bytes(), args.cpus)),
+        (KC_PA, patch_kernel(args.kernelcache.read_bytes(), args.cpus, args.pset_split)),
         (DT_PA, dt),
         (BA_PA, build_boot_args(len(dt), extra_args, len(rd), root_uuid, args.cpus,
                                 mem_size, args.screen, args.single_user or not args.macos)),
