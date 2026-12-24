@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D), 25463 (RX 580, [536374](https://browser.geekbench.com/v7/gpu/536374)), 90340 (RX 6700 XT, [538681](https://browser.geekbench.com/v7/gpu/538681)), 93373 (PRO W7700, [540574](https://browser.geekbench.com/v7/gpu/540574)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT), **117190** (PRO W7700) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)), `bench-w7700-20261223-1938` ([537853](https://browser.geekbench.com/v7/gpu/537853)) |
+| Geekbench 7.1.2 Metal | 219 (V3D), 25463 (RX 580, [536374](https://browser.geekbench.com/v7/gpu/536374)), 90340 (RX 6700 XT, [538681](https://browser.geekbench.com/v7/gpu/538681)), 93373 (PRO W7700, [540574](https://browser.geekbench.com/v7/gpu/540574)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT), **117190** (PRO W7700), **158304** (RX 9070 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)), `bench-w7700-20261223-1938` ([537853](https://browser.geekbench.com/v7/gpu/537853)), `bench-9070xt-20261224` ([540763](https://browser.geekbench.com/v7/gpu/540763)) |
 
 With 126 CPUs and 500 GiB (an experiment, see [KERNEL.md](KERNEL.md)), Geekbench 7.1.2 CPU scores 1005 single-core and **20173** multi-core, 15% less than with 64 CPUs and 256 GiB ([1167880](https://browser.geekbench.com/v7/cpu/1167880), one run, `bench-gb7-cpu126-20261224` on boot `cores126-ram500c-desk-20261224-084355`). Why was not measured. HPL gains from the same CPUs ([HPL.md](HPL.md)).
 
@@ -233,6 +233,33 @@ The PRO W7700 (16 GB, RDNA3) in the Astra under macOS on 2026-12-23, run `bench-
 - **Qwen4** has the second of two runs; the first gave 100.79 and 15.58. `-ncmoe 20` and lower fail to allocate.
 - **The 3B rows** are from a second boot, `navi32-mac-6-20261223-200851`, with the same Windfall.
 - **Clocks:** the memory clock was held high in all these runs. Since Windfall PR 96 the card idles in a low-power mode instead: run `sudo ./windfall-amdgpu clocks --mclk-level max` before a benchmark to get the same settings.
+
+### GPU: RX 9070 XT against Radeon PRO W7700
+
+The PowerColor RX 9070 XT (16 GB, RDNA4) in the Astra under macOS on 2026-12-24, run `bench-9070xt-20261224` in the boot of `navi48-mac-4`, with Windfall 2c9fe30 and the card's own power limit. The PRO W7700 column is from the table above. Both cards had the memory clock held high. Tokens per second, unless noted:
+
+| Test | PRO W7700 16 GB | RX 9070 XT 16 GB |
+|---|---|---|
+| Llama 3.2 1B Q8_0, pp512 (stock kernel) | 3999.64 ± 21.74 | **7426.87 ± 160.04** |
+| Same, tg128 | 206.33 ± 1.08 | **273.86 ± 1.55** |
+| Llama 3.2 3B Instruct Q4_K_M, pp512 (`GCN=1`) | 1382.88 ± 3.03 | **2534.24 ± 2.15** |
+| Same, tg128 | 128.86 ± 0.05 | **182.80 ± 1.31** |
+| Same, pp4096 | 927.30 ± 3.61 | **1874.93 ± 2.24** |
+| Same, pp4096 + tg128 | 752.07 ± 0.23 | **1409.72 ± 2.96** |
+| Qwen4 35B A3B UD-Q4_K_M, `-ncmoe 33 -nopo 1 -t 24`, pp512 | 122.63 | **126.59 ± 0.44** |
+| Same, tg128 | 15.92 | **18.47 ± 0.01** |
+| Same, as many experts on the card as fit, pp512 / tg128 | 142.81 / 19.28 (`-ncmoe 21`) | **153.72** / **23.12** (`-ncmoe 19`) |
+| VRAM copy, radeonsi (read + written) | 407.6 GB/s | **708.3 and 746.7 GB/s** |
+| VRAM copy, Metal, 256 MiB | 209.7 GB/s | **301.5 GB/s** |
+| Multiply-add shader | 13,460–13,811 GFLOPS | **24,900–25,274 GFLOPS** |
+| Geekbench 7.1.2 Metal | 117190 | **158304** (a second run gave 157811) |
+| Desktop: window moves in 20 s (`move.js`), with the VGA copy | 3753, later 5440 to 5741 | 5654 and 5908 |
+
+- **Prompt kernels:** pp512 with the stock one, `GCN=1` and `GCN=2`: 7426.87, 7162.57 and 6821.44 at 1B, 2226.70, 2537.45 and 2241.87 at 3B.
+- **Output is right:** 24 tokens match the CPU's text for 1B with every kernel, and for 3B with `GCN=1` and `GCN=2`. 3B with the stock kernel differs late in the sentence and still reads well, as on the other cards. Qwen4's text was not compared.
+- **Qwen4** has the second of two runs. `-ncmoe 18` stops with `GGML_ASSERT(buf_src) failed`, and 17 and 0 don't fit.
+- **Clocks:** with the memory clock on automatic, 3B gives 2552.97 / 182.38 (pp512 / tg128) against 2538.44 / 182.07 with it held, and the Metal copy 254.6 instead of 301.5 GB/s. The desktop idles at 14 W on automatic and 42 W held. Geekbench ran only with it held.
+- **Power:** up to 304 W, the card's own limit, and 88 °C at the hotspot in Llama; up to 150 W and 63 °C in Geekbench.
 
 ### Charts
 
