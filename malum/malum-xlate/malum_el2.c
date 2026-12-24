@@ -50,7 +50,9 @@ static uint64_t g_cpu_count;
 static uint64_t g_ram_start, g_ram_end;
 #define XNU_RAM_START g_ram_start
 #define XNU_RAM_END g_ram_end
+#ifndef XNU_CPU_SLOTS /* 128 with xnu_psets.py */
 #define XNU_CPU_SLOTS 64u /* CpuDataEntries, moved and grown by xnu_cpus.py */
+#endif
 #define KERNEL_PA XNU_PA(TLB_PAGES_KC_VA)
 #else
 #define KERNEL_PA 0x43004000ULL /* malum_pack.py KC_PA */

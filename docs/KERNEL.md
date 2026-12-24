@@ -50,7 +50,7 @@ Apple has published no source for the kernel we boot (`xnu-13432.41.4~25`; the n
 
 Limits:
 
-- **64:** the scheduler's CPU sets are one 64-bit word; xnu asserts `MAX_CPUS <= 64` (`osfmk/kern/processor.h`, 12377).
+- **64:** the scheduler's CPU sets are one 64-bit word; xnu asserts `MAX_CPUS <= 64` (`osfmk/kern/processor.h`, 12377). More need a second set; see "Past 64".
 - **48:** CPU copy windows take 4 pages of 16 KiB per CPU in the 3 MiB from `0xfffffffbffd00000` to the top of kernel space. More needs that base moved.
 - Our configuration (`VMAPPLE`) uses the Clutch scheduler, so no structure has an array of `MAX_CPUS` inside it (the Edge scheduler's `processor_set` does).
 
@@ -77,7 +77,26 @@ CPU-count constants (every 32 and 31 in the functions above, the topology and CP
 
 **49 to 64.** pmap gives each CPU 4 copy windows, 16 KiB pages it maps physical memory through for `bcopy_phys`, `bzero_phys` and `ml_phys_read`/`write`. A window's address is `0xfffffecfffd00000 + (index << 14 | cpu << 16)`, in 3 MiB under the top of kernel space: room for 48 CPUs. Above 48, `xnu_cpus.py` changes the 6 places that build that address to `index << 20 | cpu << 14` and the bounds from 4 windows to 3, so the same 3 MiB holds 3 windows for each of 64 CPUs. A copy uses at most 2 windows, and an interrupt reading physical memory during one a third. 64 CPUs pass the M6 memory test (`m11-m6-64`: 64 and 96 jobs of 1 GiB, every checksum the same, 96 in 124 s) and run the desktop and HPL (`m11-desk64`).
 
-**Past 64.** Not possible by patching. The scheduler keeps sets of CPUs as one 64-bit word (`cpumap_t`): `cpu_bitmask`, `recommended_bitmask`, `cpu_state_map[]`, `primary_map`, `realtime_map` and the pending-AST masks in `processor_set`, set with `1ULL << cpu_id` on the global CPU number. On arm64 a shift by 64 wraps to 0, so CPU 64 would alias CPU 0. Widening them means changing the structure layouts and every instruction that touches them, which needs a kernel built from source, and Apple has published none for this release. Intel Macs are limited to 64 for the same reason. The other 64 cores could still run a second operating system beside macOS, each on its own CPUs and memory; that is ROADMAP M11 path 2.
+**Past 64 (experiment, 126 CPUs boot).** The scheduler keeps sets of CPUs as one 64-bit word (`cpumap_t`): `cpu_bitmask`, `recommended_bitmask`, `cpu_state_map[]` and others in `processor_set`, set with `1ULL << cpu_id` on the global CPU number. On arm64 a shift by 64 wraps to 0, so CPU 64 gets CPU 0's bit. Widening the words needs a kernel built from source. But the words belong to a processor set, so `malum-xlate/xnu_psets.py` gives the kernel, built with `MAX_PSETS = 1`, a second one: CPUs 0 to 63 stay in set 0, CPUs 64 and up go to set 1, and the two CPUs that share a bit are never in the same word. `--cpus` above 64 uses it, up to 126. `--cpus 64 --pset-split 32` puts 32 CPUs in each set, to try the second set before any two CPUs share a bit. Without either, the output is the same as before, byte for byte.
+
+What it changes:
+
+- **Memory:** the arrays for 128 CPUs and the two sets go into the freed half of `internal_call_storage` and into half of the kernel's message buffer (`smsg_bufc`, now 64 KiB).
+- **The second set:** `sched_num_psets` is 2 from the start, `sched_init` calls our code, which sets up set 1 as `processor_bootstrap` does set 0, and `ml_bootstrap_processors` puts each CPU into its set. Our code (118 instructions) takes the last page of FairPlayIOKit's code, which never runs here.
+- **From a bit back to a CPU:** 14 places load `processor_array[bit]`; they now add 64 for set 1. The loop that wakes idle CPUs from a global mask signals both CPUs of a bit; a signal too many does nothing.
+- **CPU masks on the stack:** `ledger_tab_settle` and `pmap_tte_remove` wait for other CPUs through a one-word mask, and would miss some. They now check each CPU.
+- **Stealing:** with two sets `thread_select` tries to steal a thread from the other, but Clutch's function for that is a stub that returns with the set locked, and the caller locks it again. The patch takes the path for one set, so a thread changes sets only when it wakes up.
+- **CPU list:** `ml_parse_cpu_topology` shifts a one-word mask right once per CPU of the DeviceTree and stopped at 64 (`cores96-20261224-013610`: `hw.activecpu: 64` with `cpus=96`). The shift now keeps the top bit.
+- **Copy windows:** 3 for each of 128 CPUs, at `0xfffffecfff600000 + (index << 21 | cpu << 14)`, below the 3 MiB they had. `kmem_init`'s reservation and `pmap_enter_options`' range check follow.
+- **Other bounds:** the reset handler and the EL2 stub search 128 CPUs, the PRNG gets 128 generators, and ticket locks never use the hypervisor's wait call, whose mask is one word (our stub doesn't offer it).
+
+Limits: ticket locks count waiters in 7 bits, so 127 CPUs at most. The masks of online and recommended CPUs are global and still one word, so CPUs must stay powered on. Before the first boot, the patched scheduler, ledger and pmap functions were run in user space with 126 made-up CPUs.
+
+It boots with 64 CPUs as 32 + 32 (`cores64-split32-20261224-012252`), 96 (`cores96b-20261224-014511`) and 126 (`cores126-20261224-015403`), and runs the desktop on 126 (`cores126-desk-20261224-020401`). Every checksum of the M6 jobs was right, and 126 loops keep all 126 CPUs busy. HPL with OpenBLAS gains 37% from 64 to 126 CPUs (1,018 to 1,394 Gflops at N = 80000). With Apple's Accelerate it loses: 390 to 450 Gflops with 126 threads, but 827 with 64 threads on the same 126-CPU boot. So the library held HPL back, not this patch ([HPL.md](HPL.md)).
+
+Work inside the kernel does get slower with more CPUs. 96 checksum jobs through pipes took 159 s on 96 CPUs against 128 s on 64, most of it system time. Touching new memory for the first time (one process, one page fault per 16 KiB) runs at 7 to 10 GB/s with 64 threads and 3.1 to 3.3 with 126 (`cores126-ram500-20261224-035117`, `cores126-ram500-desk-20261224-040223`), nearly all of it system time; with 32 threads it was 19.5. The normal 64-CPU kernel shows 6.2 with 64 threads, so it is slow without the second set too; whether the set adds to it was not measured. So 64 stays the default. Not tested: longer than about 2 hours, sleep, and most apps.
+
+Without it, the other 64 cores could still run a second operating system beside macOS, each on its own CPUs and memory; that is ROADMAP M11 path 2.
 
 ## CPU identity: redistributor index
 

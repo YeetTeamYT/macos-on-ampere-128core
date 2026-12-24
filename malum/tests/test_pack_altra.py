@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -20,6 +21,7 @@ os.environ.setdefault("MALUM_MACHINE", str(REPO_ROOT.parent / "machines" / "astr
 
 import pack_altra as pa  # noqa: E402
 import xnu_cpus  # noqa: E402
+import xnu_psets  # noqa: E402
 from appledt import DeviceTree  # noqa: E402
 
 
@@ -231,6 +233,99 @@ class TestCpus(unittest.TestCase):
         self.assertEqual(DeviceTree(dt.serialize()).children["/device-tree/cpus"], cpus)
 
 
+def fake_pset_kernel() -> bytearray:
+    """fake_cpu_kernel plus every site and value xnu_psets.py checks."""
+    base = xnu_psets.BASE
+    kc = fake_cpu_kernel()
+    put = lambda va, insn: struct.pack_into("<I", kc, va - base, insn)
+    for sites, old in ((xnu_psets.PSETS_SITES, xnu_psets.PSETS_OLD), (xnu_psets.PSET_ARRAY_SITES, xnu_psets.PSET_ARRAY_OLD)):
+        for va in sites:
+            put(va, adrp(va, old))
+            put(va + 4, 0x91000129 | ((old & 0xFFF) << 10))
+    for va, old, *_ in (xnu_psets.PATCHES + xnu_psets.BASE_SITES + xnu_psets.LOAD_SITES +
+                        (xnu_psets.CHOOSE_NEXT_PSET, xnu_psets.DEADLINE_RECOMMENDED, xnu_psets.DEADLINE_ARRAY,
+                         xnu_psets.SIGNAL_IDLE, xnu_psets.SCHED_INIT, xnu_psets.PICK_PSET)):
+        put(va, old)
+    struct.pack_into("<2I", kc, xnu_psets.MSGBUF - base, *xnu_psets.MSGBUF_HEAD)
+    kc[xnu_psets.NUM_PSETS - base] = 0xFF
+    return kc
+
+
+@mock.patch.object(xnu_psets, "CODE_CRC", zlib.crc32(bytes(xnu_psets.CODE_SIZE)))
+class TestPsets(unittest.TestCase):
+    def setUp(self) -> None:
+        self.kc = bytes(fake_pset_kernel())
+
+    def test_layout_stays_in_the_freed_memory(self) -> None:
+        new = xnu_psets.layout()
+        sizes = {n: size * xnu_psets.CAPACITY for n, (_, size, _) in xnu_cpus.ARRAYS.items()}
+        sizes |= {"psets": 2 * xnu_psets.PSET_SIZE, "pset_array": 16}
+        spans = sorted((at, at + sizes[n]) for n, at in new.items())
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])))
+        for a, b in spans:
+            self.assertTrue(xnu_cpus.FREE <= a and b <= xnu_cpus.POOL + xnu_cpus.POOL_SIZE or
+                            xnu_psets.MSG_FREE <= a and b <= xnu_psets.MSG_END)
+
+    def test_moves_and_detours_every_site(self) -> None:
+        base, new = xnu_psets.BASE, xnu_psets.layout()
+        out = xnu_psets.patch_psets(self.kc, 126)
+        word = lambda va: struct.unpack_from("<I", out, va - base)[0]
+        for sites, name in ((xnu_psets.PSETS_SITES, "psets"), (xnu_psets.PSET_ARRAY_SITES, "pset_array")):
+            for va in sites:
+                self.assertEqual(page_of(word(va), va) + ((word(va + 4) >> 10) & 0xFFF), new[name])
+        for va, _, insn in xnu_psets.PATCHES:
+            self.assertEqual(word(va), insn)
+        for va, insn in (xnu_psets.WIDER | xnu_psets.WIDER_WINDOWS).items():
+            self.assertEqual(word(va), insn)
+        detours = [s[0] for s in xnu_psets.BASE_SITES + xnu_psets.LOAD_SITES] + [
+            s[0] for s in (xnu_psets.CHOOSE_NEXT_PSET, xnu_psets.DEADLINE_RECOMMENDED, xnu_psets.DEADLINE_ARRAY,
+                           xnu_psets.SIGNAL_IDLE, xnu_psets.SCHED_INIT, xnu_psets.PICK_PSET)]
+        code = range(xnu_psets.CODE, xnu_psets.CODE + xnu_psets.CODE_SIZE, 4)
+        target = lambda va: va + (((word(va) & 0x3FFFFFF) ^ 0x2000000) - 0x2000000) * 4
+        self.assertEqual(len({target(va) for va in detours}), len(detours))
+        backs = {target(va) for va in code if word(va) >> 26 == 5}  # b, not bl
+        for va in detours:
+            self.assertIn(target(va), code)
+            if va != xnu_psets.SCHED_INIT[0]:
+                self.assertIn(va + (8 if va == xnu_psets.SIGNAL_IDLE[0] else 4), backs)
+        self.assertEqual(out[xnu_psets.NUM_PSETS - base], 2)
+        self.assertEqual(word(xnu_psets.MSGBUF + 4), 0x10000)
+
+    def test_split(self) -> None:
+        for cpus, split in ((127, 64), (96, 32), (96, 65), (64, 64), (64, 0), (32, 40)):
+            with self.assertRaises(ValueError):
+                xnu_psets.patch_psets(self.kc, cpus, split)
+        wide, narrow = xnu_psets.patch_psets(self.kc, 126), xnu_psets.patch_psets(self.kc, 64, 32)
+        self.assertNotEqual(wide, narrow)
+        self.assertEqual(wide, xnu_psets.patch_psets(self.kc, 65))
+        self.assertEqual([pa.pset_split(*a) for a in ((64,), (65,), (126,), (64, 32))], [None, 64, 64, 32])
+
+    def test_rejects_a_changed_site(self) -> None:
+        sites = [va for va, *_ in xnu_psets.PATCHES + xnu_psets.BASE_SITES + xnu_psets.LOAD_SITES]
+        sites += [xnu_psets.PSETS_SITES[0], xnu_psets.PSET_ARRAY_SITES[0], xnu_psets.SIGNAL_IDLE[0], xnu_psets.PICK_PSET[0],
+                  xnu_psets.SCHED_INIT[0], xnu_psets.CHOOSE_NEXT_PSET[0], xnu_psets.DEADLINE_RECOMMENDED[0],
+                  xnu_psets.DEADLINE_ARRAY[0], xnu_psets.CODE, xnu_psets.MSGBUF, xnu_psets.MSG_DATA, xnu_psets.PSETS_OLD]
+        for va in sites:
+            kc = bytearray(self.kc)
+            kc[va - xnu_psets.BASE] ^= 0x20
+            with self.assertRaises(ValueError, msg=hex(va)):
+                xnu_psets.patch_psets(bytes(kc), 126)
+
+    def test_copy_windows_do_not_overlap(self) -> None:
+        at = {0xFFFFFECFFF600000 + (index << 21 | cpu << 14) for index in range(3) for cpu in range(xnu_psets.CAPACITY)}
+        self.assertEqual(len(at), 3 * xnu_psets.CAPACITY)
+        self.assertLessEqual(max(at) + 0x4000, 0xFFFFFECFFFD00000)
+
+    def test_stub_slots_and_watch(self) -> None:
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(pa.subprocess, "run", wraps=subprocess.run) as run:
+            for args, slots in (((64,), False), ((64, 32), True), ((96,), True)):
+                run.reset_mock()
+                pa.build_stub(Path(td), False, *args)
+                self.assertEqual("-DXNU_CPU_SLOTS=128u" in run.call_args_list[0].args[0], slots)
+            with self.assertRaises(ValueError):
+                pa.build_stub(Path(td), True, 126)
+
+
 class TestLayout(unittest.TestCase):
     def test_block_mapping_congruence(self) -> None:
         self.assertEqual((pa.PHYS_BASE - pa.VIRT_BASE) % 0x2000000, 0)
@@ -272,7 +367,8 @@ class TestLayout(unittest.TestCase):
         ids = pa.cpu_ids(pa.XNU_MAX_CPUS)
         self.assertEqual(len(set(ids)), pa.XNU_MAX_CPUS)
         self.assertLess(max(ids), pa.BOARD_CPUS)
-        for bad in (0, pa.XNU_MAX_CPUS + 1):
+        self.assertEqual(len(set(pa.cpu_ids(126))), 126)
+        for bad in (0, 127):
             with self.assertRaises(ValueError):
                 pa.cpu_ids(bad)
         self.assertTrue(b" cpus=4\0" in pa.build_boot_args(1, "", cpus=4))

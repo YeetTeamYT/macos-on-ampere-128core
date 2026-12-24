@@ -8,7 +8,7 @@ repoints every instruction and pointer that names them. Each site is checked aga
 import struct
 
 BASE = 0xFFFFFE0007004000  # VA of the image's first byte
-CAPACITY = 64  # the scheduler keeps CPUs in one 64-bit mask
+CAPACITY = 64  # the scheduler keeps CPUs in one 64-bit mask; xnu_psets.py goes past it
 
 # Old VA, entry size, alignment. Found in the KDK's DWARF; every old entry is zero in the image.
 ARRAYS = {
@@ -141,13 +141,10 @@ def _low(out: bytearray, va: int, old: int, new: int) -> None:
     _put(out, va, (x & ~(0xFFF << 10)) | (((new & 0xFFF) >> scale) << 10))
 
 
-def patch_cpus(kc: bytes, cpus: int = WINDOW_CPUS) -> bytes:
-    """Return kc with room for cpus, up to CAPACITY. Raises without a partial result on a mismatch."""
-    if cpus > CAPACITY:
-        raise ValueError(f"at most {CAPACITY} CPUs")
-    out, new = bytearray(kc), layout()
+def move_arrays(out: bytearray, new: dict[str, int], capacity: int) -> None:
+    """Repoint every site in ARRAYS to new, where each array gets capacity entries."""
     for name, (old, size, _) in ARRAYS.items():
-        if any(out[old - BASE:old - BASE + size * 32]) or any(out[new[name] - BASE:new[name] - BASE + size * CAPACITY]):
+        if any(out[old - BASE:old - BASE + size * 32]) or any(out[new[name] - BASE:new[name] - BASE + size * capacity]):
             raise ValueError(f"{name} or its new place is not zero")
     for adrp, dist, name, off in SITES:
         old, moved = ARRAYS[name][0] + off, new[name] + off
@@ -161,8 +158,20 @@ def patch_cpus(kc: bytes, cpus: int = WINDOW_CPUS) -> bytes:
     if ptr & 0x3FFFFFFF != ARRAYS[TOPO][0] - BASE:
         raise ValueError("topology_info.cpus does not point at topology_cpu_array")
     struct.pack_into("<Q", out, TOPOLOGY_CPUS - BASE, (ptr & ~0x3FFFFFFF) | (new[TOPO] - BASE))
-    for va, old_insn, new_insn in CODE_PATCHES + (WINDOW_PATCHES if cpus > WINDOW_CPUS else ()):
+
+
+def replace(out: bytearray, patches: tuple[tuple[int, int, int], ...]) -> None:
+    for va, old_insn, new_insn in patches:
         if _word(out, va) != old_insn:
             raise ValueError(f"unexpected instruction at {va:#x}")
         _put(out, va, new_insn)
+
+
+def patch_cpus(kc: bytes, cpus: int = WINDOW_CPUS) -> bytes:
+    """Return kc with room for cpus, up to CAPACITY. Raises without a partial result on a mismatch."""
+    if cpus > CAPACITY:
+        raise ValueError(f"at most {CAPACITY} CPUs")
+    out = bytearray(kc)
+    move_arrays(out, layout(), CAPACITY)
+    replace(out, CODE_PATCHES + (WINDOW_PATCHES if cpus > WINDOW_CPUS else ()))
     return bytes(out)
