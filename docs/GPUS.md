@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # GPUs for macOS on the Astra
 
-macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.2) through pectin: `pectin-amdgpu` posts the card and starts it, the kext's `PectinPolarisAccelerator` owns its ring, radeonsi draws WindowServer's frames, and `PectinPolaris.bundle` gives apps a Metal compute device. The RX 6700 XT (RDNA2) works the same way. Nothing else (Vega, other RDNA cards, NVIDIA, Intel) has a driver here.
+macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.2) through pectin: `pectin-amdgpu` posts the card and starts it, the kext's `PectinPolarisAccelerator` owns its ring, radeonsi draws WindowServer's frames, and `PectinPolaris.bundle` gives apps a Metal compute device. The RX 6700 XT (RDNA2) and the Radeon PRO W7700 (RDNA3) work the same way. Nothing else (Vega, other RDNA cards, NVIDIA, Intel) has a driver here.
 
 ## Status
 
@@ -17,6 +17,7 @@ macOS on the Astra drives AMD Polaris cards (GCN 4, gfx8, display engine DCE 11.
 | XFX RX 460 4 GB | Polaris 11 | `1002:67ef` (`cf`) | **Tested on the Astra** | M13, boots 1–58; `m13-polany1-20261219-193330`: radeonsi checks, GPU direct HDMI at 57 fps |
 | RX 580 8 GB | Polaris 20 | `1002:67df` (`e7`) | **Tested on the Astra** | M14, `m14-580-8` (power management, Metal compute), `m14-580-11` to `-13` (radeonsi desktop on HDMI from boot); also on the Pi 5 (pectin fork, 2026-12-18 to 20) |
 | RX 6700 XT 12 GB | Navi 22 | `1002:73df` (`c1`) | **Tested on the Astra** | M17, `navi-si-14` to `-29`: desktop on HDMI and VGA, power management, Metal compute with textures; [details](#rx-6700-xt-navi-22-bring-up) |
+| Radeon PRO W7700 16 GB | Navi 32 | `1002:7470` | **Tested on the Astra** | `navi32-mac-1` to `-5`: desktop on DisplayPort (passive HDMI adapter) and VGA, display modes, power management, Metal compute with textures, apps; [details](#radeon-pro-w7700-navi-32-bring-up) |
 
 ## Should work
 
@@ -43,7 +44,7 @@ What could still differ from the RX 460, by card:
 |---|---|---|---|
 | Polaris 12 | RX 540, 550 (`699f:c7`), 540X, 550X, RX 640, Pro WX 2100 / 3100 / 3200, E9170 / E9171 | `6980`–`699f` | Its own firmware and golden registers, which pectin lacks |
 | Vega M | Intel Kaby Lake-G's Radeon RX Vega M | `694c` `694e` `694f` | Not a PCIe card |
-| Others | Tonga, Fiji, Vega, RDNA and later except Navi 22; other vendors | | No driver |
+| Others | Tonga, Fiji, Vega, RDNA and later except the RX 6700 XT and the PRO W7700; other vendors | | No driver |
 
 ## RX 6700 XT (Navi 22): bring-up
 
@@ -111,3 +112,13 @@ Facts and ideas from them can be used with credit. Check each file's notice befo
   - presentation at the panel's vblank (`--present-beam`);
   - WindowServer's work ahead of other clients'.
 - **Large blits.** A single 4 MiB copy hung their GPU, so they split blits into chunks of at most 1 MiB, and they recover the GPU after an overrunning command buffer. Neither is needed on Polaris so far.
+
+## Radeon PRO W7700 (Navi 32): bring-up
+
+In the Astra since 2026-12-23. It passes `polaris-metal-test` and every check of `si_probe`, draws the desktop and apps, and copies the desktop to the VGA (`navi32-mac-1` to `-5`). Set it up like the RX 6700 XT, with firmware that `astra-polaris build` downloads.
+
+**Display:** the card has only DisplayPort connectors. With a passive DisplayPort to HDMI adapter it sends plain HDMI, which is what the driver knows; DisplayPort monitors don't work yet. The driver uses the first connector with a monitor. 1920x1080 at 60 Hz, 1280x720 at 120 and 60 Hz, and an enlarged 1600x900 have run on the JetKVM, switched while macOS ran. That monitor's modes end at 165 MHz, so nothing larger is tested.
+
+**Power management** runs from the start, because the card's graphics engine doesn't come up without it. The desktop idles at about 42 W and 58 °C at the hotspot; under Linux's amdgpu the card takes 15 to 17 W. The memory is held at its highest clock, 1124 MHz, as on the RX 6700 XT. The SMU isn't told that a display is on: with that message it stops answering, for a reason not found yet.
+
+A plain reboot from Linux to macOS leaves the card ready to start (`navi32-mac-1`). Under Linux, a second start of our own driver needs `pectin-amdgpu gfx-reset` first, because a bus reset doesn't stop the card's security processor. Don't switch renderers under a running desktop: WindowServer then sends no more frames until macOS restarts (`navi32-mac-3`).
