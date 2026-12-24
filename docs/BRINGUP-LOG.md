@@ -43,6 +43,7 @@ macOS can use the motherboard's own gigabit port, without a USB adapter, through
 
 | Date | Run | Commit (repo / Malum) | Milestone | Result | Next |
 |---|---|---|---|---|---|
+| 2026-12-24 | `navi48-9-20261224-121106` | 0e2fccd / Windfall 88d4e91 | RX 9070 XT | **Pass**, in Linux, once. First compiled Metal kernel on this card (`68 dwords of GFX12 code`): all 16 fill checks `PASS`, `RESULT: all checks passed, the Metal kernel ran on the GPU.` 10 W and 34 °C after 10 s idle | Kernel module and macOS |
 | 2026-12-24 | `navi48-7-20261224-115819`, `navi48-8-20261224-120001` | 437774f / Windfall 8903699 | RX 9070 XT | **Pass**, in Linux, twice, each from a reset. `Copy engine 0: DCC_CNTL 0x0000aabe, now 0x0000aaaa`, both copy engines `passed`, three shader runs with `4096 of 4096 words right`, `RESULT: the ring, fence and compute shader tests passed`. 9 W and 37 °C after 70 s idle | Metal kernels |
 | 2026-12-24 | `navi48-6-20261224-115552` | 437774f / Windfall 2e57277 | RX 9070 XT | **Partial**, in Linux. The copy engines fetch their ring and write a fence, but a write of eight words leaves one 8-byte value four times, as if they took VRAM for compressed. The third shader run passes; load at idle falls to 19% | Clear the compression bits in `DCC_CNTL` |
 | 2026-12-24 | `navi48-5-20261224-115310` | 437774f / Windfall dd24944 | RX 9070 XT | **Partial**, in Linux. Copy engine 0 writes 2, its packet's first word, instead of `0xdeadbeef`; padding the packet to 16 words was not the fix | Write several words and a fence |
