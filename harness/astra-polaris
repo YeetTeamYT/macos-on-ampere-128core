@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-polaris build|record|install|start|desktop [KEY=VALUE...]|desktop-off|boot [KEY=VALUE...]|boot-off
-#   build    On the Astra's Linux, from Windfall (malum/windfall): pectin-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
+#   build    On the Astra's Linux, from Windfall (malum/windfall): windfall-amdgpu for macOS (with astra-gpu's zig: run astra-gpu once first),
 #            pectin-aco and its fill and copy kernels, the PectinPolaris Metal bundle and its test, the desktop renderer
 #            on radeonsi (malum_gpud.macsi) with its tools (si_probe.mac, rec_replay.mac, host_dma.mac, vram_peek.mac,
 #            vram_store.mac),
@@ -13,16 +13,16 @@
 #            Metal bundle to /Library/GPUBundles, where Metal finds it. Platform processes load it only from a
 #            payload packed after the build (astra-pack trusts its CDHashes). The recording of the card macOS
 #            sees becomes gpu.rec there; install refuses if there is none.
-#   start    Posts the GPU, loads its firmware and gives its ring to the kernel (pectin-amdgpu post and gfx-init),
+#   start    Posts the GPU, loads its firmware and gives its ring to the kernel (windfall-amdgpu post and gfx-init),
 #            once per boot (nothing if boot did it). Then any user can run Metal kernels on it, e.g.
-#            /usr/local/malum-gpu/polaris/pectin-amdgpu client-run fill.paco --check fill-buffer
+#            /usr/local/malum-gpu/polaris/windfall-amdgpu client-run fill.paco --check fill-buffer
 #   desktop  After start: WindowServer's renderer (malum_gpud) restarts on radeonsi (malum_gpud.macsi), drawing on the
 #            card; desktop-off goes back to llvmpipe. KEY=VALUE pairs join the renderer's environment, e.g.
 #            AC_PECTIN_SYNC=1. A switch loses what the old renderer drew and WindowServer keeps (icons, glyphs).
 #   boot     From the next boot on: start the card at boot (local.malum-polaris, after install), its HDMI mode, then
 #            WindowServer's renderer on it, before WindowServer meets any other; llvmpipe's if the card fails. KEY=VALUE
 #            pairs as for desktop, e.g. MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1; GFX_INIT_ARGS="--power-limit 110"
-#            goes to pectin-amdgpu gfx-init instead (a Navi card reads GFX10_INIT_ARGS). boot-off: llvmpipe at boot again.
+#            goes to windfall-amdgpu gfx-init instead (a Navi card reads GFX10_INIT_ARGS). boot-off: llvmpipe at boot again.
 source "$(dirname "$0")/lib.sh"
 mac="${MACOS_HOST:-root@astra-macos}"
 out="$REPO_DIR/build/polaris"
@@ -33,7 +33,7 @@ case "${1:-}" in
     rsync -a --delete --exclude build --exclude .git "$REPO_DIR/malum/" "$ASTRA:malum/"
     ssh "$ASTRA" "set -eo pipefail
       ZIG=\$HOME/malum-gpu/zig/ziglang/zig WINDFALL_LINUX_PM=\$HOME/polaris-build/linux-pm \
-        malum/windfall/amdgpu/build.sh malum polaris-build/pectin-amdgpu
+        malum/windfall/amdgpu/build.sh malum polaris-build/windfall-amdgpu
       WINDFALL_ACO_BUILD=\$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 malum/windfall/aco/build.sh
       MALUM_METAL=\$HOME/malum/windfall/renderer/metal malum/windfall/metal/build-zig.sh \$HOME/malum-gpu polaris-build/aco polaris-build/metal
       ZIG=\$HOME/malum-gpu/zig/ziglang/zig WINDFALL_RENDERER_BUILD=\$HOME/polaris-build/renderer \
@@ -50,7 +50,7 @@ case "${1:-}" in
       aco/pectin-aco --builtin fill_buffer --gfx 10 -o fill10.paco
       aco/pectin-aco --builtin fill_buffer --gfx 11 -o fill11.paco
       mkdir -p fw
-      # Every family: pectin-amdgpu picks the prefix from the card's PCI ID. navy_flounder is Navi 22, the numbered ones Navi 32.
+      # Every family: windfall-amdgpu picks the prefix from the card's PCI ID. navy_flounder is Navi 22, the numbered ones Navi 32.
       for c in polaris10 polaris11; do for f in rlc pfp ce me mec smc smc_sk k_smc k2_smc; do
         zstd -q -d -f /lib/firmware/amdgpu/\${c}_\$f.bin.zst -o fw/\${c}_\$f.bin
       done; done
@@ -61,9 +61,10 @@ case "${1:-}" in
         zstd -q -d -f /lib/firmware/amdgpu/\$f.bin.zst -o fw/\$f.bin
       done"
     mkdir -p "$out"
-    rsync -a --checksum "$ASTRA:polaris-build/"{pectin-amdgpu,fill.paco,copy.paco,fill10.paco,fill11.paco,fw,PectinPolaris.bundle,polaris-metal-test} \
+    rm -f "$out/pectin-amdgpu" # the tool's name until 2026-12
+    rsync -a --checksum "$ASTRA:polaris-build/"{windfall-amdgpu,fill.paco,copy.paco,fill10.paco,fill11.paco,fw,PectinPolaris.bundle,polaris-metal-test} \
       "$ASTRA:polaris-build/"{malum_gpud.macsi,si_probe.mac,host_dma.mac,vram_peek.mac,vram_store.mac,rec_replay.mac} "$out/"
-    sha256sum "$out/pectin-amdgpu" "$out"/*.paco
+    sha256sum "$out/windfall-amdgpu" "$out"/*.paco
     ;;
   record)
     gpu="$(machine_value GPU)"
@@ -81,7 +82,7 @@ case "${1:-}" in
     echo "recorded $out/$rec"
     ;;
   install)
-    [[ -x "$out/pectin-amdgpu" ]] || { echo "run astra-polaris build first" >&2; exit 1; }
+    [[ -x "$out/windfall-amdgpu" ]] || { echo "run astra-polaris build first" >&2; exit 1; }
     # The AMD PCI device macOS sees; ioreg shows its IDs little-endian: <ef670000> and <cf000000> give 67ef-cf.
     # shellcheck disable=SC2016  # the awk program is single-quoted on purpose.
     rec="$(ssh "$mac" "ioreg -rc IOPCIDevice -d1 -w0" | awk -F'[<>]' '
@@ -104,8 +105,8 @@ case "${1:-}" in
   start)
     # shellcheck disable=SC2029  # dir expands locally on purpose.
     ssh "$mac" "[ -e /var/run/malum-polaris.started ] && { echo 'started at boot (local.malum-polaris)'; exit; }
-      cd $dir && ./pectin-amdgpu post && ./pectin-amdgpu gfx-init --fw fw | tail -3 &&
-      ./pectin-amdgpu clocks | grep 'Power management' | tail -1"
+      cd $dir && ./windfall-amdgpu post && ./windfall-amdgpu gfx-init --fw fw | tail -3 &&
+      ./windfall-amdgpu clocks | grep 'Power management' | tail -1"
     ;;
   desktop|desktop-off)
     for kv in "${@:2}"; do

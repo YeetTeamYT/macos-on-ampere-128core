@@ -194,7 +194,7 @@ The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-23, run `bench
 - **Against Geekbench's own numbers:** its [Metal chart](https://browser.geekbench.com/metal-benchmarks) lists 136,715 for the RX 6700 XT and 44,087 for the RX 580 (2026-12-22), and its [Mac chart](https://browser.geekbench.com/mac-benchmarks) 115,508 for a Mac mini M4 Pro with 20 GPU cores, 102,343 with 16 (2026-12-23), and for the Mac Studio 346,277 with an 80-core M5 Ultra, 333,774 with 64 cores, 247,422 with an 80-core M3 Ultra and 224,504 with 60 (2026-12-24). These are averages of uploaded results; the pages don't say which computers held the cards. No result here shows a validation error.
 - **Window moves:** 5532 is from `bench-6700xt-20261222-2233`, with the picture on HDMI only. Copied to the VGA as well, as is the default now, it was 3280 in `-0055`.
 - **Fixed since:** late in `-0055` the desktop slowed to about one frame per 0.8 s (33 moves in 20 s), after the renderer logged `ac_pectin: GTT is full`. The buffer that copies each frame back for the VGA had landed in VRAM and was reused for every frame after it. Windfall 014f549 fixes that (`navi-si-20`), and it didn't happen in `-0348` or `-0714`.
-- **Peaks in the 3B run, by the card's own sensors:** 206 W, 76 °C, 100 °C at the hotspot. `pectin-amdgpu clocks` reports `held back by its limit: power (13)` there, at 98–100% in all samples but the first.
+- **Peaks in the 3B run, by the card's own sensors:** 206 W, 76 °C, 100 °C at the hotspot. `windfall-amdgpu clocks` reports `held back by its limit: power (13)` there, at 98–100% in all samples but the first.
 
 ### GPU: Radeon PRO W7700 against RX 6700 XT
 
@@ -221,7 +221,7 @@ The PRO W7700 (16 GB, RDNA3) in the Astra under macOS on 2026-12-23, run `bench-
 - **Output is right:** 1B matches the CPU's text with the stock kernel and `GCN=2`, 3B with `GCN=1` and `GCN=2`. 3B with the stock kernel differs late in the sentence and still reads well, as on the RX 6700 XT.
 - **Qwen4** has the second of two runs; the first gave 100.79 and 15.58. `-ncmoe 20` and lower fail to allocate.
 - **The 3B rows** are from a second boot, `navi32-mac-6-20261223-200851`, with the same Windfall.
-- **Clocks:** the memory clock was held high in all these runs. Since Windfall PR 96 the card idles in a low-power mode instead: run `sudo ./pectin-amdgpu clocks --mclk-level max` before a benchmark to get the same settings.
+- **Clocks:** the memory clock was held high in all these runs. Since Windfall PR 96 the card idles in a low-power mode instead: run `sudo ./windfall-amdgpu clocks --mclk-level max` before a benchmark to get the same settings.
 
 ### Charts
 
@@ -255,7 +255,7 @@ grep -a "CB " LOG
 llama.cpp, with Windfall's `metal/llama.cpp/ggml-metal-device.patch` applied and `mul_mm_gcn.metal` copied in ([README](../README.md)), as root on macOS. For the CPU rows: `-ngl 0 -dev none -t 32`. [bench/llama/cool-bench.sh](../bench/llama/cool-bench.sh) runs the whole table and waits for the card to cool.
 
 ```bash
-/usr/local/malum-gpu/polaris/pectin-amdgpu clocks --mclk-level max   # optional: hold memory at its top clock until the next boot
+/usr/local/malum-gpu/polaris/windfall-amdgpu clocks --mclk-level max   # optional: hold memory at its top clock until the next boot
 GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 \
 GGML_METAL_MUL_MM_GCN=1 \
   ./build/bin/llama-bench -m MODEL.gguf -ngl 99 -p 512 -n 128 -t 8 -r 3

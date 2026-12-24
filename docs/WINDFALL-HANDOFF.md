@@ -23,7 +23,7 @@ The owner is merging the GPU driver work done here, for macOS on the Ampere Altr
 
 ```text
 boot:  loader keeps 256 MiB below 4 GiB free → kext lists the card (gpu_pci_altra) and publishes PectinPolarisAccelerator
-       → local.malum-polaris: pectin-amdgpu post, SMU firmware, GFX ring, HDMI mode
+       → local.malum-polaris: windfall-amdgpu post, SMU firmware, GFX ring, HDMI mode
 desk:  WindowServer → Malum Metal plug-in (MalumAltraMetal.m, Malum's MalumV3DMetal.m at e7290ca) → shared ring → malum_gpud.macsi → radeonsi
        → ac_pectin_drm.c → PectinPolarisAccelerator (one GFX ring, VMID 0) → RX 460 → HDMI (GPU direct)
 apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-aco kernels → the same ring
@@ -43,7 +43,7 @@ apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-ac
 ## Memory and DMA (the Altra's facts; the Pi's PCIe differs)
 
 - **Host window.** The loader keeps 768 MiB of RAM below 4 GiB free (`GPU_DMA_SIZE`). The GPU reaches it through its memory controller's AGP aperture: GPU address = physical address. The system aperture must cover it too (boot 22, `m13-hostdma1`). XNU maps it write-back only when `pmap-io-ranges` lists it (boot 23, `m13-hostdma2`). Through that mapping, both coherency checks passed: **the Altra's PCIe snoops the CPU caches, so no cache maintenance is needed.** CPU readback runs at 10–14 GB/s, against 78 MB/s from VRAM. The BCM2712's PCIe is not coherent, so the Pi needs cache maintenance where the Altra skips it.
-- **VMID 0, no GPU page tables.** A buffer's GPU address is its VRAM's MC address. Each process takes a 1 GiB block of VRAM (`AC_PECTIN_HEAP_MB`), starting at 64 MiB. Scanout buffers sit at VRAM +16, +24 and +32 MiB, and the cursor at +60 MiB. `pectin-amdgpu`'s `gfx8.cpp` moves VMID 0's flat apertures above the host window.
+- **VMID 0, no GPU page tables.** A buffer's GPU address is its VRAM's MC address. Each process takes a 1 GiB block of VRAM (`AC_PECTIN_HEAP_MB`), starting at 64 MiB. Scanout buffers sit at VRAM +16, +24 and +32 MiB, and the cursor at +60 MiB. `windfall-amdgpu`'s `gfx8.cpp` moves VMID 0's flat apertures above the host window.
 - **LOW32.** Buffers that need a 32-bit address live in the host window by default (`address32_hi` 0). Left in VRAM, the desktop hangs (boots 30–34, 38). `AC_PECTIN_LOW32=0` restores the old placement.
 - **The VRAM aperture is Device memory** in XNU, even when write-combining is requested.
   - Aligned stores run at 1.3 GB/s; reads manage at most 78 MB/s.
@@ -51,7 +51,7 @@ apps:  Metal app → PectinPolaris.bundle (compute only, headless) → pectin-ac
   - Stores are posted, so the shim reads the aperture back before each submission.
 - **Tile modes.** The shim rewrites the whole 48-entry tile-mode table at start, as root. Until that happens, the CB writes 1D-tiled render targets linearly (boot 38, `m13-replay1`).
 - **DCC and 2D tiling are off.** They pass on Linux but fail on macOS (boots 17–21).
-- **Memory clock.** Not held any more since Windfall 840e0e5 (`m14-580-18`); the history: `astra-polaris start` ran `pectin-amdgpu clocks --mclk-level max`. At DPM's 300 MHz, the VRAM-to-VRAM blit into the scanout starved the display FIFO, and HDMI repeated one line to the bottom of the frame (boots 49–56). **The opposite holds on the Pi with the RX 580:** pectin `58abd00` made the pin opt-in (`PECTIN_PM_MCLK_HIGH=1`) because the card dropped off the bus with it. Keep it a per-board setting, and check it again when the RX 580 moves to the Astra (ROADMAP M14).
+- **Memory clock.** Not held any more since Windfall 840e0e5 (`m14-580-18`); the history: `astra-polaris start` ran `windfall-amdgpu clocks --mclk-level max`. At DPM's 300 MHz, the VRAM-to-VRAM blit into the scanout starved the display FIFO, and HDMI repeated one line to the bottom of the frame (boots 49–56). **The opposite holds on the Pi with the RX 580:** pectin `58abd00` made the pin opt-in (`PECTIN_PM_MCLK_HIGH=1`) because the card dropped off the bus with it. Keep it a per-board setting, and check it again when the RX 580 moves to the Astra (ROADMAP M14).
 - **No interrupts.** No PCIe interrupt has reached XNU yet on the Altra (HARDWARE.md question 8), so fences and vblank are polled. About 5% of frames take two refreshes because of that (ROADMAP "GPU, after M13").
 
 ## User side (now in Windfall: `radeonsi/`, `renderer/`; MIT)
@@ -89,7 +89,7 @@ Run these after the merged driver is packed (`harness/astra-pack --macos --deskt
 | radeonsi checks | `si_probe.mac` | All pass with DCC and 2D tiling off. |
 | Desktop on the GPU | `astra-polaris boot MALUM_GPU_SCANOUT=16 MALUM_GPU_SCANOUT_ONLY=1`, then reboot | Desktop correct on HDMI from boot. |
 | Speed | `test/move.js`; `test/scroll.html` in Safari; `present times` in `/var/log/malum_gpud.log` | Window move 57–58 fps (llvmpipe 30); Safari 59–60 ([METRICS.md](METRICS.md)). |
-| Compute | `pectin-amdgpu client-run fill.paco --check fill-buffer` as a user | Passes (`m13-polaris2-20261219-000831`). |
+| Compute | `windfall-amdgpu client-run fill.paco --check fill-buffer` as a user | Passes (`m13-polaris2-20261219-000831`). |
 
 This session can run these on the Astra, as boots on a branch of this repo, once the merged code is ready.
 

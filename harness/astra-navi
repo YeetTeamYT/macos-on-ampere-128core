@@ -5,7 +5,7 @@
 # else there meanwhile. No macOS boot.
 #   record   Changes nothing; best with amdgpu bound: PCI state, kernel log, VBIOS, IP discovery table, firmware versions, clocks.
 #   trace    Unbinds amdgpu, resets the card's bus and binds amdgpu again, logging every register access it makes.
-#   test     Builds Windfall's pectin-amdgpu there, unbinds amdgpu, resets the card's bus, then runs our own
+#   test     Builds Windfall's windfall-amdgpu there, unbinds amdgpu, resets the card's bus, then runs our own
 #            post and gfx-status, starts the card, runs a compiled Metal kernel on it (run-kernel) and checks CPU writes
 #            to VRAM. Run record first: it saves the VBIOS that post needs. Needs astra-polaris build's packages.
 #            Navi 32: no check of the CPU's writes, but the monitor's EDID, a test picture on it, and the clocks after 10 s idle.
@@ -58,8 +58,8 @@ prepare() {
   sudo -n setpci -s "$gpu" COMMAND=0002:0006
 }
 tool() {
-  say "pectin-amdgpu $*"
-  sudo -n env PECTIN_PCI="$gpu" PECTIN_ROM="$vbios" timeout 180 "$work/pectin-amdgpu" --fw "$work/fw" "$@"
+  say "windfall-amdgpu $*"
+  sudo -n env PECTIN_PCI="$gpu" PECTIN_ROM="$vbios" timeout 180 "$work/windfall-amdgpu" --fw "$work/fw" "$@"
 }
 # Takes the card's functions off Linux, resets the bus below its bridge and finds them again, with no driver bound.
 reset_card() {
@@ -185,8 +185,8 @@ PY
     ;;
   test)
     [[ -s "$vbios" ]] || { echo "no VBIOS: run 'astra-navi record' first" >&2; exit 1; }
-    say "building pectin-amdgpu"
-    WINDFALL_LINUX_PM=$work/linux-pm "$HOME/malum/windfall/amdgpu/build.sh" linux "$work/pectin-amdgpu" 2>&1 | grep -E 'error|built'
+    say "building windfall-amdgpu"
+    WINDFALL_LINUX_PM=$work/linux-pm "$HOME/malum/windfall/amdgpu/build.sh" linux "$work/windfall-amdgpu" 2>&1 | grep -E 'error|built'
     if [[ $id = 7470 ]]; then
       gfx=11
       fw=(psp_13_0_10_sos smu_13_0_10 sdma_6_0_3 dcn_3_2_0_dmcub gc_11_0_3_{pfp,me,mec,mes_2,mes1,imu,rlc})
