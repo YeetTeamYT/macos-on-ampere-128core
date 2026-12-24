@@ -8,7 +8,7 @@
 #   test     Builds Windfall's pectin-amdgpu there, unbinds amdgpu, resets the card's bus, then runs our own
 #            post and gfx-status, starts the card, runs a compiled Metal kernel on it (run-kernel) and checks CPU writes
 #            to VRAM. Run record first: it saves the VBIOS that post needs. Needs astra-polaris build's packages.
-#            Navi 32: our post, gfx-status, gfx-test and clocks.
+#            Navi 32: no check of the CPU's writes, but the monitor's EDID, a test picture on it, and the clocks after 10 s idle.
 #   restore  Resets the card's bus (Navi 32: amdgpu resets it) and gives the card back to amdgpu.
 # Output: logs/NAME-DATE-COMMAND.log, written as it arrives, so a card that hangs Linux still leaves its last lines;
 # larger files in logs/NAME-DATE-COMMAND/. The VBIOS and the firmware are AMD's: they stay out of git.
@@ -189,7 +189,7 @@ PY
     WINDFALL_LINUX_PM=$work/linux-pm "$HOME/malum/windfall/amdgpu/build.sh" linux "$work/pectin-amdgpu" 2>&1 | grep -E 'error|built'
     if [[ $id = 7470 ]]; then
       gfx=11
-      fw=(psp_13_0_10_sos smu_13_0_10 sdma_6_0_3 gc_11_0_3_{pfp,me,mec,mes_2,mes1,imu,rlc})
+      fw=(psp_13_0_10_sos smu_13_0_10 sdma_6_0_3 dcn_3_2_0_dmcub gc_11_0_3_{pfp,me,mec,mes_2,mes1,imu,rlc})
     else
       gfx=10
       fw=(navy_flounder_{sos,smc,sdma,ce,pfp,me,mec,mec2,rlc})
@@ -209,6 +209,10 @@ PY
     ok=0
     tool run-kernel "$work/fill$gfx.paco" || ok=$?
     if [[ $id = 7470 ]]; then
+      tool display-edid || true
+      tool modeset || true
+      sleep 10
+      tool display-status || true
       tool clocks || true
       say "done"
       exit "$ok"
