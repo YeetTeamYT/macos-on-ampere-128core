@@ -241,6 +241,8 @@ PY
       tool gfx-test || ok=$?
       sleep 10
       tool clocks || true
+      # A failed start can leave the card at 300 W without work (navi48-3).
+      ((ok == 0)) || reset_card
       say "done"
       exit "$ok"
     fi
