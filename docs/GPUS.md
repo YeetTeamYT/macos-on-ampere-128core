@@ -69,7 +69,7 @@ harness/astra-navi test navi22-1     # our own post, firmware, ring and compute 
 harness/astra-navi restore navi22-1  # the card back to amdgpu
 ```
 
-The same commands take a Radeon PRO W7700 (Navi 32) instead.
+The same commands take a Radeon PRO W7700 (Navi 32) instead, or an RX 9070 XT (Navi 48), whose `test` ends after the ring, fence and compute shader (not run on a card yet).
 
 **It worked if** the `test` log ends with `RESULT: the ring, fence and compute shader tests passed`. If the card hangs Linux, use `harness/astra-power cycle`; the log keeps the last lines.
 
