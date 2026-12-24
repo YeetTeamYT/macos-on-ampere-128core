@@ -6,7 +6,7 @@
 l=${1:?usage: drop-test.sh LABEL [clocks arguments...]}; shift
 O=/var/root/m15/drop; mkdir -p "$O"; exec > "$O/$l.out" 2>&1
 export GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 GGML_METAL_MUL_MM_GCN=1
-C=/usr/local/malum-gpu/polaris/pectin-amdgpu
+C=/usr/local/malum-gpu/polaris/windfall-amdgpu
 temp() { $C clocks 2>&1 | sed -n 's/.*temperature: \([0-9]*\) C.*/\1/p' | tail -1; }
 [ $# -gt 0 ] && $C clocks "$@"
 for _ in $(seq 150); do t=$(temp); [ "${t:-999}" -le 50 ] && break; sleep 4; done

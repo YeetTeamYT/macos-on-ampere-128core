@@ -49,11 +49,11 @@ fallback() {
   exit 1
 }
 
-[ -x $dir/pectin-amdgpu ] || fallback "no $dir/pectin-amdgpu"
+[ -x $dir/windfall-amdgpu ] || fallback "no $dir/windfall-amdgpu"
 cd $dir || fallback "no $dir"
 for _ in $(seq 30); do ioreg -rc PectinPolarisAccelerator -d1 | grep -q PectinPolaris && break; sleep 1; done
 log "starting the card"
-./pectin-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
+./windfall-amdgpu post > /var/log/malum_polaris_post.log 2>&1 || fallback "post failed"
 # DPM picks the memory clock; modeset's urgency watermarks keep HDMI fed at the lowest one
 # gpu.card: what radeonsi has to know about a Navi card, in place of a recording from Linux
 # GFX_INIT_ARGS (Navi: GFX10_INIT_ARGS) in boot.env: options for this card, e.g. --power-limit 110
@@ -62,16 +62,16 @@ ioreg -rc PectinPolarisAccelerator -d1 | grep -Eq 'RX 6700 XT|PRO W7700' && navi
 key=GFX_INIT_ARGS
 [ $navi = 0 ] || key=GFX10_INIT_ARGS # its own, so that no Polaris option reaches a Navi card
 read -ra gfx_args < <(sed -n "s/^$key=//p" $dir/boot.env 2>/dev/null)
-[ $navi = 0 ] || ./pectin-amdgpu display-status > /var/log/malum_polaris_display.log 2>&1 # UEFI's mode, before our start
-./pectin-amdgpu gfx-init --fw fw --card gpu.card ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
+[ $navi = 0 ] || ./windfall-amdgpu display-status > /var/log/malum_polaris_display.log 2>&1 # UEFI's mode, before our start
+./windfall-amdgpu gfx-init --fw fw --card gpu.card ${gfx_args[@]+"${gfx_args[@]}"} > /var/log/malum_polaris_gfxinit.log 2>&1
 grep -q "kernel owns its ring" /var/log/malum_polaris_gfxinit.log || fallback "gfx-init failed"
 touch /var/run/malum-polaris.started
 hdmi=1 own=()
 # UEFI may stretch a smaller picture to the monitor's 1080p; the desktop needs one at 1080p
 [ $navi = 0 ] || grep -q 'DCSURF_PRI_VIEWPORT_DIMENSION *04380780' /var/log/malum_polaris_display.log || own=(--own-mode)
-./pectin-amdgpu ${own[@]+"${own[@]}"} modeset --hdmi --fw fw > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
+./windfall-amdgpu ${own[@]+"${own[@]}"} modeset --hdmi --fw fw > /var/log/malum_polaris_modeset.log 2>&1 || hdmi=0
 grep -i 'test pattern' /var/log/malum_polaris_modeset.log || log "no HDMI mode set"
-./pectin-amdgpu mirror-off | tee /var/log/malum_polaris_mirror.log
+./windfall-amdgpu mirror-off | tee /var/log/malum_polaris_mirror.log
 step=$(sed -n 's/.*buffers are \([0-9]*\) MiB apart/\1/p' /var/log/malum_polaris_mirror.log)
 # KEY=VALUE lines from astra-polaris boot, e.g. MALUM_GPU_SCANOUT=16
 env=()
@@ -82,4 +82,4 @@ done < <(grep -E '^[A-Z_][A-Z0-9_]*=' $dir/boot.env 2>/dev/null | grep -Ev '^GFX
 renderer ${env[@]+"${env[@]}"} || fallback "the card's renderer did not start"
 log "WindowServer's renderer runs on the card: ${env[*]-}"
 # From here on: macOS offers the monitor's own modes (System Settings > Displays), and the card shows the one it picks
-[ $navi = 0 ] || exec ./pectin-amdgpu --fw fw display-watch >> /var/log/malum_polaris_modes.log 2>&1
+[ $navi = 0 ] || exec ./windfall-amdgpu --fw fw display-watch >> /var/log/malum_polaris_modes.log 2>&1

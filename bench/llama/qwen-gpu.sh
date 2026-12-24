@@ -5,7 +5,7 @@
 # NOPO=0 copies the experts to the card for prompts, which is slower. T: CPU threads, R: repetitions.
 cd /var/root/llama.cpp || exit 1; exec > /var/root/m15/q1.txt 2>&1
 export GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1 GGML_METAL_MUL_MM_GCN=1
-C=/usr/local/malum-gpu/polaris/pectin-amdgpu
+C=/usr/local/malum-gpu/polaris/windfall-amdgpu
 (while :; do echo "$(date +%T) $($C clocks 2>&1 | tr '\n' ' ' | tr -s ' ')"; sleep 5; done > /var/root/m15/q1.clk) & k=$!
 for n in "$@"; do
   echo "== ncmoe $n $(date +%T)"

@@ -4,7 +4,7 @@
 # then pinned. Before its repaste, the RX 580 fell off the PCIe bus in the last command without a 110 W power limit.
 cd /var/root/m15; exec > t12.txt 2>&1
 export GGML_METAL_DEVICE_NAME="RX 580" GGML_METAL_SIMDGROUP_REDUCTION=1 GGML_METAL_SIMDGROUP_MM=1 GGML_METAL_NO_RESIDENCY=1
-C=/usr/local/malum-gpu/polaris/pectin-amdgpu
+C=/usr/local/malum-gpu/polaris/windfall-amdgpu
 clk() { $C clocks 2>&1 | grep -E "temperature|Power management: on|package" | tr '\n' ' ' | tr -s ' '; echo; }
 cool() { for i in $(seq 90); do t=$($C clocks 2>&1 | sed -n 's/.*temperature: \([0-9]*\) C.*/\1/p' | tail -1); [ "$t" -le 50 ] && break; sleep 4; done; echo "start at $t C"; }
 bench() { # LABEL GCN MODEL ARGS...
