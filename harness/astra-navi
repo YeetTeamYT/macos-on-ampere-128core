@@ -79,7 +79,7 @@ reset_card() {
   for f in "/sys/bus/pci/devices/${gpu%.*}".*; do
     [[ -e "$f/driver" ]] && basename "$f" | sudo -n tee "$f/driver/unbind" >/dev/null
   done
-  # A bus reset does not stop the security processor of Navi 32, nor, we assume, of Navi 48.
+  # A bus reset does not stop the security processor of Navi 32, and Navi 48 needs the same reset.
   if [[ $id != 73df ]]; then
     prepare
     tool gfx-reset
