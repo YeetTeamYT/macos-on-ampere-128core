@@ -2,11 +2,13 @@
 
 Each milestone lands as one or more PRs. A milestone is done when its acceptance criterion is met on the Astra and the serial log is linked from [docs/BRINGUP-LOG.md](docs/BRINGUP-LOG.md).
 
-## Where we are (2026-12-23)
+## Where we are (2026-12-24)
 
-M0 to M18 are done, except M15's last speedup for prompts (M12 became [Upstream](#upstream-to-project-malum-and-pectin-was-m12)). macOS runs on 64 cores with an RX 6700 XT, which draws the desktop and apps' windows on its own HDMI port and copies the desktop to VGA. llama.cpp and Geekbench 7 Metal run on the card.
+M0 to M19 are done, except M15's last speedup for prompts (M12 became [Upstream](#upstream-to-project-malum-and-pectin-was-m12)). macOS runs on 64 cores, and on 126 as an [experiment](#m11--more-than-32-cores-after-the-desktop). A Radeon PRO W7700 (RDNA3) or an RX 6700 XT (RDNA2) draws the desktop and apps' windows on its own output, copies the desktop to VGA at up to 60 Hz, and runs llama.cpp and Geekbench 7 Metal.
 
-- **Open:** the RX 580's [Geekbench Metal rerun](#later--benchmarks-owners-request-once-things-are-stable), and [SwiftUI previews and TextEdit's pause](#apps).
+- **In progress:** [DisplayPort monitors](#gpu-after-m13), in a draft that has not set a new signal on a real card yet, and a verified [HPL run that fills the RAM](#m11--more-than-32-cores-after-the-desktop) on 126 cores.
+- **Next:** the board's two [25 Gb/s SFP28 ports](#the-boards-own-network-ports).
+- **Open:** the RX 580's [Geekbench Metal rerun](#later--benchmarks-owners-request-once-things-are-stable), the [RX 6700 XT's retest](#gpu-after-m13), and [SwiftUI previews and TextEdit's pause](#apps).
 - **For later:** [sending changes upstream](#upstream-to-project-malum-and-pectin-was-m12).
 
 ## M0 — Harness
@@ -111,10 +113,13 @@ The goal is at least 33 active cores, one more than the largest Apple Silicon ch
 2. Keep macOS on 32 and have the other 96 do useful work for it.
 
 - [x] ~~Check whether Apple has published XNU source matching 26B131, and whether it builds for this platform with a higher `MAX_CPUS`.~~ It hasn't (newest is `xnu-12377.121.6`); patching the binary worked instead.
-- [x] Find the next limit. CPU sets are 64-bit masks, so 64 is the end for this kernel; pmap's copy windows, which ran out at 48, are rearranged to fit 64 ([docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)).
+- [x] Find the next limit. CPU sets are 64-bit masks, so one set ends at 64; pmap's copy windows, which ran out at 48, are rearranged to fit 64 ([docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)).
 - [x] ~~Try our own XNU build with Apple's closed kexts and our patches redone.~~ No matching source; not needed.
 - [x] Patch Apple's kernel: move the 32-entry CPU table and every other per-CPU array, and review the bounds checks. Done with the 26B131 Kernel Debug Kit's symbols: 64 CPUs pass the M6 memory test (`m11-m6-64`).
 - [ ] ~~Path 2: find a creative way for the other 96 cores to serve macOS, such as running the app renderers there, and measure the gain.~~ Dropped: path 1 met the goal.
+- [x] Experiment: more than 64, with a second processor set ([#132](https://github.com/geerlingguy/macos-on-ampere/pull/132), [KERNEL.md](docs/KERNEL.md)). 96 and 126 CPUs boot, and the desktop runs on 126 (`cores126-desk-20261224-020401`). The limit is 127, and we stop at 126. HPL with OpenBLAS gets 1,394 Gflops against 1,018 on 64 at N = 80000, and 1,518 at N = 160000 ([HPL.md](docs/HPL.md)). Work inside the kernel gets slower, so 64 stays the default.
+- [ ] A verified HPL run that fills the RAM, N = 232000 on 126 CPUs. The first was solved at 1,674 Gflops, but its check's output was lost (`cores126-ram500b-desk-20261224-060018`).
+- [ ] Before 126 could be the default: sleep, most apps and more than about 2 hours of uptime are untested, and first touches of new memory are slow (3.1 to 3.3 GB/s with 126 threads, 7 to 10 with 64).
 
 **Done when:** `sysctl hw.activecpu` prints 33 or more and the M6 tests pass, or macOS measurably uses the other 96 cores. Met with 64 (`m11-m6-64-20261218-095935`; 48 in `m11-m6-48-20261218-090339`).
 
@@ -185,7 +190,7 @@ llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4
 
 ## M17 — RDNA2 bring-up: RX 6700 XT
 
-The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Astra since 2026-12-22. Same generation as the RX 6800 XT, so the work carries over to it and is the base for RDNA3 (RX 7600, then RX 7900 XT and Pro W7700) and RDNA4 (RX 9070 XT, AI Pro R9700). Card ranking and reasons: see docs/GPUS.md once it covers RDNA.
+The first card after Polaris: an RX 6700 XT 12 GB (Navi 22, gfx1031), in the Astra since 2026-12-22. Same generation as the RX 6800 XT, so the work carries over to it and was the base for RDNA3 ([M19](#m19--rdna3-bring-up-radeon-pro-w7700-done-2026-12-24)); RDNA4 (RX 9070 XT, AI Pro R9700) is untried. Tested cards are in [docs/GPUS.md](docs/GPUS.md).
 
 - [x] Under Linux first: what Linux does at init is recorded (`navi22-1`), but amdgpu can't start the card on the Ampere, so there is no `si_probe.linux` reference ([docs/GPUS.md](docs/GPUS.md)). Our own start passes there: ring, fence and a compute shader (`navi22-10`).
 - [x] New in pectin, none of it shared with Polaris:
@@ -229,6 +234,18 @@ The owner's [BetterSystemSettings](https://github.com/geerlingguy/BetterSystemSe
 
 **Done when:** the app built on the Astra runs there, from the command line at least, and the Xcode window either builds it too or its blocker is written down. Met: both build it and the app runs.
 
+## M19 — RDNA3 bring-up: Radeon PRO W7700 (done 2026-12-24)
+
+The owner's Radeon PRO W7700 16 GB (Navi 32, `1002:7470`), in the Astra since 2026-12-23 ([docs/GPUS.md](docs/GPUS.md#radeon-pro-w7700-navi-32-bring-up)).
+
+- [x] The card starts under macOS and runs Metal compute with textures: `polaris-metal-test` and `si_probe` pass (`navi32-mac-1`, `navi32-mac-3`), also after a cold start (`navi32-mac-11`).
+- [x] The desktop, the cursor, apps' windows, resolution changes and the VGA copy (`navi32-mac-4`, `navi32-mac-5`). The card has only DisplayPort connectors, so this goes through a passive HDMI adapter.
+- [x] Power management: 21 to 23 W with an idle desktop, with the memory clock free (`navi32-mac-10`). It can be held high for benchmarks.
+- [x] Apps keep drawing on the card when its memory is busy ([Windfall PR 98](https://github.com/geerlingguy/windfall/pull/98), `navi32-mac-12`). Maps' map and Books' covers are right (`navi32-mac-13`, `navi32-mac-18`).
+- [x] Benchmarks: Geekbench 7 Metal 117190, Llama 3.2 3B at 1383 (pp512) and 129 t/s (tg128) ([BENCHMARKS.md](docs/BENCHMARKS.md#gpu-radeon-pro-w7700-against-rx-6700-xt)).
+
+**Done when:** the W7700 does what the RX 6700 XT does on the Astra. Met, up to 1080p60 and 720p120; the monitor used here offers nothing larger. Other RDNA3 cards are untested.
+
 ## Setup guide without AI tools (docs, in parallel with the milestones)
 
 README's [Setup](README.md#setup) tells a person how to build, install and boot everything themselves. Claude Code's setup is in [docs/CLAUDE-CODE.md](docs/CLAUDE-CODE.md).
@@ -269,7 +286,10 @@ Not scheduled.
 ### GPU, after M13
 
 - [ ] GPU interrupts: fence and vertical-blank interrupts instead of polling, once a PCIe interrupt reaches XNU (HARDWARE.md question 8). Swap completion at the card's own vblank would remove the last two-refresh frames.
-- [x] Display modes on the RX 6700 XT, from the monitor's own list and switched while macOS runs ([Windfall issue 54](https://github.com/geerlingguy/windfall/issues/54)). **Done in `navi-si-43`**, up to 3840x2160 at 30 Hz. 4K at 60 Hz is untested: it needs an HDMI 2.0 monitor. Dragging windows was slow above 1080p60 ([Windfall issue 84](https://github.com/geerlingguy/windfall/issues/84)); fixed in `navi-si-46`.
+- [x] Display modes on the RX 6700 XT, from the monitor's own list and switched while macOS runs ([Windfall issue 54](https://github.com/geerlingguy/windfall/issues/54)). **Done in `navi-si-43`**, up to 3840x2160 at 30 Hz. 4K at 60 Hz is untested: it needs an HDMI 2.0 monitor. The PRO W7700 switches modes too (`navi32-mac-5`). Dragging windows was slow above 1080p60 ([Windfall issue 84](https://github.com/geerlingguy/windfall/issues/84)); fixed in `navi-si-46`.
+- [ ] DisplayPort monitors ([Windfall issue 9](https://github.com/geerlingguy/windfall/issues/9), draft [PR 104](https://github.com/geerlingguy/windfall/pull/104)). Link training and active adapters pass in the simulators only. On the W7700 the new code has read the monitor's modes through the passive adapter, but it has not set a new signal yet. Next: 1280x720 at 120 Hz, then an active adapter, then a DisplayPort monitor.
+- [ ] Retest the RX 6700 XT when it is back in the Astra, because shared code changed for the W7700: cold and warm start, the desktop on HDMI and VGA, mode changes, Metal and llama.cpp. Also new to this machine: its lower idle power ([Windfall PR 102](https://github.com/geerlingguy/windfall/pull/102)), which `malum/windfall` does not include yet.
+- [ ] Sound over HDMI ([Windfall issue 46](https://github.com/geerlingguy/windfall/issues/46)).
 - [ ] The card as WindowServer's own display, instead of a page-flip target behind the VGA display.
 - [x] The desktop on VGA at 60 Hz while the card drives HDMI: 50 to 58 updates a second in window drags, 60 in Safari (`navi-si-45`). When the whole screen changes, the BMC's link allows about 12. HDMI is as smooth with the VGA copy on as off (`navi32-mac-14`, [#117](https://github.com/geerlingguy/macos-on-ampere/issues/117)).
 
@@ -277,6 +297,8 @@ Not scheduled.
 
 - [ ] SwiftUI previews crash in Xcode, cause unknown ([M18](#m18--build-bettersystemsettings-on-the-astra-done-2026-12-22)).
 - [ ] TextEdit pauses for about half a second when it opens, while its shaders compile (`navi-si-34`).
+- [ ] Books crashed once at launch, in Apple's CoreFP, and then opened three times (`navi32-mac-18`). Watch for it.
+- [ ] Apps quit when their Metal renderer can't start or crashes ([Windfall issue 66](https://github.com/geerlingguy/windfall/issues/66), low priority).
 
 ### Safari
 
@@ -289,10 +311,15 @@ Not scheduled.
 - [x] Find why JavaScriptCore's JIT dies with `SIGILL` here: WebKit's content processes crash about once a second with it on. The EL1 shim reports no unhandled instruction (`m7-simd1`), and macOS writes no crash report for them. Until then `local.malum-nojit` sets `__XPC_JSC_useJIT=false`, so pages run JavaScript interpreted, slower. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 - [x] Then let macOS reopen apps at login again. `desktop.sh` keeps loginwindow's reopen list (`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) empty and locked with `uchg`. Reopened apps start in the same 0.1 s as `local.malum-nojit` and keep the JIT (`m12-dock1`), and `LoginwindowLaunchesRelaunchApps` off doesn't stop them (`m7-simd1`). Undo with `chflags nouchg` on that file once the JIT works, or once the variable can be set before login. **Done in `sync2-1`:** Malum's shim fixes (in `d8c6711`) cover it; `desktop.sh` now removes the agent and unlocks the list.
 
-### The board's own network port
+### The board's own network ports
 
 - [x] The built-in Intel I210 port ([docs/I210.md](docs/I210.md)). **Done in `i210-apple-2`** with Apple's `AppleEthernetE1000` driver, the owner's choice: 30 GB received at 117 MB/s, and macOS lists the port as a normal network service. It recovers from a pulled cable (`i210-apple-3`). Our own driver (`i210-1`) is dropped.
 - [x] A second clean boot, and pulling the cable and putting it back while macOS runs (`i210-apple-3`).
+- [ ] The two SFP28 ports, 25 Gb/s each (Broadcom BCM57414), as normal network ports in macOS. Not started; it comes after DisplayPort.
+  - [ ] Under Linux: record the PCI addresses, BARs and PCIe link in [HARDWARE.md](docs/HARDWARE.md), and measure the speed to another 25 Gb/s machine. No cable is plugged in today.
+  - [ ] Check whether macOS 27 has a driver for this chip, as it had for the I210. If not, we write one: Linux's is GPL and off limits, but [FreeBSD's `bnxt`](https://github.com/freebsd/freebsd-src/tree/main/sys/dev/bnxt/bnxt_en) is Broadcom's own under a BSD license and lists this chip.
+  - [ ] Find a way without PCIe interrupts, which don't reach XNU (HARDWARE.md question 8). The I210's raised-by-hand interrupt costs 1.5 CPUs of `kernel_task` at 1 Gb/s.
+  - **Done when:** macOS lists both ports, and the speed of each is measured against Linux's with checksums equal.
 
 ### Metal heaps and textures in PectinPolaris (for MPSGraph)
 
@@ -304,7 +331,7 @@ Not scheduled.
 - [x] Textures: 2D and 2D-array textures in VRAM, plus samplers, texture reads and writes in compute kernels, and blits between buffers and textures. Done in [Windfall PR 24](https://github.com/geerlingguy/windfall/pull/24); its tests pass on the RX 580 (`tex580-2`). Geekbench didn't need them to get past its crashes.
 - [ ] Buffers backed by an IOSurface, if an app needs them. Geekbench finishes without them.
 - [x] Geekbench 7's Metal test passes on the RX 580: 4682 (`shared-1`).
-- [ ] Cinebench's window draws on HDMI, for video: it takes the RX 460's Metal device for its UI, and the window stays blank because `newTextureWithDescriptor:iosurface:plane:` is missing (`bench-cb-cpux64-*`). Either implement IOSurface-backed textures and enough of the render path for its UI, or give Cinebench Malum's device as WindowServer's apps get it. The render itself is CPU-only and unaffected.
+- [ ] Cinebench's window draws on HDMI, for video: it takes the RX 460's Metal device for its UI, and the window stays blank because `newTextureWithDescriptor:iosurface:plane:` is missing (`bench-cb-cpux64-*`). Not retried since the card draws apps' windows ([#116](https://github.com/geerlingguy/macos-on-ampere/pull/116)), so try that first. Otherwise, either implement IOSurface-backed textures and enough of the render path for its UI, or give Cinebench Malum's device as WindowServer's apps get it. The render itself is CPU-only and unaffected.
 
 ### Two GPUs at once
 
@@ -317,7 +344,7 @@ The owner may make this repository public and let the Malum and pectin maintaine
 - [x] Sort the changes in `malum/` into general fixes, Altra support and local-only: [docs/UPSTREAM.md](docs/UPSTREAM.md).
 Each step below is ready to pick up; the files, reasons and checks are in docs/UPSTREAM.md. The owner OKs each one before anything is sent.
 
-- [ ] NVMe: stop the controller before freeing its queues when setup fails. One small PR each for ProjectMalum and [pectin](https://github.com/Cosmo/pectin), after a boot on a Pi 5 with an NVMe drive.
+- [ ] NVMe: stop the controller before freeing its queues when setup fails. A small PR for [pectin](https://github.com/Cosmo/pectin); Malum has its own fix since `b29dace`. First a boot on a Pi 5 with an NVMe drive.
 - [ ] `VTTBR_EL2` set to 0 on every CPU, for both, as a precaution. Boot on a Pi 5 first.
 - [ ] Mesa: the two llvmpipe changes, rebased on its `main`.
 - [ ] DarwinTV: imageblock size and 16-bit images, split out of Windfall's `air.patch`.
@@ -330,4 +357,4 @@ Each step below is ready to pick up; the files, reasons and checks are in docs/U
 
 ### Video engines
 
-- [ ] Furthest out: Polaris's hardware video decoder (UVD 6.3: H.264, HEVC) and encoder (VCE 3.4: H.264, HEVC). Linux drives both with downloaded firmware and Mesa's VA-API. On macOS they would have to sit behind VideoToolbox, which apps use for hardware video; first find out whether a third-party decoder can plug in there at all.
+- [ ] Furthest out: the cards' hardware video decoders and encoders ([Windfall issue 53](https://github.com/geerlingguy/windfall/issues/53)). Polaris has H.264 and HEVC both ways (UVD 6.3, VCE 3.4); the RX 6700 XT (VCN 3.0) also decodes VP9 and AV1. Linux drives them with downloaded firmware and Mesa's VA-API. On macOS they would have to sit behind VideoToolbox, which apps use for hardware video; first find out whether a third-party decoder can plug in there at all.
