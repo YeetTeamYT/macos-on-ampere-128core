@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Usage: astra-navi record|trace|test|restore NAME
-# The RX 6700 XT (Navi 22, 1002:73df) or Radeon PRO W7700 (Navi 32, 1002:7470) on the Astra's Linux; run nothing
-# else there meanwhile. No macOS boot.
+# The RX 6700 XT (Navi 22, 1002:73df), Radeon PRO W7700 (Navi 32, 1002:7470) or RX 9070 XT (Navi 48, 1002:7550) on
+# the Astra's Linux; run nothing else there meanwhile. No macOS boot.
 #   record   Changes nothing; best with amdgpu bound: PCI state, kernel log, VBIOS, IP discovery table, firmware versions, clocks.
 #   trace    Unbinds amdgpu, resets the card's bus and binds amdgpu again, logging every register access it makes.
 #   test     Builds Windfall's windfall-amdgpu there, unbinds amdgpu, resets the card's bus, then runs our own
 #            post and gfx-status, starts the card, runs a compiled Metal kernel on it (run-kernel) and checks CPU writes
 #            to VRAM. Run record first: it saves the VBIOS that post needs. Needs astra-polaris build's packages.
 #            Navi 32: no check of the CPU's writes, but the monitor's EDID, a test picture on it, and the clocks after 10 s idle.
-#   restore  Resets the card's bus (Navi 32: amdgpu resets it) and gives the card back to amdgpu.
+#            Navi 48: gfx-test (ring, fence, compute shader) instead of the Metal kernel, and the clocks; no display yet.
+#   restore  Resets the card's bus (Navi 32 and 48: amdgpu resets it) and gives the card back to amdgpu.
 # Output: logs/NAME-DATE-COMMAND.log, written as it arrives, so a card that hangs Linux still leaves its last lines;
 # larger files in logs/NAME-DATE-COMMAND/. The VBIOS and the firmware are AMD's: they stay out of git.
 source "$(dirname "$0")/lib.sh"
 command="${1:-}"
 name="${2:-}"
-[[ "$command" =~ ^(record|trace|test|restore)$ && "$name" =~ ^[A-Za-z0-9._-]+$ ]] || { sed -n 3,15p "$0" >&2; exit 2; }
+[[ "$command" =~ ^(record|trace|test|restore)$ && "$name" =~ ^[A-Za-z0-9._-]+$ ]] || { sed -n 3,16p "$0" >&2; exit 2; }
 run="$name-$(date +%Y%m%d-%H%M%S)-$command"
 log="$LOG_DIR/$run.log"
 mkdir -p "$LOG_DIR"
@@ -40,10 +41,14 @@ rm -rf "$out"
 mkdir "$out"
 say() { echo "== $* ($(date +%T))"; }
 
-mapfile -t cards < <(lspci -Dn | grep -E ' 1002:(73df|7470)( |$)')
-[[ ${#cards[@]} = 1 ]] || { echo "found ${#cards[@]} cards with ID 1002:73df or 1002:7470, want 1" >&2; exit 1; }
+mapfile -t cards < <(lspci -Dn | grep -E ' 1002:(73df|7470|7550)( |$)')
+[[ ${#cards[@]} = 1 ]] || { echo "found ${#cards[@]} cards with ID 1002:73df, 7470 or 7550, want 1" >&2; exit 1; }
 gpu=${cards[0]%% *}
-if [[ "${cards[0]}" = *1002:7470* ]]; then id=7470 chip="Navi 32"; else id=73df chip="Navi 22"; fi
+case ${cards[0]} in
+  *1002:7550*) id=7550 chip="Navi 48" ;;
+  *1002:7470*) id=7470 chip="Navi 32" ;;
+  *) id=73df chip="Navi 22" ;;
+esac
 vbios=$work/vbios-$id.rom
 dev=/sys/bus/pci/devices/$gpu
 # The bridge right above the card; its bus holds only the card's own functions.
@@ -61,28 +66,46 @@ tool() {
   say "windfall-amdgpu $*"
   sudo -n env PECTIN_PCI="$gpu" PECTIN_ROM="$vbios" timeout 180 "$work/windfall-amdgpu" --fw "$work/fw" "$@"
 }
+link() { sudo -n lspci -vv -s "$bridge" | grep -o 'DLActive[+-]' || echo "no DLActive"; }
 # Takes the card's functions off Linux, resets the bus below its bridge and finds them again, with no driver bound.
 reset_card() {
   local f
-  say "resetting the bus below $bridge"
+  say "resetting the card below $bridge"
   echo 0 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
-  trap 'echo 1 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null' EXIT
+  # Without the card below it Linux puts the bridge to sleep.
+  echo on | sudo -n tee "/sys/bus/pci/devices/$bridge/power/control" >/dev/null
+  trap 'echo 1 | sudo -n tee /sys/bus/pci/drivers_autoprobe >/dev/null
+    echo auto | sudo -n tee "/sys/bus/pci/devices/$bridge/power/control" >/dev/null' EXIT
   for f in "/sys/bus/pci/devices/${gpu%.*}".*; do
     [[ -e "$f/driver" ]] && basename "$f" | sudo -n tee "$f/driver/unbind" >/dev/null
   done
-  # A bus reset does not stop Navi 32's security processor.
-  if [[ $id = 7470 ]]; then
+  # A bus reset does not stop the security processor of Navi 32, and Navi 48 needs the same reset.
+  if [[ $id != 73df ]]; then
     prepare
     tool gfx-reset
+    say "link after gfx-reset: $(link)"
   fi
   for f in "/sys/bus/pci/devices/${gpu%.*}".*; do echo 1 | sudo -n tee "$f/remove" >/dev/null; done
-  sudo -n setpci -s "$bridge" BRIDGE_CONTROL=40:40
-  sleep 0.1
-  sudo -n setpci -s "$bridge" BRIDGE_CONTROL=00:40
+  # Navi 48's link stayed down after a bus reset that followed its mode 1 reset (navi48-2); amdgpu does without one.
+  if [[ $id != 7550 ]]; then
+    sudo -n setpci -s "$bridge" BRIDGE_CONTROL=40:40
+    sleep 0.1
+    sudo -n setpci -s "$bridge" BRIDGE_CONTROL=00:40
+  fi
   sleep 1
+  for _ in {1..10}; do
+    [[ "$(link)" != DLActive- ]] && break
+    sleep 1
+  done
+  say "link before the rescan: $(link)"
   echo 1 | sudo -n tee "/sys/bus/pci/devices/$bridge/rescan" >/dev/null
   sleep 1
-  [[ -e "$dev/vendor" ]] || { echo "the card did not come back after the reset" >&2; exit 1; }
+  if [[ ! -e "$dev/vendor" ]]; then
+    echo "the card did not come back after the reset; the bridge above it:" >&2
+    cat "/sys/bus/pci/devices/$bridge/power_state" "/sys/bus/pci/devices/$bridge/power/runtime_status" >&2 || true
+    sudo -n lspci -vv -s "$bridge" | grep -E 'LnkSta:|Bus:' >&2 || true
+    exit 1
+  fi
   sudo -n lspci -vv -s "$gpu" | grep -E 'Region|LnkSta:'
 }
 bind_amdgpu() {
@@ -157,7 +180,9 @@ PY
       fi
     done
     say "firmware files"
-    if [[ $id = 7470 ]]; then
+    if [[ $id = 7550 ]]; then
+      ls -l /lib/firmware/amdgpu/{psp_14_0_3,smu_14_0_3,sdma_7_0_1,gc_12_0_1}* || true
+    elif [[ $id = 7470 ]]; then
       ls -l /lib/firmware/amdgpu/{psp_13_0_10,smu_13_0_10,sdma_6_0_3,gc_11_0_3}* || true
     else
       ls -l /lib/firmware/amdgpu/navy_flounder_* || true
@@ -167,7 +192,7 @@ PY
     ;;
   trace)
     t=/sys/kernel/tracing
-    if [[ $id = 7470 ]]; then # amdgpu resets this one itself when its security processor runs
+    if [[ $id != 73df ]]; then # amdgpu resets this one itself when its security processor runs
       echo "$gpu" | sudo -n tee "$dev/driver/unbind" >/dev/null || true
     else
       reset_card
@@ -187,16 +212,21 @@ PY
     [[ -s "$vbios" ]] || { echo "no VBIOS: run 'astra-navi record' first" >&2; exit 1; }
     say "building windfall-amdgpu"
     WINDFALL_LINUX_PM=$work/linux-pm "$HOME/malum/windfall/amdgpu/build.sh" linux "$work/windfall-amdgpu" 2>&1 | grep -E 'error|built'
-    if [[ $id = 7470 ]]; then
+    if [[ $id = 7550 ]]; then
+      gfx=12
+      fw=(psp_14_0_3_sos smu_14_0_3 sdma_7_0_1 gc_12_0_1_{pfp,me,mec,uni_mes,imu,rlc})
+    elif [[ $id = 7470 ]]; then
       gfx=11
       fw=(psp_13_0_10_sos smu_13_0_10 sdma_6_0_3 dcn_3_2_0_dmcub gc_11_0_3_{pfp,me,mec,mes_2,mes1,imu,rlc})
     else
       gfx=10
       fw=(navy_flounder_{sos,smc,sdma,ce,pfp,me,mec,mec2,rlc})
     fi
-    # The same compiler build that astra-polaris uses.
-    WINDFALL_ACO_BUILD=$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 "$HOME/malum/windfall/aco/build.sh" 2>&1 | grep -E 'error|built'
-    "$HOME/polaris-build/aco/pectin-aco" --builtin fill_buffer --gfx $gfx -o "$work/fill$gfx.paco"
+    if ((gfx < 12)); then
+      # The same compiler build that astra-polaris uses.
+      WINDFALL_ACO_BUILD=$HOME/polaris-build/aco LLVM_CONFIG=llvm-config-21 "$HOME/malum/windfall/aco/build.sh" 2>&1 | grep -E 'error|built'
+      "$HOME/polaris-build/aco/pectin-aco" --builtin fill_buffer --gfx $gfx -o "$work/fill$gfx.paco"
+    fi
     mkdir -p "$work/fw"
     for f in "${fw[@]}"; do
       zstd -q -d -f "/lib/firmware/amdgpu/$f.bin.zst" -o "$work/fw/$f.bin"
@@ -207,6 +237,15 @@ PY
     tool post
     tool gfx-status
     ok=0
+    if [[ $id = 7550 ]]; then
+      tool gfx-test || ok=$?
+      sleep 10
+      tool clocks || true
+      # A failed start can leave the card at 300 W without work (navi48-3).
+      ((ok == 0)) || reset_card
+      say "done"
+      exit "$ok"
+    fi
     tool run-kernel "$work/fill$gfx.paco" || ok=$?
     if [[ $id = 7470 ]]; then
       tool display-edid || true
@@ -223,7 +262,7 @@ PY
     ((ok == 0)) || exit "$ok"
     ;;
   restore)
-    [[ $id = 7470 ]] || reset_card
+    [[ $id != 73df ]] || reset_card
     bind_amdgpu
     sudo -n dmesg | grep -iE 'amdgpu|\[drm' | tail -40
     ;;
