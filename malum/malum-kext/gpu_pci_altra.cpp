@@ -108,9 +108,9 @@ void start_driver(IOService *nub) {
         return;
     }
     const uint16_t cmd = g_ecam.rd16(4u);
-    /* Navi 22 (RX 6700 XT): UEFI starts the card and leaves bus mastering on (m17-1). Off until Windfall's page table
+    /* Navi 22 (RX 6700 XT) and Navi 32 (Radeon PRO W7700): UEFI starts the card and leaves bus mastering on (m17-1). Off until Windfall's page table
      * is in place (start_dma at HANDOFF). */
-    const bool navi = g_real[0] >> 16 == 0x73DFu;
+    const bool navi = g_real[0] >> 16 == 0x73DFu || g_real[0] >> 16 == 0x7470u;
     g_ecam.wr16(4u, static_cast<uint16_t>((navi ? cmd & ~4u : cmd) | 2u)); /* memory decode */
     MmioRegion mmio{};
     const bool regsMapped = mmio.map(regs, 0x8000u);
