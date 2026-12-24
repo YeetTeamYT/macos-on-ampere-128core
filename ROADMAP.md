@@ -302,6 +302,7 @@ Not scheduled.
 
 ### Safari
 
+- [ ] Safari's GPU process gets the card: `astra-desktop` puts the plug-in where WebKit's sandbox allows it. Tried by hand on the RX 9070 XT (2026-12-24): the process gets its renderer, and its CPU use on `scroll.html` fell from 27% to 1%. Still to do: WindowServer starting from the new folder. WebGL still fails: WebKit wants a device of the Mac 2 family.
 - [ ] On the Geekbench Browser result page, Safari's page tiles (1903×512) come out with a vertical seam at tile x≈794: right of it, the table is shifted. It is already in the IOSurfaces WebKit paints on the CPU (WebKit's GPU process loads no Metal plug-in), and both renderers composite it the same (`m13-tiles-20261220-201114`). Plain and inset-shadow tables draw right. Unknown: what on that page splits the tile.
 
 ### Safari and JavaScriptCore's JIT
