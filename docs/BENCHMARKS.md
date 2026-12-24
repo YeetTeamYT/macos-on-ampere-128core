@@ -9,7 +9,7 @@ macOS 27.2.1 (26B131) on the Astra (Ampere Altra Max, 128 Neoverse N1 cores, of 
 | Geekbench 7.1.2 CPU, multi-core | 1883 | 17112 | **23633** | `bench-gb7-cpu-20261220-0859`, `bench-gb7-cpu64-hide-20261220-1314` ([1141333](https://browser.geekbench.com/v7/cpu/1141333)) |
 | Cinebench 2026, multi-thread | 589 | not run | **11298** | `bench-cb-cpux64-noam-20261220-1124` |
 | Cinebench 2026, single-thread | 165 | not run | **206** | `bench-cb-cpu1-64-20261220-1140` |
-| Geekbench 7.1.2 Metal | 219 (V3D), 25463 (RX 580, [536374](https://browser.geekbench.com/v7/gpu/536374)), 87348 (RX 6700 XT, [537987](https://browser.geekbench.com/v7/gpu/537987)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)) |
+| Geekbench 7.1.2 Metal | 219 (V3D), 25463 (RX 580, [536374](https://browser.geekbench.com/v7/gpu/536374)), 87348 (RX 6700 XT, [537987](https://browser.geekbench.com/v7/gpu/537987)) | crashed (RX 460) | **4682** (RX 580, no power limit), **119074** (RX 6700 XT), **117190** (PRO W7700) | `bench-gb7-gpu-rx460-20261220-0906`, `shared-1-20261222-133018` ([533753](https://browser.geekbench.com/v7/gpu/533753)), `navi-si-29` ([536071](https://browser.geekbench.com/v7/gpu/536071)), `bench-w7700-20261223-1938` ([537853](https://browser.geekbench.com/v7/gpu/537853)) |
 
 ### Same machine under Linux
 
@@ -195,6 +195,32 @@ The RX 6700 XT (12 GB, RDNA2) in the Astra under macOS on 2026-12-23, run `bench
 - **Window moves:** 5532 is from `bench-6700xt-20261222-2233`, with the picture on HDMI only. Copied to the VGA as well, as is the default now, it was 3280 in `-0055`.
 - **Fixed since:** late in `-0055` the desktop slowed to about one frame per 0.8 s (33 moves in 20 s), after the renderer logged `ac_pectin: GTT is full`. The buffer that copies each frame back for the VGA had landed in VRAM and was reused for every frame after it. Windfall 014f549 fixes that (`navi-si-20`), and it didn't happen in `-0348` or `-0714`.
 - **Peaks in the 3B run, by the card's own sensors:** 206 W, 76 °C, 100 °C at the hotspot. `pectin-amdgpu clocks` reports `held back by its limit: power (13)` there, at 98–100% in all samples but the first.
+
+### GPU: Radeon PRO W7700 against RX 6700 XT
+
+The PRO W7700 (16 GB, RDNA3) in the Astra under macOS on 2026-12-23, run `bench-w7700-20261223-1938` in the boot of `navi32-mac-5`, with Windfall 30a485f and power management's own limits. The RX 6700 XT column is from the table above, with its best prompt kernel (`GGML_METAL_MUL_MM_GCN=2`). Tokens per second, unless noted:
+
+| Test | RX 6700 XT 12 GB | PRO W7700 16 GB |
+|---|---|---|
+| Llama 3.2 1B Q8_0, pp512 | 3056.45 ± 1.73 | **3999.64 ± 21.74** (stock kernel) |
+| Same, tg128 | 195.07 ± 0.17 | **206.33 ± 1.08** |
+| Llama 3.2 3B Instruct Q4_K_M, pp512 | 1179.51 ± 1.20 | **1382.88 ± 3.03** (`GCN=1`) |
+| Same, tg128 | 123.82 ± 0.08 | **128.86 ± 0.05** |
+| Same, pp4096 | 807.87 ± 1.21 | **927.30 ± 3.61** |
+| Same, pp4096 + tg128 | 671.17 ± 0.22 | **752.07 ± 0.23** |
+| Qwen4 35B A3B UD-Q4_K_M, `-ncmoe 33 -nopo 1 -t 24`, pp512 | **123.49 ± 0.38** | 122.63 |
+| Same, tg128 | **18.60 ± 0.03** | 15.92 |
+| Same, as many experts on the card as fit, pp512 / tg128 | 136.44 / **21.02** (`-ncmoe 25`) | **142.81** / 19.28 (`-ncmoe 21`) |
+| VRAM copy, radeonsi (read + written) | 370.3 GB/s | **407.6 GB/s** |
+| VRAM copy, Metal, 256 MiB | 156.9 GB/s | **209.7 GB/s** |
+| Multiply-add shader | 11,948–12,186 GFLOPS | **13,460–13,811 GFLOPS** |
+| Geekbench 7.1.2 Metal | **119074** | 117190 |
+| Desktop: window moves in 20 s (`move.js`), with the VGA copy | 4155 and 5677 | 3753 |
+
+- **Prompt kernels:** which one is fastest differs by model on this card. pp512 with the stock one, `GCN=1` and `GCN=2`: 3999.64, 3709.13 and 3223.17 at 1B, 1213.47, 1350.81 and 1231.65 at 3B.
+- **Output is right:** 1B matches the CPU's text with the stock kernel and `GCN=2`, 3B with `GCN=1` and `GCN=2`. 3B with the stock kernel differs late in the sentence and still reads well, as on the RX 6700 XT.
+- **Qwen4** has the second of two runs; the first gave 100.79 and 15.58. `-ncmoe 20` and lower fail to allocate.
+- **The 3B rows** are from a second boot, `navi32-mac-6-20261223-200851`, with the same Windfall.
 
 ### Charts
 
