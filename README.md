@@ -34,7 +34,7 @@ There is a way around it, though: those numbers belong to a processor set, and a
 
 *Activity Monitor with 126 shell loops at 126 CPUs (`cores126-desk-20261224-020401`).*
 
- Details: [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11).
+Details: [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11).
 
 ## How it works
 
