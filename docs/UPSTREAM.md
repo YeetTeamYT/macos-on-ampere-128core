@@ -53,7 +53,7 @@ It would go as one series, not as small fixes. Each part builds only with `TARGE
 | Part | Files |
 |---|---|
 | EL2 stub: handoff from the loader, GICv3 virtual interrupts, CPU IDs by redistributor, 128 CPUs, watchdog sampler | `malum_el2.c`, `malum_el2.S`, `malum_handoff.h` |
-| Packer, machine config, more than 32 CPUs | `pack_altra.py`, `machine_conf.py`, `xnu_cpus.py`, `xnu_psets.py` (more than 64, not booted yet), `tests/test_pack_altra.py` |
+| Packer, machine config, more than 32 CPUs | `pack_altra.py`, `machine_conf.py`, `xnu_cpus.py`, `xnu_psets.py` (more than 64, an experiment), `tests/test_pack_altra.py` |
 | Kext build and entry | `build_malum_kext.py`, `malum_pi5_entry.cpp`, `malum_platform.hpp`, `altra_machine.hpp`, `gen_vma2_kpi.py`, `vma2_kpi.hpp` |
 | NVMe: finding the drive by ECAM, the SMMU check, No Snoop off instead of cache maintenance | `nvme_bcm2712.cpp` |
 | USB through Apple's driver on a cache-coherent controller | `usb_altra.cpp`, `apple_usb_patches.py` |

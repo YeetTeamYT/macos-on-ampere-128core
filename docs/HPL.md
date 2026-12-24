@@ -65,6 +65,7 @@ macOS 27.2.1 (26B131), `--desktop`, 256 GiB for macOS, branch `m11-cpus`. 48 CPU
 | 48 | 40000 | 256 | 1 × 1 | 76.45 s | 558.1 | 7.77e-04 PASSED |
 | 48 | 80000 | 256 | 1 × 1 | 535.37 s | 637.6 | 6.07e-04 PASSED |
 | 64 | 80000 | 256 | 1 × 1 | 443.06 s | 770.4 | 5.81e-04 PASSED |
+| 126 (experiment, boot `cores126-desk-20261224-020401`) | 80000 | 256 | 1 × 1 | 758.73 s | 449.9 | 6.32e-04 PASSED |
 
 The 64-CPU run in full:
 

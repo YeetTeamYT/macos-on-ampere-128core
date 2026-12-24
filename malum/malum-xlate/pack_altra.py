@@ -511,7 +511,7 @@ def main() -> None:
     ap.add_argument("--single-user", action="store_true", help="with --macos: stop at a root shell")
     ap.add_argument("--cpus", type=int, default=min(XNU_MAX_CPUS, BOARD_CPUS),
                     help=f"1 to {min(xnu_psets.MAX_CPUS, BOARD_CPUS)}; default %(default)s. Above {XNU_MAX_CPUS} is "
-                         "an experiment that has not booted yet")
+                         "an experiment, slower for some work")
     ap.add_argument("--pset-split", type=int, metavar="N",
                     help=f"debug: put CPUs from N on in a second processor set, as above {XNU_MAX_CPUS} CPUs")
     ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")

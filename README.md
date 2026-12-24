@@ -15,7 +15,7 @@ Bare-metal macOS 27 on an Ampere Altra Max (System76 Thelio Astra, 128 cores), b
 1. **Serial single-user mode**: `root#` on the BMC serial console. Done (M4).
 2. **Multi-user boot**: full launchd, sshd, networking, APFS root on NVMe. Done (M7).
 3. **macOS desktop**: WindowServer on the BMC's VGA, drawn by the CPU. Done (M8).
-4. **More than 32 cores**: 64, the most this kernel can put in one processor set. Done (M11). More is an experiment that has not booted yet.
+4. **More than 32 cores**: 64, the most this kernel can put in one processor set. Done (M11). Up to 126 with a second set, as an experiment that is slower for some work.
 5. **GPU acceleration**: a PCIe AMD card draws the desktop, drives its own display and runs Metal compute. Works on the RX 460 and RX 580 (M13 to M16), the RX 6700 XT (M17) and the Radeon PRO W7700.
 
 ## Why 64 cores?
@@ -28,7 +28,13 @@ Apple's kernel for this platform is built for at most 32 CPUs. We patched the co
 
 The kernel tracks groups of CPUs (which are running, which may take work, which have something waiting) as a single 64-bit number, one bit per CPU. CPU 0 is bit 0, CPU 63 is bit 63, and there is no bit 64. On arm64, shifting a 1 left by 64 places wraps around to shift 0, so CPU 64 would land on CPU 0's bit and the two would be mistaken for each other. Fixing that means turning every one of those numbers into a wider structure and changing every instruction that reads or writes them. That needs the kernel's source code, and Apple hasn't published the source for this release. Intel Macs stop at 64 cores for the same reason.
 
-There may be a way around it: those numbers belong to a processor set, and a patch can give the kernel a second set for the other cores. `astra-pack --cpus` above 64 (up to 126) does that. It has only been checked off the machine; nothing has booted with it yet. Details: [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11).
+There is a way around it, though: those numbers belong to a processor set, and a patch can give the kernel a second set for the other cores. `astra-pack --cpus` above 64 (up to 126) does that, and macOS runs its desktop on 126 cores. It is an experiment: shell loops keep all 126 busy, but HPL got 450 Gflops against 770 on 64 cores, so 64 stays the default.
+
+![Activity Monitor's CPU History on the Astra, Core 1 to Core 126 busy](docs/images/activity-monitor-126-cores.jpg)
+
+*Activity Monitor with 126 shell loops at 126 CPUs (`cores126-desk-20261224-020401`).*
+
+ Details: [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11).
 
 ## How it works
 
@@ -449,7 +455,7 @@ harness/astra-cycle NAME ARTIFACT_DIR   # boot once → log serial → power-cyc
 harness/astra-screenshot OUT.png        # save what the VGA screen shows, through the BMC
 ```
 
-`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--macos` boots the full system, `--cpus=N` starts 1 to 126 CPUs (default 64, or the machine's core count if lower; above 32 the kernel's per-CPU arrays are moved, above 64 is an experiment that has not booted yet, see [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)), `--pset-split=N` puts the CPUs from N on in a second processor set to test that part with 64 or fewer, `--ram=GIB` gives macOS 8 to 508 GiB (default 256; more is less tested, see [docs/HARDWARE.md](docs/HARDWARE.md#open-questions)), `--screen` puts the console on the VGA screen (typing stays on serial; see it with `harness/astra-screenshot`), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
+`ARTIFACT_DIR` (normally `build/efi`) replaces the contents of `EFI/malum/`. `astra-pack` passes its options to `pack_altra.py`: `--with-ramdisk` boots Apple's restore ramdisk in single-user mode, `--nvme-root` boots the Base System on the NVMe the same way, `--macos` boots the full system, `--cpus=N` starts 1 to 126 CPUs (default 64, or the machine's core count if lower; above 32 the kernel's per-CPU arrays are moved, above 64 is an experiment, slower for some work, see [docs/KERNEL.md](docs/KERNEL.md#beyond-32-m11)), `--pset-split=N` puts the CPUs from N on in a second processor set to test that part with 64 or fewer, `--ram=GIB` gives macOS 8 to 508 GiB (default 256; more is less tested, see [docs/HARDWARE.md](docs/HARDWARE.md#open-questions)), `--screen` puts the console on the VGA screen (typing stays on serial; see it with `harness/astra-screenshot`), `--extra-args='...'` adds XNU boot arguments, and `--watch` makes the EL2 stub print where XNU is. With one CPU it does so many times a millisecond at first, then every 5 s, then resets the machine; with several, a spare CPU asks each of XNU's once after 200 s and again 45 s later. Without a `payload.bin`, the loader prints the board inventory.
 
 To use the shell, start `astra-cycle` with a `DONE_REGEX` that matches your last command's output, and type with `harness/astra-console-send 'COMMAND'` once the prompt is in the log. The default pattern power-cycles as soon as the prompt appears.
 
