@@ -22,6 +22,7 @@ os.environ.setdefault("MALUM_MACHINE", str(REPO_ROOT.parent / "machines" / "astr
 import pack_altra as pa  # noqa: E402
 import xnu_cpus  # noqa: E402
 import xnu_psets  # noqa: E402
+import xnu_ticket  # noqa: E402
 from appledt import DeviceTree  # noqa: E402
 
 
@@ -247,6 +248,8 @@ def fake_pset_kernel() -> bytearray:
                         (xnu_psets.CHOOSE_NEXT_PSET, xnu_psets.DEADLINE_RECOMMENDED, xnu_psets.DEADLINE_ARRAY,
                          xnu_psets.SIGNAL_IDLE, xnu_psets.SCHED_INIT, xnu_psets.PICK_PSET)):
         put(va, old)
+    for va, old, _ in xnu_ticket.TICKET_PATCHES:
+        put(va, old)
     struct.pack_into("<2I", kc, xnu_psets.MSGBUF - base, *xnu_psets.MSGBUF_HEAD)
     kc[xnu_psets.NUM_PSETS - base] = 0xFF
     return kc
@@ -298,8 +301,35 @@ class TestPsets(unittest.TestCase):
                 xnu_psets.patch_psets(self.kc, cpus, split)
         wide, narrow = xnu_psets.patch_psets(self.kc, 128), xnu_psets.patch_psets(self.kc, 64, 32)
         self.assertNotEqual(wide, narrow)
-        self.assertEqual(wide, xnu_psets.patch_psets(self.kc, 65))
+        self.assertEqual(xnu_psets.patch_psets(self.kc, 126), xnu_psets.patch_psets(self.kc, 65))
+        self.assertNotEqual(wide, xnu_psets.patch_psets(self.kc, 126))
         self.assertEqual([pa.pset_split(*a) for a in ((64,), (65,), (126,), (128,), (64, 32))], [None, 64, 64, 64, 32])
+
+    def test_ticket_patch_list(self) -> None:
+        self.assertEqual(len(xnu_ticket.TICKET_PATCHES), 54)
+        self.assertEqual(len({va for va, _, _ in xnu_ticket.TICKET_PATCHES}), 54)
+        self.assertTrue(all(old != new for _, old, new in xnu_ticket.TICKET_PATCHES))
+
+    def test_ticket_patch_at_128(self) -> None:
+        out = xnu_psets.patch_psets(self.kc, 128)
+        word = lambda va: struct.unpack_from("<I", out, va - xnu_psets.BASE)[0]
+        for va, _, new in xnu_ticket.TICKET_PATCHES:
+            self.assertEqual(word(va), new, hex(va))
+
+    def test_ticket_patch_unchanged_at_126(self) -> None:
+        out = xnu_psets.patch_psets(self.kc, 126)
+        word = lambda va: struct.unpack_from("<I", out, va - xnu_psets.BASE)[0]
+        for va, old, _ in xnu_ticket.TICKET_PATCHES:
+            self.assertEqual(word(va), old, hex(va))
+
+    def test_rejects_changed_ticket_word_at_128(self) -> None:
+        for va, old, _ in xnu_ticket.TICKET_PATCHES:
+            kc = bytearray(self.kc)
+            kc[va - xnu_psets.BASE] ^= 0x20
+            with self.assertRaises(ValueError, msg=hex(va)):
+                xnu_psets.patch_psets(bytes(kc), 128)
+            self.assertEqual(xnu_psets.patch_psets(bytes(kc), 126)[va - xnu_psets.BASE:va - xnu_psets.BASE + 4],
+                             struct.pack("<I", old ^ 0x20))
 
     def test_rejects_a_changed_site(self) -> None:
         sites = [va for va, *_ in xnu_psets.PATCHES + xnu_psets.BASE_SITES + xnu_psets.LOAD_SITES]
