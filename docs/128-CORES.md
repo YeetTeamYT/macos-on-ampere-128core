@@ -71,7 +71,7 @@ The two-pset patch and the packer already reserve room for 128 CPUs:
 - Copy windows remain 3 per CPU for 128 CPUs in 6 MiB, at `0xfffffecfff600000 + (index << 21 | cpu << 14)`, ending at `0xfffffecfffc00000`.
 - The EL2 stub and DeviceTree already handle 128 slots: `MAX_CPUS = 128`, per-CPU arrays sized for 128, 128 4 KiB stacks, `VMPIDR` IDs 0 to 127, PSCI target mask `0xff`, 128 GIC redistributor frames, `XNU_CPU_SLOTS = 128u`, and 128 CPU nodes. `cpu_ids(128)` returns all 0 to 127 once, boot frame 36 first.
 - With non-PV encoding, waiters spin on the lock word in guest memory; there is no PV wait mask to widen, and `has_lock_pv = 0` keeps the hypervisor wait call disabled.
-- `--watch` is rejected at 128 CPUs: every core runs XNU, so the EL2 stub has no spare CPU for its sampler.
+- `--watch` works up to 127 CPUs; it is rejected at 128 because every core runs XNU, so the EL2 stub has no spare CPU for its sampler.
 
 ## Caveats
 

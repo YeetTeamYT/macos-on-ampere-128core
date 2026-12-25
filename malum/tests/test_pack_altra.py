@@ -302,6 +302,7 @@ class TestPsets(unittest.TestCase):
         wide, narrow = xnu_psets.patch_psets(self.kc, 128), xnu_psets.patch_psets(self.kc, 64, 32)
         self.assertNotEqual(wide, narrow)
         self.assertEqual(xnu_psets.patch_psets(self.kc, 126), xnu_psets.patch_psets(self.kc, 65))
+        self.assertEqual(xnu_psets.patch_psets(self.kc, 127), xnu_psets.patch_psets(self.kc, 126))
         self.assertNotEqual(wide, xnu_psets.patch_psets(self.kc, 126))
         self.assertEqual([pa.pset_split(*a) for a in ((64,), (65,), (126,), (128,), (64, 32))], [None, 64, 64, 64, 32])
 
@@ -361,9 +362,13 @@ class TestPsets(unittest.TestCase):
                 run.reset_mock()
                 pa.build_stub(Path(td), False, *args)
                 self.assertEqual("-DXNU_CPU_SLOTS=128u" in run.call_args_list[0].args[0], slots)
-            for cpus in (126, 128):
-                with self.assertRaises(ValueError):
-                    pa.build_stub(Path(td), True, cpus)
+            for cpus in (92, 126, 127):
+                run.reset_mock()
+                pa.build_stub(Path(td), True, cpus)
+                self.assertIn("-DMALUM_EL2_WATCH", run.call_args_list[0].args[0])
+                self.assertIn("-DMALUM_EL2_WATCHDOG", run.call_args_list[0].args[0])
+            with self.assertRaises(ValueError):
+                pa.build_stub(Path(td), True, 128)
 
 
 class TestLayout(unittest.TestCase):
