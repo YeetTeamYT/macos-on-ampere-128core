@@ -118,7 +118,7 @@ The RX 460 on the owner's Pi 5 (8 GB, macOS 27.2.1 on pectin, PCIe x1), 2026-12-
 
 In a 24-token test the 3B model's text was sensible with either kernel but not identical; the cause isn't confirmed. The 1B text was identical.
 
-The cards on the Pi 5, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The PRO W7700 (16 GB) ran on 2026-12-24 with its own power limit, on Windfall 37db9f0 ([PR 106](https://github.com/geerlingguy/windfall/pull/106)), with the memory clock on automatic unless noted. The RX 6700 XT (AMD's own, 12 GB) ran on 2026-12-24 without an added limit, on Windfall d675560; its own limits are 186 W and 2854 MHz, and Windfall holds its memory at 1000 MHz. The RX 580 ran on 2026-12-23 without an added limit, on Windfall 6746943, and on 2026-12-22 capped at 110 W and 1100 MHz, on 0f03db4. Its own limit is 145 W and 1200 MHz. The RX 460 ran on 2026-12-22 without an added limit:
+The cards on the Pi 5, from the same project (card in an eGPU dock at PCIe Gen 3 x1, llama.cpp 0e66caddc, the desktop drawn by the Pi's own GPU during the compute tests). The PRO W7700 (16 GB) ran on 2026-12-24 with its own power limit, on Windfall 37db9f0 ([PR 106](https://github.com/geerlingguy/windfall/pull/106)) and most likely Pectin 55d831e, with the memory clock on automatic unless noted. The RX 6700 XT (AMD's own, 12 GB) ran on 2026-12-24 without an added limit, on Windfall d675560; its own limits are 186 W and 2854 MHz, and Windfall holds its memory at 1000 MHz. The RX 580 ran on 2026-12-23 without an added limit, on Windfall 6746943, and on 2026-12-22 capped at 110 W and 1100 MHz, on 0f03db4. Its own limit is 145 W and 1200 MHz. The RX 460 ran on 2026-12-22 without an added limit:
 
 | Test | PRO W7700 | RX 6700 XT | RX 580 | RX 580, 110 W | RX 460 |
 |---|---|---|---|---|---|
@@ -159,6 +159,19 @@ The cards on the Pi 5, from the same project (card in an eGPU dock at PCIe Gen 3
 - **Geekbench Metal:** the RX 580's gain comes from Windfall PRs [48](https://github.com/geerlingguy/windfall/pull/48), [56](https://github.com/geerlingguy/windfall/pull/56) and [68](https://github.com/geerlingguy/windfall/pull/68), not from the power limit: without them it scored 1936 with no limit. In the RX 6700 XT's 87348 run its engine ran at about 2660 MHz under load, but sat at 500 MHz in more than half of the readings, waiting between tests. No validation errors on the RX 580. The RX 460 crashed on a Windfall bug that is now fixed, and hasn't been rerun.
 - **Peaks, by the card's own sensor:** PRO W7700 150 W (140 W on average) and 96 °C at the hotspot in 3B, 54–58 W on average in Geekbench, 19–22 W with an idle desktop; RX 6700 XT 231 W in single readings and 96 °C at the hotspot in llama.cpp (2.5–2.65 GHz, at its power limit for most of it), 190 W in Qwen4 without reaching a limit, 159 W and 77 °C at the hotspot in Geekbench (mostly 106–115 W); RX 580 157 W and 69 °C in 3B (138 W on average), 104 W and 53 °C in Qwen4; at 110 W, 111 W and 70 °C (llama.cpp), 84 W and 59 °C (Geekbench); RX 460 51 W and 62 °C (llama.cpp).
 - **Qwen4:** IQ1_M is much smaller than the Astra's Q4_K_M below, so the two don't compare directly.
+
+Power at the wall with the PRO W7700 on the Pi 5: the eGPU dock's outlet plus 9 W for the Pi, read off the outlet's graph to about ±1 W. The memory clock was on automatic unless noted:
+
+| Test | Power |
+|---|---|
+| Idle, the Pi's own GPU drawing the desktop | about 38 W |
+| Same, memory clock held high | 61–65 W |
+| Llama 3.2 3B Instruct Q4_K_M | about 185 W |
+| Qwen4 35B A3B UD-IQ1_M, pp512 / tg128 | about 112 / 89 W |
+| Qwen4 35B A3B UD-IQ2_XXS, tg128 | about 99 W |
+| Geekbench 7.1.2 Metal, highest reading | about 110 W; about 107 W with the memory clock held high |
+
+The meter missed Llama 1B, the 3B repeat with the memory clock held high, IQ2_XXS's prompt test and all of IQ3_XXS.
 
 Qwen4 35B A3B, UD-Q4_K_M (33 GiB, mixture of experts), on the card at 110 W before its repaste (`m15-17-20261222-024027`, Windfall b7d5fc9) and without a limit after it (`shared-1-20261222-133018`, Windfall 19ae058). The CPU runs are from `m15-17`. The card can't hold the model, so most experts stay in RAM:
 
