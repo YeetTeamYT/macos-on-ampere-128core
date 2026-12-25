@@ -90,7 +90,7 @@ The two-pset patch and the packer already reserve room for 128 CPUs:
 - On the raw `kernelcache.release.vma2.macho` and on the translated `vma2_arm64.img`: all 54 old instruction words match, all 54 new words disassemble as expected, 54 words (80 bytes) change and no other byte changes, and the post-patch `__TEXT_EXEC` audit finds no remaining executed-path PV constants (the known PV-only/unreachable paths are whitelisted).
 - It also applies cleanly on top of the image produced by `patch_kernel(..., 128)`, so the two patch sets do not overlap.
 - End-to-end on the translated `vma2_arm64.img`: `patch_psets(src, 128)` applies all 54 ticket sites, while `patch_psets(src, 126)` leaves them old; 126 and 65 outputs are unchanged.
-- `python3 -m unittest tests.test_pack_altra`: 41 of 41 pass, including the new ticket tests. The full suite has 119 passes, 8 pre-existing errors (missing `malum_pack` in `test_appledt_nvram.py`), 19 skipped (missing qemu or liblzfse) and 0 failures.
+- `python3 -m unittest tests.test_pack_altra`: 42 of 42 pass, including the new ticket tests. The full suite has 119 passes, 8 pre-existing errors (missing `malum_pack` in `test_appledt_nvram.py`), 19 skipped (missing qemu or liblzfse) and 0 failures.
 
 No hardware boot has been run at 128 CPUs.
 
