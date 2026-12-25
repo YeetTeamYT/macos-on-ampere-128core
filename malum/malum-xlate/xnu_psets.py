@@ -16,7 +16,7 @@ import zlib
 
 from xnu_cpus import (ARRAYS, BASE, CDE, CODE_PATCHES, FREE, KIND, MCS, POOL, POOL_SIZE, PROC, TOPO, WINDOW_PATCHES, ZBG,
                       _adrp, _low, _word, move_arrays, replace)
-from xnu_ticket import patch_ticket
+from xnu_ticket import assert_pv_disabled, patch_ticket
 
 MAX_CPUS = 128  # requires the non-PV ticket-lock kernelcache patch; 8-bit non-PV tickets allow up to 255
 CAPACITY = 128
@@ -336,5 +336,6 @@ def patch_psets(kc: bytes, cpus: int, split: int = MASK_BITS) -> bytes:
         raise ValueError("our code does not fit")
     struct.pack_into(f"<{len(code.words)}I", out, CODE - BASE, *code.words)
     if cpus > 127:
+        assert_pv_disabled(out)
         patch_ticket(out)
     return bytes(out)

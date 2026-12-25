@@ -5,7 +5,7 @@ The kernel is built with CONFIG_PV_TICKET: tickets count waiters in 7 bits and u
 fit. Non-PV ticket locks use increment 1 and compare the whole byte, allowing 255 CPUs. Every site is checked
 against the original instruction before it changes.
 """
-from xnu_cpus import replace
+from xnu_cpus import _word, replace
 
 TICKET_PATCHES = (
     # INC_WORD movz: PV increment 2 -> non-PV 1
@@ -74,6 +74,14 @@ TICKET_PATCHES = (
 
 if len(TICKET_PATCHES) != 54 or len({va for va, _, _ in TICKET_PATCHES}) != 54:
     raise ValueError("TICKET_PATCHES must hold 54 unique sites")
+
+HAS_LOCK_PV_STORE = 0xFFFFFE000A849298  # xnu_psets.PATCHES sets this byte store to wzr
+HAS_LOCK_PV_DISABLED = 0x3905211F  # strb wzr, [x8, #0x148]
+
+def assert_pv_disabled(out: bytearray) -> None:
+    """The non-PV conversion assumes lck_is_pv stays 0; the has_lock_pv patch must be applied."""
+    if _word(out, HAS_LOCK_PV_STORE) != HAS_LOCK_PV_DISABLED:
+        raise ValueError("non-PV ticket locks need the has_lock_pv = 0 patch at 0xa849298")
 
 def patch_ticket(out: bytearray) -> None:
     """Apply the non-PV ticket-lock patches to out in place, checking every old word."""

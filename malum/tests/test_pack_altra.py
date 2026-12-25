@@ -310,6 +310,14 @@ class TestPsets(unittest.TestCase):
         self.assertEqual(len({va for va, _, _ in xnu_ticket.TICKET_PATCHES}), 54)
         self.assertTrue(all(old != new for _, old, new in xnu_ticket.TICKET_PATCHES))
 
+    def test_ticket_patch_requires_pv_disabled(self) -> None:
+        kc = bytearray(self.kc)
+        struct.pack_into("<I", kc, xnu_ticket.HAS_LOCK_PV_STORE - xnu_psets.BASE, 0x39052100)
+        with self.assertRaises(ValueError):
+            xnu_ticket.assert_pv_disabled(kc)
+        struct.pack_into("<I", kc, xnu_ticket.HAS_LOCK_PV_STORE - xnu_psets.BASE, xnu_ticket.HAS_LOCK_PV_DISABLED)
+        xnu_ticket.assert_pv_disabled(kc)
+
     def test_ticket_patch_at_128(self) -> None:
         out = xnu_psets.patch_psets(self.kc, 128)
         word = lambda va: struct.unpack_from("<I", out, va - xnu_psets.BASE)[0]
