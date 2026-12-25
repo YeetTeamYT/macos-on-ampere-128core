@@ -172,7 +172,7 @@ llama.cpp runs on the RX 580 through Metal (`PectinPolaris`). On Llama 3.2 3B Q4
 - [x] Confirm what caused `test-backend-ops`' rare "sentinel mismatch": stale reads from the card's HDP cache; a second read is right. Windfall invalidates it now (`m15-11`, `m15-16`).
 - [x] A variant of Qwen4's mixture-of-experts model with about 3B active parameters (A3B): Qwen4 35B A3B, UD-Q4_K_M, with 33 of 40 layers' experts in RAM: pp512 79.1 t/s and tg128 14.6, against the CPU's 5.0 and 8.3 (`m15-17-20261222-024027`).
 - [x] Port the pectin fork's llama.cpp work: polling the fence instead of 1 ms sleeps, readback over several cores, `newBufferWithBytesNoCopy` without hashing every token, memory held at its top clock level. Most was in Windfall already; the polling never switched on for the RX 6700 XT. Waiting on a word in host memory instead gives 7 to 11% more tokens/s, and 30% on Qwen4 35B (`navi-si-24`, `navi-si-25`).
-- [ ] Profile per kernel (`PECTIN_POLARIS_PROFILE=gpu`) and fix the slowest. Done for generation on the RX 6700 XT: the matrix-vector kernels read about 320 of the memory's 384 GB/s. Left: the matrix kernels for prompts, 83% of the time there. Grouped threadgroup memory reads and 256-row tiles made those 10 to 12% faster (`navi-si-28`). They now run into the card's power limit, so more needs fewer reads per multiply-add.
+- [ ] Profile per kernel (`WINDFALL_PROFILE=gpu`) and fix the slowest. Done for generation on the RX 6700 XT: the matrix-vector kernels read about 320 of the memory's 384 GB/s. Left: the matrix kernels for prompts, 83% of the time there. Grouped threadgroup memory reads and 256-row tiles made those 10 to 12% faster (`navi-si-28`). They now run into the card's power limit, so more needs fewer reads per multiply-add.
 
 **Done when:** both models run on the RX 580 with the same output as the CPU, and the table in METRICS.md shows the GPU and CPU side by side.
 
@@ -335,9 +335,9 @@ Not scheduled.
   - [ ] Find a way without PCIe interrupts, which don't reach XNU (HARDWARE.md question 8). The I210's raised-by-hand interrupt costs 1.5 CPUs of `kernel_task` at 1 Gb/s.
   - **Done when:** macOS lists both ports, and the speed of each is measured against Linux's with checksums equal.
 
-### Metal heaps and textures in PectinPolaris (for MPSGraph)
+### Metal heaps and textures in WindfallMetal (for MPSGraph)
 
-`PectinPolaris` is compute-only. Geekbench 7's Metal test, which uses MPSGraph, gives a valid score on the RX 580 since [Windfall PR 30](https://github.com/geerlingguy/windfall/pull/30) (`shared-1`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)).
+`WindfallMetal` is compute-only. Geekbench 7's Metal test, which uses MPSGraph, gives a valid score on the RX 580 since [Windfall PR 30](https://github.com/geerlingguy/windfall/pull/30) (`shared-1`; [BENCHMARKS.md](docs/BENCHMARKS.md#notes)).
 
 - [x] Heaps: Windfall's `metal/device.m` has `newHeapWithDescriptor:` and `heapBufferSizeAndAlignWithLength:options:`, and Geekbench gets past them (`tex580-2`).
 - [x] Linked visible functions (`MTLLinkedFunctions`), which MPS's convolutions call. Done in [Windfall PR 29](https://github.com/geerlingguy/windfall/pull/29) (`tex580-3`).
