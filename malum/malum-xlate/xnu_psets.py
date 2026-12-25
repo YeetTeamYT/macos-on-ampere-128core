@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: MIT
-"""Let the 26B131 vma2 kernel run up to 126 CPUs, with a second processor set (docs/KERNEL.md, "Past 64").
+"""Let the 26B131 vma2 kernel run up to 128 CPUs, with a second processor set (docs/KERNEL.md, "Past 64").
+
+Above 127 CPUs needs the non-PV ticket-lock kernelcache patch: 8-bit non-PV tickets allow up to 255 CPUs, while the
+original PV ticket encoding only counts waiters in 7 bits.
 
 The scheduler keeps CPUs in 64-bit masks and builds a CPU's bit with a 64-bit register shift, so CPU n + 64 gets bit n.
 The masks belong to a processor set. This gives the kernel, built with MAX_PSETS = 1, a second set for the CPUs from
@@ -14,7 +17,7 @@ import zlib
 from xnu_cpus import (ARRAYS, BASE, CDE, CODE_PATCHES, FREE, KIND, MCS, POOL, POOL_SIZE, PROC, TOPO, WINDOW_PATCHES, ZBG,
                       _adrp, _low, _word, move_arrays, replace)
 
-MAX_CPUS = 126  # ticket locks count waiters in 7 bits, so 127 is the kernel's limit
+MAX_CPUS = 128  # requires the non-PV ticket-lock kernelcache patch; 8-bit non-PV tickets allow up to 255
 CAPACITY = 128
 MASK_BITS = 64
 

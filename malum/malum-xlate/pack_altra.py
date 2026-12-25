@@ -193,12 +193,14 @@ SCREEN_PATCHES = (
 )
 KERNEL_PATCHES = PA48_PATCHES + UART_PATCHES + PLATFORM_PATCHES + GICR_PATCHES + SCREEN_PATCHES
 STOCK_CPUS = 32  # the kernel's MAX_CPUS; more need xnu_cpus.patch_cpus
-XNU_MAX_CPUS = 64  # the scheduler's CPU masks are 64 bits; docs/KERNEL.md. More need a second processor set
+MASK_BITS = xnu_psets.MASK_BITS  # 64: one processor set's cpumap_t; more need a second set
+XNU_MAX_CPUS = xnu_psets.MAX_CPUS  # 128; above 127 needs the non-PV ticket-lock kernelcache patch
+DEFAULT_CPUS = MASK_BITS  # 64 stays the default; work inside the kernel is slower above it
 
 
 def pset_split(cpus: int, split: int | None = None) -> int | None:
     """First CPU of the second processor set, or None for one set."""
-    return xnu_psets.MASK_BITS if split is None and cpus > XNU_MAX_CPUS else split
+    return MASK_BITS if split is None and cpus > MASK_BITS else split
 
 
 def patch_kernel(kc: bytes, cpus: int = STOCK_CPUS, split: int | None = None) -> bytes:
@@ -509,11 +511,11 @@ def main() -> None:
     root.add_argument("--macos", action="store_true",
                       help="boot the full system on the NVMe (harness/astra-install-macos)")
     ap.add_argument("--single-user", action="store_true", help="with --macos: stop at a root shell")
-    ap.add_argument("--cpus", type=int, default=min(XNU_MAX_CPUS, BOARD_CPUS),
-                    help=f"1 to {min(xnu_psets.MAX_CPUS, BOARD_CPUS)}; default %(default)s. Above {XNU_MAX_CPUS} is "
-                         "an experiment, slower for some work")
+    ap.add_argument("--cpus", type=int, default=min(DEFAULT_CPUS, BOARD_CPUS),
+                    help=f"1 to {min(XNU_MAX_CPUS, BOARD_CPUS)}; default %(default)s. Above {MASK_BITS} uses a second "
+                         "processor set, slower for some work")
     ap.add_argument("--pset-split", type=int, metavar="N",
-                    help=f"debug: put CPUs from N on in a second processor set, as above {XNU_MAX_CPUS} CPUs")
+                    help=f"debug: put CPUs from N on in a second processor set, as above {MASK_BITS} CPUs")
     ap.add_argument("--ram", type=int, metavar="GIB", default=256, help=f"8 to {MAX_RAM_GIB}; default %(default)s")
     ap.add_argument("--screen", action="store_true",
                     help="console on the UEFI screen; typing still comes from serial")
@@ -523,8 +525,8 @@ def main() -> None:
     ap.add_argument("--desktop", action="store_true", help="a display for WindowServer on the UEFI screen")
     ap.add_argument("--extra-args", default="", help="extra XNU boot-args")
     ap.add_argument("--watch", action="store_true",
-                    help="debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
-                         "only after 200 seconds")
+                    help=f"debug: the stub prints XNU's PC, fault registers and backtrace; with several CPUs, "
+                         f"only after 200 seconds (not usable at {min(XNU_MAX_CPUS, BOARD_CPUS)} CPUs: no spare)")
     ap.add_argument("--out", type=Path, default=WORK / "payload.bin")
     args = ap.parse_args()
     mem_size = ram_size(args.ram)

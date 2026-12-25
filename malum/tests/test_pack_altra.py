@@ -182,7 +182,8 @@ class TestCpus(unittest.TestCase):
         self.assertLessEqual(spans[-1][1], xnu_cpus.POOL + xnu_cpus.POOL_SIZE)
         self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])))
         self.assertEqual(new["lck_mcs_array"] & 0xFFF, 0)
-        self.assertLessEqual(pa.XNU_MAX_CPUS, xnu_cpus.CAPACITY)
+        self.assertLessEqual(pa.XNU_MAX_CPUS, xnu_psets.CAPACITY)
+        self.assertEqual(pa.MASK_BITS, xnu_cpus.CAPACITY)
 
     def test_moves_every_site(self) -> None:
         base, new = xnu_cpus.BASE, xnu_cpus.layout()
@@ -268,7 +269,7 @@ class TestPsets(unittest.TestCase):
 
     def test_moves_and_detours_every_site(self) -> None:
         base, new = xnu_psets.BASE, xnu_psets.layout()
-        out = xnu_psets.patch_psets(self.kc, 126)
+        out = xnu_psets.patch_psets(self.kc, 128)
         word = lambda va: struct.unpack_from("<I", out, va - base)[0]
         for sites, name in ((xnu_psets.PSETS_SITES, "psets"), (xnu_psets.PSET_ARRAY_SITES, "pset_array")):
             for va in sites:
@@ -292,13 +293,13 @@ class TestPsets(unittest.TestCase):
         self.assertEqual(word(xnu_psets.MSGBUF + 4), 0x10000)
 
     def test_split(self) -> None:
-        for cpus, split in ((127, 64), (96, 32), (96, 65), (64, 64), (64, 0), (32, 40)):
+        for cpus, split in ((129, 64), (96, 32), (96, 65), (64, 64), (64, 0), (32, 40)):
             with self.assertRaises(ValueError):
                 xnu_psets.patch_psets(self.kc, cpus, split)
-        wide, narrow = xnu_psets.patch_psets(self.kc, 126), xnu_psets.patch_psets(self.kc, 64, 32)
+        wide, narrow = xnu_psets.patch_psets(self.kc, 128), xnu_psets.patch_psets(self.kc, 64, 32)
         self.assertNotEqual(wide, narrow)
         self.assertEqual(wide, xnu_psets.patch_psets(self.kc, 65))
-        self.assertEqual([pa.pset_split(*a) for a in ((64,), (65,), (126,), (64, 32))], [None, 64, 64, 32])
+        self.assertEqual([pa.pset_split(*a) for a in ((64,), (65,), (126,), (128,), (64, 32))], [None, 64, 64, 64, 32])
 
     def test_rejects_a_changed_site(self) -> None:
         sites = [va for va, *_ in xnu_psets.PATCHES + xnu_psets.BASE_SITES + xnu_psets.LOAD_SITES]
@@ -309,7 +310,7 @@ class TestPsets(unittest.TestCase):
             kc = bytearray(self.kc)
             kc[va - xnu_psets.BASE] ^= 0x20
             with self.assertRaises(ValueError, msg=hex(va)):
-                xnu_psets.patch_psets(bytes(kc), 126)
+                xnu_psets.patch_psets(bytes(kc), 128)
 
     def test_copy_windows_do_not_overlap(self) -> None:
         at = {0xFFFFFECFFF600000 + (index << 21 | cpu << 14) for index in range(3) for cpu in range(xnu_psets.CAPACITY)}
@@ -318,12 +319,13 @@ class TestPsets(unittest.TestCase):
 
     def test_stub_slots_and_watch(self) -> None:
         with tempfile.TemporaryDirectory() as td, mock.patch.object(pa.subprocess, "run", wraps=subprocess.run) as run:
-            for args, slots in (((64,), False), ((64, 32), True), ((96,), True)):
+            for args, slots in (((64,), False), ((64, 32), True), ((96,), True), ((128,), True)):
                 run.reset_mock()
                 pa.build_stub(Path(td), False, *args)
                 self.assertEqual("-DXNU_CPU_SLOTS=128u" in run.call_args_list[0].args[0], slots)
-            with self.assertRaises(ValueError):
-                pa.build_stub(Path(td), True, 126)
+            for cpus in (126, 128):
+                with self.assertRaises(ValueError):
+                    pa.build_stub(Path(td), True, cpus)
 
 
 class TestLayout(unittest.TestCase):
@@ -366,9 +368,10 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(pa.cpu_ids(1), [pa.BOOT_FRAME])
         ids = pa.cpu_ids(pa.XNU_MAX_CPUS)
         self.assertEqual(len(set(ids)), pa.XNU_MAX_CPUS)
+        self.assertEqual(len(ids), 128)
         self.assertLess(max(ids), pa.BOARD_CPUS)
         self.assertEqual(len(set(pa.cpu_ids(126))), 126)
-        for bad in (0, 127):
+        for bad in (0, 129):
             with self.assertRaises(ValueError):
                 pa.cpu_ids(bad)
         self.assertTrue(b" cpus=4\0" in pa.build_boot_args(1, "", cpus=4))
