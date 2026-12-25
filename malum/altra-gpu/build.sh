@@ -111,7 +111,7 @@ if [ "$mode" = si ]; then
   # shellcheck disable=SC2086
   ninja -C $b $libs > $b-build.log || { grep -m20 -E "error|FAILED" $b-build.log; exit 1; }
   mkdir -p ${b}obj
-  # si_probe.linux: tests radeonsi, and with AC_DRM_RECORD=FILE records amdgpu's replies for ac_pectin_drm.c
+  # si_probe.linux: tests radeonsi, and with AC_DRM_RECORD=FILE records amdgpu's replies for ac_windfall_drm.c
   si_defs=$(ninja -C $b -t commands src/gallium/drivers/radeonsi/libradeonsi.a | awk '/si_pipe.c.o/ && !n++' |
             grep -oE "'-D[^']*'|-D[^ ']+" | grep -v PACKAGE_VERSION | sort -u | tr '\n' ' ')
   eval "clang $si_defs -DSI_RECORD -Imesa/include -Imesa/src -Imesa/src/gallium/include -Imesa/src/gallium/auxiliary \
